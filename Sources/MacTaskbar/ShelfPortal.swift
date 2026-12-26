@@ -44,7 +44,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private let index: ApplicationIndex
     private let writer: ShelfSnapshotWriter
     private let artwork: ArtworkQueue
-    private let metrics: ShelfMetrics
     private let readGestureReduceMotion: () -> Bool
     private var accessibilityAppearancePending = false
     private let directory: URL
@@ -394,7 +393,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         retiringBrowseScene = nil
         browsePreview = nil
     }
-    private var diagnosticsTimer: Timer?
     private var tokens: [(NotificationCenter,NSObjectProtocol)] = []
     private var localMonitor: Any?
     private var globalMonitor: Any?
@@ -576,9 +574,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private(set) var contentProjection = ShelfContentProjection()
     private var artworkUsers: [String:Set<Int>] = [:]
     private var scanAgain = false
-    private var proofEvents: [[String:Any]] = []
     private lazy var callbackTrace = ShelfCallbackTrace(directory:directory)
-    init(directory: URL, proof: Bool = false, catalogueProvider: ApplicationIndex? = nil, storage: ShelfSnapshotWriter? = nil, applicationLauncher: ((URL, @escaping @MainActor (Error?) -> Void) -> Void)? = nil, requiresSpaceSwitch: ((URL) -> Bool)? = nil, genieEffect: GenieEffect? = nil, categoryStorage: ShelfCategoryStore? = nil, artworkProvider: ArtworkQueue? = nil,
+    init(directory: URL, catalogueProvider: ApplicationIndex? = nil, storage: ShelfSnapshotWriter? = nil, applicationLauncher: ((URL, @escaping @MainActor (Error?) -> Void) -> Void)? = nil, requiresSpaceSwitch: ((URL) -> Bool)? = nil, genieEffect: GenieEffect? = nil, categoryStorage: ShelfCategoryStore? = nil, artworkProvider: ArtworkQueue? = nil,
          gestureReduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }) {
         self.genie = genieEffect ?? GenieEffect()
         readGestureReduceMotion = gestureReduceMotion
@@ -594,7 +591,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         categoryStore = categoryStorage ?? ShelfCategoryStore(url:directory.appendingPathComponent("category-groups.json"))
         index = catalogueProvider ?? ApplicationIndex(directory: directory)
         writer = storage ?? ShelfSnapshotWriter(url: directory.appendingPathComponent("launcher-layout.json"))
-        metrics = ShelfMetrics(enabled: proof)
     }
     deinit { memoryPressure?.cancel(); idleReclaimWork?.cancel(); usageSeedTask?.cancel() }
     var occupied: Bool { presence.occupiesTaskbar }
@@ -672,7 +668,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if let appID = self.usageAppID(for: running) {
                 self.recordUsage(appID: appID)
             }
-            self.recordEvent("workspaceActivation",details: ["frontPID":NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1,"frontBundle":NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "unknown"])
             // Activation notifications can precede the key-window handoff, and
             // a nonactivating panel can remain key over another active app.
             // Do not abort a folder-close animation while this panel still owns input.
@@ -1535,13 +1530,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if intent.wantsVisible {
             pendingRevealFocus = false
             canvas?.focusSearch()
-            recordEvent("shortcutOpened",details:["frontBundle":NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "unknown"])
         }
     }
     func toggle(at anchor: NSRect, on display: NSScreen, style: TaskbarStyle, preserveBrowsePosition: Bool = false) {
         if !preparingGesture { cancelGesturePresentation(notify:true) }
-        let start = ProcessInfo.processInfo.systemUptime; defer { metrics.record("toggleHandler",since: start) }
-        recordEvent("toggle")
         guard intent.lifecycle == .running else { return }
         pendingRevealFocus = false
         let id = (display.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
@@ -1879,7 +1871,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         c.canReorderCategoryScope = { [weak self] id in
             self?.categorySnapshot.state.custom?.groups.first { $0.id == id }?.appSort == .custom
         }
-        if metrics.enabled { c.dragResolution = { [weak self] in self?.recordEvent("dragResolution",details:$0) } }
         c.dragValid = { [weak self] id,nonce in self?.dragID == id && self?.intent.drag == nonce }
         c.commitSpatialDrop = { [weak self] id,positions,columns,rows in
             guard let self, self.intent.drag != nil, self.dragID == id, self.intent.folder == nil, !self.dragCommitted else { return false }
@@ -1908,7 +1899,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         c.commitFolderDrop = { [weak self] id,target,positions in self?.drop(id,scope:nil,index:0,target:target,positions:positions) == true }
         c.commitDrop = { [weak self] id,scope,index,target in self?.drop(id,scope: scope,index: index,target: target) == true }
         c.contextMenuForItem = { [weak self] in self?.contextMenu($0) ?? AppMenu() }
-        c.renameEvent = { [weak self] event in self?.recordEvent("rename",details: ["phase":event]) }
         c.renameFolder = { [weak self] in
             guard let self, self.browsePreferences.mode == .custom, let id = self.intent.folder, let folder = self.browsing(mode:self.browsePreferences.mode).folders[id],
                   self.loaded else { return }
@@ -1951,7 +1941,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             switch reason { case .outsideInteraction,.escape: return; default: break }
         }
         rememberBrowsePosition()
-        recordEvent("dismiss",details: ["reason":String(describing: reason)])
         guard intent.lifecycle == .running else { return }
         let immediate: Bool
         switch reason { case .outsideInteraction,.escape,.appLaunch: immediate = false; default: immediate = true }
@@ -1989,10 +1978,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             launchDepartureActive = true
             canvas?.suspendPointerLight()
             let epoch = intent.presentationEpoch
-            recordEvent("launchDepartureStarted",details:["speed":launchSpeed,"duration":ShelfLaunchDeparture.duration/launchSpeed])
             revealHost?.depart(reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,speed:launchSpeed,nativeBackdrop:genieSurface?.nativeBackdrop) { [weak self] in
                 guard let self, self.launchDepartureActive, self.intent.presentationEpoch == epoch else { return }
-                self.recordEvent("launchDepartureCompleted")
                 self.finishClose(epoch: epoch)
                 afterLaunchDeparture?()
             }
@@ -2233,7 +2220,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
             if animateLayerGenie(opening:opening,completion:complete) { return }
             layerGenieFailed = true
-            recordEvent("genieLayerFallback")
             unwrapGenieSurface()
             if opening {
                 panel.orderFrontRegardless(); panel.makeKey(); canvas?.focusSearch(explicit:false)
@@ -2263,10 +2249,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         genie.retreatEnd = 1
         genie.retreatEasingType = genie.easingType
         genie.progressHandler = { [weak self] progress in self?.revealProgress = 1-progress }
-        genie.failureHandler = { [weak self] error in
+        genie.failureHandler = { [weak self] _ in
             guard let self else { return }
             self.genieFailed = true; self.genieFailureCount += 1; self.cancelGenie()
-            self.recordEvent("genieFallback",details:["error":error.rawValue])
             self.animateVisibility()
         }
         let direction = Self.genieDirection(anchor:opener,panel:revealFrame)
@@ -2299,7 +2284,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         layerGenie.failureHandler = { [weak self] in
             guard let self else { return }
             self.layerGenieFailed = true
-            self.recordEvent("genieLayerFallback")
             self.unwrapGenieSurface()
             if opening {
                 self.panel?.orderFrontRegardless(); self.panel?.makeKey()
@@ -2388,18 +2372,17 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                         }
                     }
                     let point = self.panel?.convertPoint(toScreen:event.locationInWindow) ?? NSEvent.mouseLocation
-                    if !self.visibleInteractionFrame.contains(point) { self.outsideClick(event,source:"shadow-padding") }
+                    if !self.visibleInteractionFrame.contains(point) { self.outsideClick(event) }
                     return false
                 }
                 if event.window?.parent === self.panel { return false }
                 if event.window?.level.rawValue ?? 0 >= NSWindow.Level.popUpMenu.rawValue { return false }
-                self.outsideClick(event,source: "local")
+                self.outsideClick(event)
                 return false
             }; return consumed ? nil : event
         }
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in MainActor.assumeIsolated { self?.outsideClick(event,source: "global") } }
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in MainActor.assumeIsolated { self?.outsideClick(event) } }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            self?.recordEvent("keyDown",details: ["keyCode":Int(event.keyCode),"modifiers":event.modifierFlags.rawValue,"eventWindow":event.windowNumber,"shelfWindow":self?.panel?.windowNumber ?? -1,"composing":self?.canvas?.composing == true])
             guard let self, event.window === self.panel, self.canvas?.composing != true else { return event }
             if self.launchDepartureActive || (self.gestureSession != nil && event.keyCode != 53) { return nil }
             if event.keyCode != 53 { self.finishRevealForInput() }
@@ -2448,10 +2431,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         requestScan()
         if notificationBadgesEnabled { requestBadgeRefresh?() }
         onRefreshSetupAlerts?()
-        if metrics.enabled {
-            let timer = Timer(timeInterval: 1,repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.flushDiagnostics() } }
-            diagnosticsTimer = timer; RunLoop.main.add(timer,forMode: .common)
-        }
     }
     // The temporary animation envelope overlaps the opener. Keep repeated physical
     // clicks on that icon working even while this window covers the taskbar button.
@@ -2492,10 +2471,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     func suspendPointerLight() {
         canvas?.suspendPointerLight()
     }
-    private func outsideClick(_ event: NSEvent, source: String) {
+    private func outsideClick(_ event: NSEvent) {
         let point = event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
         let overOpener = !centeredPresentation && opener.contains(point)
-        recordEvent("outsideMouse",details: ["source":source,"windowNumber":event.windowNumber,"windowTitle":event.window?.title ?? "external","x":point.x,"y":point.y,"overOpener":overOpener,"overShelf":panel?.frame.contains(point) == true])
         guard activeDialog == nil, occupied, !overOpener, !visibleInteractionFrame.contains(point) else { return }
         dismiss(.outsideInteraction)
     }
@@ -2516,9 +2494,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         sessionMostUsedIDs = nil
         for monitor in [localMonitor,globalMonitor,keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         localMonitor = nil; globalMonitor = nil; keyMonitor = nil
-        stopAppRootWatcher(); diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
+        stopAppRootWatcher()
         cancelNavigation(); canvas?.finishSearchHeaderResize(); canvas?.endNativeListScroll(); canvas?.clearDrop(); invalidateBrowseSceneCache()
-        flushDiagnostics()
         if endedSession, intent.lifecycle == .running, !intent.wantsVisible { scheduleIdleReclamation() }
     }
     private func project(animateCategoryDensity: Bool = false,prepared:ShelfContentProjection? = nil) {
@@ -2591,7 +2568,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func deliverArtwork() {
         guard occupied, let canvas, !contentProjection.items.isEmpty, !artworkDeliveryActive else { return }
         artworkDeliveryActive = true; defer { artworkDeliveryActive = false }
-        let started = ProcessInfo.processInfo.systemUptime
         let page = min(canvas.pages-1,max(0,Int(intent.offset.rounded())))
         let order = [page,page+1,page-1].filter { $0 >= 0 && $0 < canvas.pages }
         let indices: [Int]
@@ -2603,7 +2579,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         canvas.applyArtwork(updates)
         let requested = indices.flatMap { contentProjection.artworkIDs[$0].compactMap { apps[$0] } }
         artwork.request(requested)
-        metrics.record("preparedImageApplication",since: started)
     }
     private func images(for ids: [String]) -> [CGImage] {
         ids.map { id in apps[id].flatMap { artwork.image(artwork.key($0)) } ?? ShelfTileContent.placeholder }
@@ -2629,7 +2604,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             return
         }
         guard occupied, let canvas else { return }
-        let started = ProcessInfo.processInfo.systemUptime
         var affected = Set<Int>(), updates: [Int:[CGImage]] = [:]
         let ids = Set(keys.map(\.id))
         for id in ids where apps[id] != nil { affected.formUnion(artworkUsers[id] ?? []) }
@@ -2644,7 +2618,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         for scene in warmBrowseScenes.values {
             applyArtwork(ids,to:scene)
         }
-        metrics.record("preparedImageApplication",since: started)
     }
     private func applyArtwork(_ ids: Set<String>, to scene: ShelfBrowseScene) {
         var prepared: [Int:[CGImage]] = [:]
@@ -2717,9 +2690,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let generation = intent.generation
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.intent.generation == generation, self.intent.wantsVisible, self.canvas?.composing != true else { return }
-            let start = ProcessInfo.processInfo.systemUptime
             self.intent.focus = self.canvas?.selected; self.intent.search(text); self.project()
-            self.metrics.record("queryProjectionHandler",since: start)
             if let canvas = self.canvas { NSAccessibility.post(element: canvas.content,notification: .layoutChanged) }
         }
         queryWork = work; DispatchQueue.main.asyncAfter(deadline: .now()+0.02,execute: work)
@@ -3007,12 +2978,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         intent.armed = nil; intent.navigate(to: intent.target,pages: canvas?.pages ?? 1,visual: intent.offset)
     }
     private func navigate(_ page: Int) {
-        let start = ProcessInfo.processInfo.systemUptime; defer { metrics.record("navigationHandler",since: start) }
         guard intent.wantsVisible, let canvas, !canvas.verticalList else { return }
         canvas.cancelOuterBounce()
         canvas.cancelCategoryDensityMotion()
         if page != canvas.targetPage { canvas.finishFolderTailForInput() }
-        if intent.drag != nil { recordEvent("dragPageRequested",details:["page":page]) }
         interruptPagePlayback(); gestureToken = nil; gestureInput = nil
         intent.focus = canvas.selected; intent.navigate(to: page,pages: canvas.pages,visual: intent.offset)
         pageMotion?.bounds = nil
@@ -3061,7 +3030,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         canvas?.targetPage = intent.target; canvas?.settledPage = intent.page; canvas?.setOffset(intent.offset); canvas?.updatePages()
     }
     private func wheel(_ event:NSEvent) -> Bool {
-        let start = ProcessInfo.processInfo.systemUptime; defer { metrics.record("wheelHandler",since:start) }
         guard intent.wantsVisible, let canvas else { return true }
         if !event.phase.contains(.mayBegin), event.momentumPhase.isEmpty,
            abs(event.scrollingDeltaX) > 0 || abs(event.scrollingDeltaY) > 0 {
@@ -3286,9 +3254,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         pageMotion = ShelfPageMotion(position:intent.offset,velocity:velocity,target:Double(intent.target),
                                      bounds:intent.gestureBounds(pages:canvas.pages))
         canvas.suspendPointerLight()
-        if metrics.enabled {
-            recordEvent("scrollRelease",details:["epoch":token,"velocity":velocity,"target":intent.target,"cancelled":cancelled])
-        }
         animatePage()
     }
 
@@ -3325,19 +3290,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard canvas?.editingApps != true, !removingApp else { return }
         guard let app = apps[appID], intent.beginLaunch() != nil else { return }
         let crossSpace = requiresSpaceSwitch(app.url)
-        recordEvent("launchCommitted",details:["crossSpace":crossSpace])
         let epoch = intent.presentationEpoch &+ 1, generation = intent.generation
         let request: () -> Void = { [weak self] in
             guard let self, self.intent.lifecycle == .running, self.intent.generation == generation,
                   self.intent.presentationEpoch == epoch, !self.intent.wantsVisible else { return }
-            self.recordEvent("launchRequested",details:["crossSpace":crossSpace,"panelVisible":self.panel?.isVisible ?? false])
             self.applicationLauncher(app.url) { [weak self] error in
-                guard let self else { return }
-                if let error {
-                    self.recordEvent("launchFailed",details:["app":app.id,"error":error.localizedDescription])
-                } else {
-                    self.recordUsage(appID: app.id)
-                }
+                guard let self, error == nil else { return }
+                self.recordUsage(appID: app.id)
             }
         }
         // Only a known cross-Space target waits: finish a 2x departure and hide
@@ -3392,7 +3351,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         canvas?.draggingProjection = true
         let nonce = UUID(); intent.drag = nonce; intent.armed = nil
         dragID = id; dragCommitted = false; dragOrigin = (intent.folder,intent.page,intent.focus)
-        recordEvent("dragStarted",details:["id":id,"mode":browsePreferences.mode.rawValue]); return nonce
+        return nonce
     }
     @discardableResult func reorderCategories(_ inputPositions: [String:ShelfGrid.Position], columns:Int, rows:Int) -> Bool {
         guard browsePreferences.mode == .categories, intent.folder == nil, intent.query.isEmpty else { return false }
@@ -3431,14 +3390,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func dragBack() {
         guard let nonce = intent.drag else { return }
-        recordEvent("dragBack",details:["id":dragID ?? "","scope":intent.folder ?? ""])
         cancelNavigation(); intent.back(); intent.drag = nonce; project()
     }
     private func cancelDrag(restore: Bool, nativeEnded: Bool = false) {
         guard dragID != nil else { return }
         interruptPagePlayback(); pageMotion = nil; gestureToken = nil; gestureInput = nil
         canvas?.pageLayout.preparedPageRange = nil
-        recordEvent("dragEnded",details:["id":dragID ?? "","committed":dragCommitted,"nativeEnded":nativeEnded,"targetPage":intent.target,"offset":canvas?.offset ?? -1])
         let shouldRestore = restore && !dragCommitted
         let folderDrop = dragCommitted && intent.folder != nil
         if shouldRestore && !nativeEnded { canvas?.finishLiftImmediately() }
@@ -3530,24 +3487,19 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if intent.drag == nil { project() }
             return true
         } catch {
-            recordEvent("changeRejected",details: ["error":error.localizedDescription])
             return false
         }
     }
     private func enqueueSave(_ snapshot: ShelfArrangement, sequence: UInt64) {
-        let previous = saveTail, acceptedAt = ProcessInfo.processInfo.systemUptime
-        recordEvent("saveAccepted",details: ["sequence":sequence])
+        let previous = saveTail
         saveTail = Task { [weak self] in
             await previous?.value
             guard let self else { return }
             guard self.saveError == nil else { return }
             do {
                 self.durable = try await self.writer.save(snapshot,sequence: sequence)
-                self.metrics.record("acceptedSaveToAcknowledgement",since: acceptedAt)
-                self.recordEvent("saveDurable",details: ["sequence":sequence])
             } catch {
                 self.saveError = L10n.fmt("Arrangement not saved: %@", error.localizedDescription)
-                self.recordEvent("saveFailed",details: ["sequence":sequence])
                 if self.intent.wantsVisible {
                     self.pendingSaveFailurePrompt = true
                     self.drainPendingFailurePrompts()
@@ -3762,7 +3714,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             menu.command(L10n.tr("Rename Folder…")) { [weak self] in
                 guard let self else { return }
                 let epoch = self.intent.presentationEpoch
-                self.recordEvent("rename",details: ["phase":"requestedAfterMenu"])
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.intent.wantsVisible, self.intent.presentationEpoch == epoch else { return }
                     self.activate(appID); self.renameID = appID; self.canvas?.beginRename(folder.name)
@@ -3954,7 +3905,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         FSEventStreamInvalidate(stream)
         FSEventStreamRelease(stream)
     }
-    var gestureDiagnosticsEnabled: Bool { metrics.enabled || callbackTrace.enabled }
+    var gestureDiagnosticsEnabled: Bool { callbackTrace.enabled }
     func recordGestureDiagnostic(_ name: String, details: @autoclosure () -> [String:Any]) { recordEvent(name,details:details()) }
     private func measureGesturePreparation<T>(_ stage: String, active: Bool? = nil, _ work: () -> T) -> T {
         guard (active ?? preparingGesture), gestureDiagnosticsEnabled else { return work() }
@@ -3966,27 +3917,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         callbackTrace.record(name,details:details())
     }
     private func recordEvent(_ name: String, details: @autoclosure () -> [String:Any] = [:]) {
-        guard gestureDiagnosticsEnabled else { return }
-        let resolved = details()
-        callbackTrace.record(name,details:resolved)
-        guard metrics.enabled else { return }
-        var value = resolved; value["event"] = name; value["uptime"] = ProcessInfo.processInfo.systemUptime
-        value["keyWindow"] = panel?.isKeyWindow == true; value["hostActive"] = NSApp?.isActive == true
-        value["responder"] = panel?.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
-        if proofEvents.count >= 128 { proofEvents.removeFirst() }; proofEvents.append(value)
-    }
-    private func flushDiagnostics() {
-        guard metrics.enabled else { return }
-        let capacity = canvas?.capacity ?? 1, page = intent.page
-        let ids = (canvas?.pageLayout.geometry.indices(on: page) ?? []).compactMap { contentProjection.items.indices.contains($0) ? contentProjection.items[$0].id : nil }
-        let state: [String:Any] = ["handlers":metrics.snapshot,"events":proofEvents,
-            "artwork":artwork.diagnostics,"visible":intent.wantsVisible,"occupied":occupied,"displayID":displayID as Any? ?? NSNull(),
-            "scope":intent.folder ?? "root","query":intent.query,"page":page,"targetPage":intent.target,"offset":intent.offset,
-            "panelFrame":panel.map { NSStringFromRect($0.frame) } ?? "","alignment":alignment.rawValue,"columns":canvas?.pageLayout.geometry.columns ?? 0,"rows":canvas?.pageLayout.geometry.rows ?? 0,"pages":canvas?.pages ?? 1,"capacity":capacity,"visibleIDs":ids,"catalogueCount":catalogue.count,
-            "layoutLoaded":loaded,"rootCount":layout.root.count,"folderCount":layout.folders.count,"saveAccepted":sequence,"saveDurable":durable,
-            "loadError":loadError as Any? ?? NSNull(),"saveError":saveError as Any? ?? NSNull(),"dragActive":intent.drag != nil]
-        let url = directory.appendingPathComponent("shelf-diagnostics.json")
-        DispatchQueue.global(qos: .utility).async { if let data = try? JSONSerialization.data(withJSONObject: state,options: [.prettyPrinted,.sortedKeys]) { try? data.write(to: url,options: .atomic) } }
+        guard callbackTrace.enabled else { return }
+        callbackTrace.record(name,details:details())
     }
 }
 

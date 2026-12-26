@@ -3,22 +3,18 @@ import SwiftUI
 import ApplicationServices
 import TaskbarCore
 
-let arguments = CommandLine.arguments
-if arguments.contains("--help") || arguments.contains("-h") {
-    print(RuntimeProofArguments.helpText.trimmingCharacters(in: .whitespacesAndNewlines))
+let normalDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MacTaskbar")
+let launchOptions: LaunchArguments.Options
+do {
+    launchOptions = try LaunchArguments.parse(CommandLine.arguments, defaultStateDirectory: normalDirectory)
+} catch { print(error.localizedDescription); exit(2) }
+if launchOptions.showHelp {
+    print(LaunchArguments.helpText.trimmingCharacters(in: .whitespacesAndNewlines))
     exit(0)
 }
-let shelfProof = arguments.contains("--shelf-proof")
-let normalDirectory = FileManager.default.urls(for: .applicationSupportDirectory,in: .userDomainMask)[0].appendingPathComponent("MacTaskbar")
-let workAreaProofPID: Int32?
-do {
-    workAreaProofPID = try RuntimeProofArguments.validate(arguments,normalDirectory: normalDirectory,currentBundleIdentifier:Bundle.main.bundleIdentifier) {
-        NSRunningApplication(processIdentifier: $0)?.bundleIdentifier
-    }
-} catch { print(error.localizedDescription); exit(2) }
-let directory = RuntimeProofArguments.argumentValue("--state-dir", in: arguments).map { URL(fileURLWithPath: $0) } ?? normalDirectory
-if let parent = RuntimeProofArguments.argumentValue("--watchdog", in: arguments).flatMap(Int32.init) {
-    ShortcutRecovery.watchdog(parent: parent,directory: directory)
+let directory = launchOptions.stateDirectory
+if let parent = launchOptions.watchdogParentPID {
+    ShortcutRecovery.watchdog(parent: parent, directory: directory)
     exit(0)
 }
 let instanceLock: TaskbarInstanceLock
@@ -31,31 +27,7 @@ catch { print("ProperTaskbar could not take ownership of this state directory: \
     var controller: TaskbarController!
     var terminating = false
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let isE2E = arguments.contains("--e2e")
-        controller = TaskbarController(stateDirectory: directory,e2e: isE2E,
-            settingsSuite: shelfProof ? "app.mactaskbar.shelf-proof."+UUID().uuidString : (workAreaProofPID == nil ? nil : "app.mactaskbar.work-area-proof-settings"),shelfProof: shelfProof,
-            writeStatusFile: isE2E || shelfProof || workAreaProofPID != nil || arguments.contains("--status-file"),
-            // Ordinary desktops own preloaded, persistent bars on every launch.
-            // Auto-hide and fullscreen retain their existing visibility policies.
-            shelfProofAppRoot: shelfProof ? RuntimeProofArguments.argumentValue("--shelf-proof-app-root", in: arguments).map { URL(fileURLWithPath:$0) } : nil)
-        if isE2E {
-            controller.service.onlyPID = -1
-            controller.settings.shortcutSettings = .disabled
-        }
-        if shelfProof {
-            controller.service.onlyPID = -1
-            controller.settings.autoHideTaskbar = false
-            controller.settings.keepTaskbarSpaceClear = false
-            controller.settings.shortcutSettings = .disabled
-        }
-        // A bounded manual proof uses the production controller but only our
-        // disposable fixture. Never enable corrections on the user's inventory.
-        if let proofPID = workAreaProofPID {
-            controller.service.onlyPID = proofPID
-            controller.settings.keepTaskbarSpaceClear = true
-            controller.settings.autoHideTaskbar = false
-            controller.settings.shortcutSettings = .disabled
-        }
+        controller = TaskbarController(stateDirectory: directory, writeStatusFile: launchOptions.writeStatusFile)
         let syncStatusBar = { [weak controller] in
             guard let controller else { return }
             Self.statusBarVisibility.setInserted(controller.settings.showMenuBarIcon)
@@ -65,19 +37,9 @@ catch { print("ProperTaskbar could not take ownership of this state directory: \
         syncStatusBar()
         let launchedAtLogin = LaunchOrigin.isLoginEvent(NSAppleEventManager.shared().currentAppleEvent)
         controller.start(launchedAtLogin: launchedAtLogin)
-        if !launchedAtLogin && !isE2E && !shelfProof && workAreaProofPID == nil && controller.settings.appPanelOnlyMode {
+        if !launchedAtLogin && controller.settings.appPanelOnlyMode {
             controller.openShelfForManualLaunch()
         }
-        if shelfProof, arguments.contains("--show-shelf"), let display = controller.displays.first,
-           let bar = controller.panels[display.geometry.id] {
-            controller.shelf.toggle(at: controller.screenRect(bar.shelfButton),on: display.screen,style: controller.settings.style)
-        }
-        #if TASKBAR_E2E
-        if isE2E {
-            let runner = E2ERunner(controller: controller)
-            controller.e2e = runner; runner.start()
-        }
-        #endif
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         controller?.handleAppIconReopen()

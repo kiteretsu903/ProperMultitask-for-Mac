@@ -1,0 +1,190 @@
+import AppKit
+import Foundation
+import TaskbarCore
+import XCTest
+@testable import MacTaskbar
+
+final class StickyNotesRuntimeTests: XCTestCase {
+    private func tempDir() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("stickies-rt-" + UUID().uuidString)
+    }
+
+    private func findView(_ id: String, in root: NSView?) -> NSView? {
+        guard let root else { return nil }
+        if root.accessibilityIdentifier() == id { return root }
+        for child in root.subviews { if let match = findView(id, in: child) { return match } }
+        return nil
+    }
+
+    @MainActor
+    func testCorruptFileBlocksCreationImportRecoversAndFlushWaitsForInitialLoad() async throws {
+        _ = NSApplication.shared
+        let dir = tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("stickies.json")
+
+        let existing = StickyNotesDocument(notes: [StickyNote(content: "Keep me", color: .green)])
+        try existing.encode().write(to: url, options: .atomic)
+
+        // Calling flush() right after start() waits for initial load instead of overwriting with empty.
+        let fastQuit = StickiesController(url: url); fastQuit.start(); await fastQuit.flush()
+        XCTAssertEqual(fastQuit.document.notes.map(\.content), ["Keep me"])
+
+        // Corrupt file on disk preserves bytes and blocks ordinary save and note creation.
+        let corruptBytes = Data("{not-valid-json".utf8); try corruptBytes.write(to: url, options: .atomic)
+        let corruptStore = StickyNotesStore(url: url); let corruptSnap = await corruptStore.load()
+        XCTAssertNotNil(corruptSnap.loadError)
+        do { _ = try await corruptStore.save(existing); XCTFail("Expected corrupt save failure") } catch {}
+        XCTAssertEqual(try Data(contentsOf: url), corruptBytes)
+
+        let blocked = StickiesController(url: url); await blocked.loadNow()
+        XCTAssertNotNil(blocked.loadError); blocked.createNewNote()
+        XCTAssertEqual(blocked.noteCount, 0); XCTAssertEqual(try Data(contentsOf: url), corruptBytes)
+
+        let imported = try await corruptStore.replaceFromImport(existing)
+        XCTAssertNil(imported.loadError); XCTAssertEqual(imported.document.notes.map(\.content), ["Keep me"])
+    }
+
+    @MainActor
+    func testCreateUndoDeleteSearchFilteringAndFloatingWindowLifecycle() async throws {
+        _ = NSApplication.shared
+        let dir = tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("stickies.json")
+        let controller = StickiesController(url: url); await controller.loadNow()
+        let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
+        let anchor = NSRect(x: screen.frame.minX + 60, y: screen.frame.minY, width: 32, height: 32)
+        let style = TaskbarStyle()
+        defer { controller.hide(animated: false) }
+
+        controller.toggle(at: anchor, on: screen, style: style, cardSize: .standard)
+        XCTAssertTrue(controller.isVisible && controller.isLockedOpen)
+        controller.createNewNote()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(findView("stickies-search-toggle", in: controller.panel?.contentView))
+
+        controller.createNewNote()
+        let alphaID = controller.document.notes[0].id, betaID = controller.document.notes[1].id
+        controller.updateContent(noteID: alphaID, content: "# Alpha\n- [x] Done\n- [ ] Pending")
+        controller.updateContent(noteID: betaID, content: "# Beta\nGroceries")
+        controller.adjustFontSize(noteID: alphaID, delta: 2); XCTAssertEqual(controller.document.notes[0].fontSize, 15)
+        controller.resetFontSize(noteID: alphaID); XCTAssertNil(controller.document.notes[0].fontSize)
+        controller.reorderNote(noteID: betaID, toIndex: 0)
+        XCTAssertEqual(controller.document.notes.map(\.id), [betaID, alphaID])
+        controller.reorderNote(noteID: alphaID, toIndex: 0)
+
+        let chrome = try XCTUnwrap(controller.panel?.contentView as? StickiesChrome)
+        controller.openSearch(); XCTAssertTrue(chrome.model.isSearchActive)
+        controller.updateSearchQuery("alpha"); controller.createNewNote()
+        let thirdID = controller.document.notes[2].id
+        XCTAssertFalse(chrome.model.isSearchActive)
+        controller.updateContent(noteID: thirdID, content: "Temp note")
+        controller.deleteNote(noteID: thirdID); XCTAssertEqual(controller.noteCount, 2)
+        controller.undoDelete(); XCTAssertEqual(controller.noteCount, 3)
+        controller.deleteNote(noteID: thirdID)
+
+        // Pinning opens a floating panel, hides the strip, syncs edits, and persists frame across reload.
+        controller.toggleFloating(noteID: alphaID); XCTAssertFalse(controller.isVisible)
+        let floating = try XCTUnwrap(controller.floatingWindows[alphaID])
+        XCTAssertEqual(floating.panel.level, .floating)
+        XCTAssertTrue(floating.panel.collectionBehavior.contains(.canJoinAllSpaces))
+        controller.updateContent(noteID: alphaID, content: "# Alpha\n- [x] Done\n- [x] Pending")
+        XCTAssertEqual(floating.model.note.todoProgress, StickyTodoProgress(completed: 2, total: 2))
+        controller.updateColor(noteID: alphaID, color: .cyan); XCTAssertEqual(floating.model.note.color, .cyan)
+
+        let movedRect = NSRect(x: screen.visibleFrame.minX + 140, y: screen.visibleFrame.minY + 160, width: 320, height: 300)
+        floating.panel.setFrame(movedRect, display: true)
+        controller.setEnabled(false, style: style, cardSize: .standard); await controller.flush()
+
+        let reloaded = StickiesController(url: url); reloaded.setEnabled(false, style: style, cardSize: .standard); await reloaded.loadNow()
+        XCTAssertTrue(reloaded.floatingWindows.isEmpty)
+        XCTAssertEqual(reloaded.document.notes[0].floatingFrame,
+                       StickyWindowFrame(StickyFloatingWindowController.clampedFrame(movedRect, on: NSScreen.screens)))
+        reloaded.setEnabled(true, style: style, cardSize: .standard); XCTAssertNotNil(reloaded.floatingWindows[alphaID])
+        reloaded.dockNote(noteID: alphaID); XCTAssertNil(reloaded.floatingWindows[alphaID]); XCTAssertNil(reloaded.document.notes[0].floatingFrame)
+
+        reloaded.toggle(at: anchor, on: screen, style: style, cardSize: .standard)
+        let reloadedChrome = try XCTUnwrap(reloaded.panel?.contentView as? StickiesChrome)
+        reloaded.openSearch(); reloaded.deleteNote(noteID: betaID); XCTAssertFalse(reloadedChrome.model.isSearchActive)
+        reloaded.pointerEvent(.leftMouseDown, at: NSPoint(x: screen.frame.maxX - 5, y: screen.frame.maxY - 5), overButton: false, trackingMenu: false, hideDelay: 0.1)
+        XCTAssertFalse(reloaded.isVisible); await reloaded.flush()
+    }
+
+    @MainActor
+    func testMarkdownLivePreviewIncrementalRestyleParityAndFallbackGlyphLayout() throws {
+        _ = NSApplication.shared
+        let panel = StickiesPanel(contentRect: NSRect(x: 0, y: 0, width: 280, height: 240), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let refPanel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 280, height: 240), styleMask: [.borderless], backing: .buffered, defer: false)
+        panel.allowKeyFocus = true
+        let edited = StickyMarkdownTextView(frame: NSRect(x: 0, y: 0, width: 260, height: 220))
+        let reference = StickyMarkdownTextView(frame: NSRect(x: 0, y: 0, width: 260, height: 220))
+        let otherField = NSTextField(frame: NSRect(x: 0, y: 220, width: 100, height: 20))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 240))
+        container.addSubview(edited); container.addSubview(otherField)
+        let editedDelegate = StickyLayoutManagerDelegate(), refDelegate = StickyLayoutManagerDelegate()
+        edited.layoutManager?.delegate = editedDelegate; reference.layoutManager?.delegate = refDelegate
+        panel.contentView = container; refPanel.contentView = reference
+        panel.makeKeyAndOrderFront(nil); refPanel.orderFront(nil)
+        defer {
+            panel.makeFirstResponder(nil); panel.orderOut(nil); panel.contentView = nil
+            refPanel.makeFirstResponder(nil); refPanel.orderOut(nil); refPanel.contentView = nil
+        }
+
+        // Live preview hides inactive markers and reveals the active caret line.
+        edited.string = "**bold**\n_italic_\n1. item"; edited.applyMarkdownStyling()
+        let storage = try XCTUnwrap(edited.textStorage)
+        XCTAssertEqual(storage.attribute(StickyMarkdownTextView.hiddenSyntaxAttributeKey, at: 0, effectiveRange: nil) as? Bool, true)
+        XCTAssertEqual(storage.attribute(StickyMarkdownTextView.hiddenSyntaxAttributeKey, at: 9, effectiveRange: nil) as? Bool, true)
+        XCTAssertNil(storage.attribute(StickyMarkdownTextView.hiddenSyntaxAttributeKey, at: 18, effectiveRange: nil))
+        XCTAssertTrue(panel.makeFirstResponder(edited)); edited.setSelectedRange(NSRange(location: 2, length: 0))
+        XCTAssertNil(storage.attribute(StickyMarkdownTextView.hiddenSyntaxAttributeKey, at: 0, effectiveRange: nil))
+        XCTAssertEqual(storage.attribute(StickyMarkdownTextView.hiddenSyntaxAttributeKey, at: 9, effectiveRange: nil) as? Bool, true)
+        XCTAssertTrue(panel.makeFirstResponder(otherField))
+        XCTAssertEqual(storage.attribute(StickyMarkdownTextView.hiddenSyntaxAttributeKey, at: 0, effectiveRange: nil) as? Bool, true)
+
+        // Incremental edits and cursor switches match a fresh full restyle.
+        XCTAssertTrue(panel.makeFirstResponder(edited))
+        edited.string = "Plain first line\nSecond plain line"; edited.applyMarkdownStyling()
+        edited.setSelectedRange(NSRange(location: 0, length: 0))
+        storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "# "); edited.didChangeText()
+        let tail = (edited.string as NSString).length
+        edited.setSelectedRange(NSRange(location: tail, length: 0))
+        storage.replaceCharacters(in: NSRange(location: tail, length: 0), with: "\n- [ ] call https://example.com\n> **bold** ~~strike~~"); edited.didChangeText()
+        let sep = (edited.string as NSString).range(of: "\nSecond").location
+        storage.replaceCharacters(in: NSRange(location: sep, length: 1), with: " "); edited.didChangeText()
+        edited.setSelectedRange(NSRange(location: (edited.string as NSString).length, length: 0))
+
+        reference.updateExternalText(edited.string); XCTAssertTrue(refPanel.makeFirstResponder(reference))
+        reference.setSelectedRange(edited.selectedRange()); reference.applyMarkdownStyling()
+        let keys: [NSAttributedString.Key] = [
+            .font, .foregroundColor, .paragraphStyle, .strikethroughStyle,
+            StickyMarkdownTextView.linkAttributeKey, StickyMarkdownTextView.checkboxAttributeKey,
+            StickyMarkdownTextView.blockquoteAttributeKey, StickyMarkdownTextView.hiddenSyntaxAttributeKey,
+        ]
+        func assertMatch(_ phase: String) throws {
+            let refStorage = try XCTUnwrap(reference.textStorage)
+            XCTAssertEqual(storage.length, refStorage.length, phase)
+            for idx in 0..<storage.length {
+                let lhs = storage.attributes(at: idx, effectiveRange: nil), rhs = refStorage.attributes(at: idx, effectiveRange: nil)
+                for key in keys { XCTAssertEqual(lhs[key] as? NSObject, rhs[key] as? NSObject, "\(phase): \(key.rawValue) at \(idx)") }
+            }
+        }
+        try assertMatch("focused")
+        panel.makeFirstResponder(nil); refPanel.makeFirstResponder(nil)
+        try assertMatch("unfocused")
+
+        // Fallback font layout for CJK, accents, and symbols across direct insert and IME commit.
+        edited.isRichText = false; edited.string = ""; edited.applyMarkdownStyling()
+        XCTAssertTrue(panel.makeFirstResponder(edited))
+        let layout = try XCTUnwrap(edited.layoutManager), text = "验收笔记 · Tahoe\nCafé ☀"
+        func checkFallback() throws {
+            edited.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            layout.ensureLayout(for: try XCTUnwrap(edited.textContainer))
+            XCTAssertEqual(edited.string, text)
+            for idx in [0, 1, 2, 3, text.utf16.count - 1] { XCTAssertNotEqual(layout.glyph(at: layout.glyphIndexForCharacter(at: idx)), 0) }
+        }
+        try checkFallback()
+        edited.selectAll(nil)
+        edited.setMarkedText("yanshou", selectedRange: NSRange(location: 7, length: 0), replacementRange: edited.selectedRange())
+        try checkFallback()
+    }
+}

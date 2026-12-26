@@ -72,7 +72,7 @@ enum AX {
         if let actual = self.frame(e),
            abs(actual.width-frame.width) > 2 || abs(actual.height-frame.height) > 2 {
             // macOS can constrain the initial resize using the old position.
-            // A single post-position size write follows Rectangle's established AX sequence.
+            // A single post-position size write applies the requested dimensions after moving.
             var size = frame.size
             guard let value = AXValueCreate(.cgSize,&size),
                   AXUIElementSetAttributeValue(e,kAXSizeAttribute as CFString,value) == .success else { return false }

@@ -4,8 +4,8 @@
 
 - Build bundle (verifies `LC_BUILD_VERSION` minos 14.0 + SDK and runs lints): `bash scripts/build.sh`
 - Run structural and invariant lints: `python3 scripts/repo_lint.py`
-- Run XCTest groups: `python3 scripts/testing/catalog.py unit <group>` (discover groups via `catalog.py list`)
-- For custom SwiftPM invocations, source `scripts/swift-sdk-options.sh` and pass `"${taskbar_sdk_options[@]}"` (plus `"${taskbar_swift_sandbox_options[@]+"${taskbar_swift_sandbox_options[@]}"}"` when `MTB_SANDBOXED=1`). For standalone `swiftc` fixtures, pass `-sdk "$taskbar_sdk_path" -target "$(uname -m)-apple-macosx14.0" -Xlinker -platform_version -Xlinker macos -Xlinker 14.0 -Xlinker "$taskbar_sdk_version"`.
+- Run XCTests serially with shared SDK options: `bash scripts/test.sh` (optional target/suite filter args, e.g. `bash scripts/test.sh TaskbarCoreTests` or `bash scripts/test.sh RuntimeTests`)
+- For custom SwiftPM invocations, source `scripts/swift-sdk-options.sh` and pass `"${taskbar_sdk_options[@]}"` (plus `"${taskbar_swift_sandbox_options[@]+"${taskbar_swift_sandbox_options[@]}"}"` when `MTB_SANDBOXED=1`).
 
 ## Compatibility
 
@@ -16,7 +16,7 @@ ProperTaskbar is unreleased. Never add or retain compatibility layers: replace o
 - Validate once at trust boundaries (disk/`UserDefaults` decoding, live AppKit/AX/WindowServer/SkyLight/ScreenCapture state, external app bundles/paths, and public `TaskbarCore` APIs); distinguish missing files (`CocoaError.fileReadNoSuchFile`) from corrupt/IO errors instead of swallowing failures with `try?`.
 - Avoid defensive internal theater: use non-optional or `unowned` references when ownership is guaranteed (not `weak var x: T? = nil` + `x?.y ?? fallback`), and do not duplicate `Settings` clamps/normalization, redundant `refresh()` calls, impossible-state fallbacks, or unreachable error cases.
 - Avoid speculative seams: do not add injectable clock/pointer/service closures (e.g. `() -> TimeInterval` or `() -> NSPoint`), optional DI `init` parameters, unused default arguments, single-conformer protocols, or helpers without an active production or existing-test caller.
-- Keep normal runs free of unrequested machinery: no always-on tracing, unconditional `status.json` writes, per-launch backup files, or E2E/proof paths outside `#if TASKBAR_E2E` or explicit opt-in flags.
+- Keep normal runs free of unrequested machinery: no always-on tracing, unconditional `status.json` writes, per-launch backup files, or diagnostic paths outside explicit opt-in flags (`--status-file`, `--refresh-trace`).
 
 ## Animation, testing, and review
 

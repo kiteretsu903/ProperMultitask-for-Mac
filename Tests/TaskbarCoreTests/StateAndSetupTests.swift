@@ -1,0 +1,107 @@
+import XCTest
+@testable import TaskbarCore
+
+final class StateAndSetupTests: XCTestCase {
+    func testSetupHealthRootCauseSuppressionDismissalAndAppPanelOnly() {
+        let missingAX = SetupHealth.evaluate(SetupHealthInput(
+            accessibilityGranted: false, previewsEnabled: true, screenRecordingGranted: false,
+            windowGestureEnabled: true, windowGestureConflict: true, loginAtLoginEnabled: true,
+            loginNeedsApproval: true, shortcutNeedsRecovery: true, gestureNeedsRecovery: true
+        ))
+        XCTAssertEqual(missingAX.active, [.accessibility, .screenRecording, .trackpadGestureConflict, .loginItemsApproval])
+        XCTAssertFalse(missingAX.hasIgnored)
+
+        let engineAndRecovery = SetupHealth.evaluate(SetupHealthInput(
+            accessibilityGranted: true, previewsEnabled: true, screenRecordingGranted: false,
+            windowGestureEnabled: true, windowGestureConflict: true, loginAtLoginEnabled: false,
+            loginNeedsApproval: false, shortcutNeedsRecovery: false, gestureNeedsRecovery: false,
+            windowGestureNeedsRecovery: true, windowGestureNeedsEngine: true,
+            dismissed: [SetupAlertID.screenRecording.rawValue]
+        ))
+        XCTAssertEqual(engineAndRecovery.active, [.screenRecording, .trackpadGestureConflict, .windowGestureEngine, .inputRecovery])
+        XCTAssertEqual(engineAndRecovery.visible, [.trackpadGestureConflict, .windowGestureEngine, .inputRecovery])
+        XCTAssertTrue(engineAndRecovery.hasIgnored)
+
+        // App Panel-only suppresses Screen Recording, allows Carbon recovery without AX, and gates AX when required.
+        let carbonOnly = SetupHealth.evaluate(SetupHealthInput(
+            accessibilityGranted: false, previewsEnabled: true, screenRecordingGranted: false,
+            loginAtLoginEnabled: false, loginNeedsApproval: false, shortcutNeedsRecovery: true,
+            gestureNeedsRecovery: false, appPanelOnly: true, accessibilityRequired: false
+        ))
+        XCTAssertEqual(carbonOnly.active, [.inputRecovery])
+
+        let appPanelAX = SetupHealth.evaluate(SetupHealthInput(
+            accessibilityGranted: false, previewsEnabled: true, screenRecordingGranted: false,
+            windowGestureEnabled: true, windowGestureConflict: true, loginAtLoginEnabled: true,
+            loginNeedsApproval: true, shortcutNeedsRecovery: true, gestureNeedsRecovery: false,
+            windowGestureNeedsRecovery: true, windowGestureNeedsEngine: true, appPanelOnly: true, accessibilityRequired: true
+        ))
+        XCTAssertEqual(appPanelAX.active, [.accessibility, .trackpadGestureConflict, .windowGestureEngine, .loginItemsApproval])
+    }
+
+    func testShortcutValidationCodableRecoveryGatingAndConflicts() throws {
+        XCTAssertTrue(KeyCombo.defaultAppPanelCustom.isAcceptable)
+        XCTAssertFalse(KeyCombo(keyCode: 0, modifiers: 0, keyName: "A").isValid)
+        XCTAssertFalse(KeyCombo(keyCode: 53, modifiers: KeyCombo.commandBit, keyName: "⎋").isValid)
+        XCTAssertFalse(KeyCombo(keyCode: 54, modifiers: KeyCombo.commandBit, keyName: "⌘").isValid)
+        XCTAssertTrue(KeyCombo(keyCode: 13, modifiers: KeyCombo.commandBit, keyName: "W").isReservedBySystem)
+        XCTAssertTrue(KeyCombo(keyCode: 48, modifiers: KeyCombo.commandBit | KeyCombo.shiftBit, keyName: "⇥").isReservedBySystem)
+        let ctrlOptW = KeyCombo(keyCode: 13, modifiers: KeyCombo.controlBit | KeyCombo.optionBit, keyName: "W")
+        XCTAssertTrue(ctrlOptW.isAcceptable && ctrlOptW.title == "⌃⌥W")
+
+        let optR = KeyCombo(keyCode: 15, modifiers: KeyCombo.optionBit, keyName: "R")
+        var settings = ShortcutSettings.defaults
+        settings.appPanelMode = .custom
+        settings.assign(.defaultAppPanelCustom, to: .toggleAppPanel)
+        settings.assign(optR, to: .toggleRunningApps)
+        settings.setTaskbarSlotModifier(.controlOption)
+        let decoded = try JSONDecoder().decode(ShortcutSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(decoded, settings)
+        XCTAssertEqual(decoded.activeBinding(for: .toggleRunningApps, runningAppsEnabled: true), optR)
+        XCTAssertNil(decoded.activeBinding(for: .toggleRunningApps, runningAppsEnabled: false))
+
+        let dirtyJSON = #"{"appPanelMode":"custom","taskbarSlotModifier":"option","bindings":{"toggleStickies":{"keyCode":1,"modifiers":524288,"keyName":"S"},"previousTaskbarWindow":{"keyCode":"bad"},"newSticky":{"keyCode":13,"modifiers":1048576,"keyName":"W"},"openSettings":{"keyCode":0,"modifiers":0,"keyName":"A"},"unknownAction":{"keyCode":118,"modifiers":0,"keyName":"F4"}}}"#
+        let cleaned = try JSONDecoder().decode(ShortcutSettings.self, from: Data(dirtyJSON.utf8)).normalized
+        XCTAssertEqual(cleaned.bindings[.toggleStickies]?.title, "⌥S")
+        XCTAssertEqual(cleaned.bindings.count, 1)
+
+        // Conflict resolution across single actions, 1-9 taskbar slots, and inactive remembered App Panel binding.
+        let optS = KeyCombo(keyCode: 1, modifiers: KeyCombo.optionBit, keyName: "S")
+        let opt3 = KeyCombo(keyCode: KeyCombo.numberRowKeyCodes[2], modifiers: KeyCombo.optionBit, keyName: "3")
+        var conflicts = ShortcutSettings.defaults
+        conflicts.assign(optS, to: .toggleStickies)
+        conflicts.assign(optS, to: .newSticky, replacingConflicts: false)
+        XCTAssertNil(conflicts.bindings[.newSticky])
+        conflicts.assign(optS, to: .newSticky, replacingConflicts: true)
+        XCTAssertNil(conflicts.bindings[.toggleStickies]); XCTAssertEqual(conflicts.bindings[.newSticky], optS)
+
+        conflicts.assign(opt3, to: .openSettings)
+        conflicts.setTaskbarSlotModifier(.option, clearingConflicts: false)
+        XCTAssertEqual(conflicts.taskbarSlotModifier, .off)
+        conflicts.setTaskbarSlotModifier(.option, clearingConflicts: true)
+        XCTAssertNil(conflicts.bindings[.openSettings])
+        XCTAssertEqual(conflicts.conflict(for: opt3, assigningTo: .toggleStickies), .taskbarSlots(.option))
+
+        var remembered = ShortcutSettings.defaults
+        remembered.bindings[.toggleAppPanel] = optS
+        XCTAssertTrue(remembered.isDefault)
+        remembered.bindings[.toggleStickies] = optS
+        XCTAssertNil(remembered.normalized.bindings[.toggleAppPanel])
+    }
+
+    func testTaskbarSlotResolutionAndWindowStepping() {
+        XCTAssertEqual(TaskbarShortcutNavigation.resolveSlot(.init(pinnedBundleID: "com.apple.Safari", windows: [TaskbarShortcutNavigation.WindowEntry<Int>]())), .launchPinned("com.apple.Safari"))
+        XCTAssertEqual(TaskbarShortcutNavigation.resolveSlot(.init(pinnedBundleID: nil, windows: [.init(id: 10, focused: true, minimized: false, appHidden: false)])), .toggleSingleWindow(10))
+        XCTAssertEqual(TaskbarShortcutNavigation.resolveSlot(.init(pinnedBundleID: nil, windows: [.init(id: 1, focused: true, minimized: false, appHidden: false), .init(id: 2, focused: false, minimized: true, appHidden: false)])), .activateWindow(2))
+        XCTAssertEqual(TaskbarShortcutNavigation.resolveSlot(.init(pinnedBundleID: nil, windows: [.init(id: 1, focused: false, minimized: true, appHidden: false), .init(id: 2, focused: false, minimized: false, appHidden: false)])), .activateWindow(2))
+
+        let entries: [TaskbarShortcutNavigation.WindowEntry<Int>] = [
+            .init(id: 100, focused: false, minimized: true, appHidden: false),
+            .init(id: 200, focused: true, minimized: false, appHidden: false),
+            .init(id: 300, focused: false, minimized: false, appHidden: false),
+        ]
+        XCTAssertEqual(TaskbarShortcutNavigation.stepWindow(in: entries, forward: true), 300)
+        XCTAssertEqual(TaskbarShortcutNavigation.stepWindow(in: entries, forward: false), 100)
+        XCTAssertNil(TaskbarShortcutNavigation.stepWindow(in: [TaskbarShortcutNavigation.WindowEntry<Int>](), forward: true))
+    }
+}

@@ -37,7 +37,7 @@ import TaskbarCore
         return (capsuleActionRevision, permit)
     }
     let shelf: ShelfPortal
-    let shelfProof: Bool
+    private let allowSystemIntegration: Bool
     let writeStatusFile: Bool
     let globalGesture = ShelfGlobalGesture()
     let windowGesture = WindowGlobalGesture()
@@ -152,9 +152,6 @@ import TaskbarCore
     private var hasRenderedInitialScan = false
     var missing: [WindowIdentity: Int] = [:]
     var scanCount = 0
-    #if TASKBAR_E2E
-    var e2e: E2ERunner?
-    #endif
     var tokens: [NSObjectProtocol] = []
     var runningAppsObserver: NSKeyValueObservation?
     private var appearanceObserver: NSKeyValueObservation?
@@ -168,29 +165,28 @@ import TaskbarCore
     private var appliedRectangleBarHeight: Double?
     private var appliedAppPanelOnlyMode = false
 
-    init(stateDirectory: URL, e2e: Bool, settingsSuite: String? = nil, shelfProof: Bool = false, writeStatusFile: Bool = false,
+    init(stateDirectory: URL, settingsSuite: String? = nil, writeStatusFile: Bool = false,
          readActiveSpaces: (() -> [String: ActiveSpace])? = nil,
-         shelfProofAppRoot: URL? = nil, snapshotService: SnapshotService? = nil,
+         snapshotService: SnapshotService? = nil,
          separateSpaces: Bool = NSScreen.screensHaveSeparateSpaces, globalShortcutService: GlobalShortcutManager? = nil) {
         snapshots = snapshotService ?? SnapshotService()
         self.stateDirectory = stateDirectory
         self.separateSpaces = separateSpaces
         self.writeStatusFile = writeStatusFile
         self.readActiveSpaces = readActiveSpaces ?? { PrivateWindowAPI.shared.activeSpaceStates() }
-        self.shelfProof = shelfProof
-        shelf = ShelfPortal(directory: stateDirectory,proof: shelfProof,
-                            catalogueProvider: shelfProof ? shelfProofAppRoot.map { ApplicationIndex(directory:stateDirectory,roots:[$0]) } : nil)
+        let allowSystemIntegration = settingsSuite == nil
+        self.allowSystemIntegration = allowSystemIntegration
+        shelf = ShelfPortal(directory: stateDirectory)
         stickies = StickiesController(url: stateDirectory.appendingPathComponent("stickies.json"))
-        settings = Settings(suite: e2e ? "app.mactaskbar.e2e" : settingsSuite)
+        settings = Settings(suite: settingsSuite)
         preview = PreviewController(settings:settings)
         snapshots.stageManagerProtection = !settings.appPanelOnlyMode && settings.previewStageManagerProtection
         snapshots.smallQuality = settings.previewSmallQuality
         snapshots.maximumCacheBytes = (!settings.appPanelOnlyMode && settings.previewImageCaching) ? SnapshotService.defaultMaximumCacheBytes : 0
         snapshots.preferredThumbnailHeight = settings.previewHeight
-        rectangle = RectangleCompatibility(directory: stateDirectory,allowed: !e2e && settingsSuite == nil && !shelfProof)
-        globalShortcut = globalShortcutService ?? GlobalShortcutManager(directory:stateDirectory,allowSystemOverride:!e2e && settingsSuite == nil && !shelfProof)
-        loginLaunch = LoginLaunchService(allowed:!e2e && settingsSuite == nil && !shelfProof)
-        if e2e { settings.defaults.removePersistentDomain(forName: "app.mactaskbar.e2e") }
+        rectangle = RectangleCompatibility(directory: stateDirectory,allowed: allowSystemIntegration)
+        globalShortcut = globalShortcutService ?? GlobalShortcutManager(directory:stateDirectory,allowSystemOverride:allowSystemIntegration)
+        loginLaunch = LoginLaunchService(allowed:allowSystemIntegration)
         do {
             windowOrder = try JSONDecoder().decode(TaskbarOrder.self, from: Data(contentsOf: orderURL))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
@@ -577,7 +573,7 @@ import TaskbarCore
         }
         refresh()
         if settings.appPanelOnlyMode { rectangle.refresh(self) }
-        if !settings.appPanelOnlyMode && LaunchOrigin.shouldShowPermissionSettings(accessibility:AXIsProcessTrusted(),isolated:shelfProof,atLogin:launchedAtLogin) { showSettings(page:.general) }
+        if !settings.appPanelOnlyMode && LaunchOrigin.shouldShowPermissionSettings(accessibility:AXIsProcessTrusted(),isolated:!allowSystemIntegration,atLogin:launchedAtLogin) { showSettings(page:.general) }
     }
     private func applyTaskbarAppearance() {
         preview.applyStyle(settings.style)
@@ -702,7 +698,7 @@ import TaskbarCore
         reconcileUnifiedExclusions()
     }
     private func armShortcutRecoveryWatchdog() {
-        guard !shelfProof, !watchdogStarted, let path = Bundle.main.executableURL else { return }
+        guard allowSystemIntegration, !watchdogStarted, let path = Bundle.main.executableURL else { return }
         watchdogStarted = true
         let p = Process(); p.executableURL = path
         p.arguments = ["--watchdog",String(getpid()),"--state-dir",stateDirectory.path]
@@ -3555,11 +3551,14 @@ import TaskbarCore
         await orderWriter.flush()
         await stickies.flush()
         await rectangle.stopAndDrain(self)
+        RefreshDiagnostics.shared.flush(wait: true)
     }
     func writeStatus() {
-        guard writeStatusFile else { return }
+        let shouldFlushTrace = RefreshDiagnostics.shared.hasTraceOutput
+        guard writeStatusFile || shouldFlushTrace else { return }
         if motionWork.deferIfNeeded(.status,{ [weak self] in self?.writeStatus() }) { return }
-        RefreshDiagnostics.shared.flush()
+        if shouldFlushTrace { RefreshDiagnostics.shared.flush() }
+        guard writeStatusFile else { return }
         let json: [String: Any] = ["accessibility": AXIsProcessTrusted(),"screenRecording": snapshots.permitted,"previewStageManagerProtection":settings.previewStageManagerProtection,"previewStageManagerProtectionActive":snapshots.protectionActive,
             "protectedPreviewCount":snapshots.protectedPreviewCount,"protectedPreviewBytes":snapshots.protectedPreviewBytes,"pid": getpid(),
             "loginStartupEnabled":loginLaunch.enabled,"loginStartupState":loginLaunch.state.rawValue,

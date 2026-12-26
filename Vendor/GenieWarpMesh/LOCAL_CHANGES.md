@@ -17,4 +17,4 @@ Modified files:
 - `Vendor/GenieWarpMesh/Sources/GenieWarpMesh/GenieDirection.swift`
 - `Vendor/GenieWarpMesh/Sources/GenieWarpMesh/EasingType.swift`
 
-Summary of local adaptations: runtime SkyLight and `CAMeshTransform` symbol lookup with graceful fallback, cancellable display-link lifecycle, same-pose symmetric reversal, primary-screen global coordinate conversion, reference-fitted entry passage, and live-material outline support.
+Summary of local adaptations: runtime SkyLight and `CAMeshTransform` symbol lookup with graceful fallback, cancellable display-link lifecycle, same-pose symmetric reversal, primary-screen global coordinate conversion, reference-fitted entry passage, live-material outline support, and removal of the unused upstream debug overlay files.

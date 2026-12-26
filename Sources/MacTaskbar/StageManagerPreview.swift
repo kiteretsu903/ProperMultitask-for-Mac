@@ -1,7 +1,7 @@
 import AppKit
 import TaskbarCore
 
-/// Rectangle's on-demand preference lookup. Reuse one defaults object; callers
+/// On-demand com.apple.WindowManager Stage Manager preference lookup. Reuse one defaults object; callers
 /// refresh once per preview interaction or focus change, never on a timer or per image/frame.
 @MainActor enum StageManagerSystemSettings {
     private static let defaults=UserDefaults(suiteName:"com.apple.WindowManager")

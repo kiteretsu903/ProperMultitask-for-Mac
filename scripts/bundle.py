@@ -1,7 +1,9 @@
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 
@@ -33,23 +35,40 @@ def compile_icon(resources, minimum_version):
         return plistlib.loads(metadata.read_bytes())
 
 
+def verify_build_metadata(executable):
+    """Check every Mach-O architecture against the deployment target and selected SDK."""
+    sdk = subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-version'], text=True).strip()
+    output = subprocess.check_output(['xcrun', 'vtool', '-show-build', str(executable)], text=True)
+    builds = re.findall(r'platform\s+(\S+)\s+minos\s+(\S+)\s+sdk\s+(\S+)', output)
+    if not builds or any(row != ('MACOS', '14.0', sdk) for row in builds):
+        raise ValueError(f'Unexpected build metadata for {executable}:\n{output}')
+    return {'minimum': '14.0', 'sdk': sdk, 'architectures': len(builds), 'loadCommands': output}
+
+
+def bundle_app():
+    info = application_info('ProperTaskbar', 'ProperTaskbar', 'app.mactaskbar.local', True)
+    path = Path('dist') / 'ProperTaskbar.app' / 'Contents' / 'Info.plist'
+    resources = path.parent / 'Resources'
+    if resources.exists():
+        shutil.rmtree(resources)
+    resources.mkdir(parents=True)
+    info.update(compile_icon(resources, info['LSMinimumSystemVersion']))
+    shutil.copy2("LICENSE", resources / "LICENSE")
+    shutil.copy2("Vendor/GenieWarpMesh/LICENSE", resources / "GenieWarpMesh-LICENSE.txt")
+    for locale in ('en', 'zh-Hans'):
+        shutil.copytree(
+            Path('Sources/TaskbarCore/Resources') / f'{locale}.lproj',
+            resources / f'{locale}.lproj',
+        )
+    path.write_bytes(plistlib.dumps(info))
+
+
 if __name__ == '__main__':
-    for name, executable, bundle_id, accessory in [
-        ('ProperTaskbar', 'ProperTaskbar', 'app.mactaskbar.local', True),
-        ('Taskbar Fixture', 'TaskbarFixture', 'app.mactaskbar.fixture', False),
-    ]:
-        info = application_info(name, executable, bundle_id, accessory)
-        path = Path('dist') / f'{name}.app' / 'Contents' / 'Info.plist'
-        if executable == 'ProperTaskbar':
-            resources = path.parent / 'Resources'
-            if resources.exists():
-                shutil.rmtree(resources)
-            resources.mkdir()
-            info.update(compile_icon(resources, info['LSMinimumSystemVersion']))
-            shutil.copy2("Vendor/GenieWarpMesh/LICENSE", resources / "GenieWarpMesh-LICENSE.txt")
-            for locale in ('en', 'zh-Hans'):
-                shutil.copytree(
-                    Path('Sources/TaskbarCore/Resources') / f'{locale}.lproj',
-                    resources / f'{locale}.lproj',
-                )
-        path.write_bytes(plistlib.dumps(info))
+    if len(sys.argv) >= 2 and sys.argv[1] == '--verify-metadata':
+        targets = sys.argv[2:]
+        if not targets:
+            raise SystemExit('Usage: bundle.py --verify-metadata <executable> [...]')
+        for target in targets:
+            verify_build_metadata(target)
+    else:
+        bundle_app()

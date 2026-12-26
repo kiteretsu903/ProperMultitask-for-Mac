@@ -1,10 +1,11 @@
 import Foundation
 
 /// Opt-in diagnostic trace. Returns immediately when disabled; detailed rows
-/// and disk I/O require --refresh-trace PATH (or proof/status flags).
+/// and disk I/O require --refresh-trace PATH (or --status-file).
 final class RefreshDiagnostics: @unchecked Sendable {
     static let shared = RefreshDiagnostics()
     let enabled: Bool
+    var hasTraceOutput: Bool { url != nil }
     private let lock = NSLock()
     private let writer = DispatchQueue(label: "app.mactaskbar.refresh-trace",qos: .utility)
     private var counts: [String:Int] = [:]
@@ -14,10 +15,10 @@ final class RefreshDiagnostics: @unchecked Sendable {
     private let url: URL?
     init() {
         let args = ProcessInfo.processInfo.arguments
-        if let index = args.firstIndex(of: "--refresh-trace"), index+1 < args.count {
-            self.url = URL(fileURLWithPath: args[index+1])
+        if let path = LaunchArguments.argumentValue("--refresh-trace", in: args) {
+            self.url = URL(fileURLWithPath: path)
         } else { self.url = nil }
-        let optInArgs = ["--refresh-trace","--status-file","--shelf-proof","--work-area-proof","--e2e"]
+        let optInArgs = ["--refresh-trace", "--status-file"]
         self.enabled = self.url != nil || optInArgs.contains(where: args.contains)
     }
     func record(_ event: String, fields: @autoclosure () -> [String:Any] = [:], elapsed: Double? = nil) {

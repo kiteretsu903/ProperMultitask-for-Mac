@@ -19,8 +19,6 @@ import CGSPrivate
 /// ## 座標系
 /// 全ての public メソッドの矩形パラメータは **Cocoa座標系 (左下原点)** を使用する。
 /// `NSWindow.frame` や `NSScreen.frame` の値をそのまま渡せる。
-///
-/// ## デバッグオーバーレイ
 public class GenieEffect {
 
 	// MARK: - Configuration
@@ -31,8 +29,6 @@ public class GenieEffect {
 
     /// Feed content through the target near edge, using the measured reversible path.
     public var passesThroughTarget = false
-
-	/// デバッグオーバーレイ（設定するとカーブ軌跡データを出力する）
 
 	/// アニメーション中の progress 値を通知するコールバック (0.0〜1.0)
 	public var progressHandler: ((Double) -> Void)?
@@ -300,58 +296,6 @@ public class GenieEffect {
 		return corrected
 	}
 
-	// MARK: - Debug Overlay (External Layout Update)
-
-	/// 指定されたフレームのカーブおよびレイアウトデータでデバッグオーバーレイを更新する。
-	///
-	/// ソースまたはターゲットウインドウが移動した際にオーバーレイ表示を更新するためにアプリ側から呼び出す。
-	/// アニメーションは実行せず、カーブデータの計算と `debugOverlayReceiver` への送信のみ行う。
-	///
-	/// 座標系: Cocoa (左下原点)。
-	public func updateDebugOverlayForCurrentLayout(sourceFrame: CGRect,
-												   targetFrame: CGRect,
-												   direction: GenieDirection)
-	{
-		guard let overlay = debugOverlayReceiver else { return }
-		guard let screenHeight = NSScreen.screens.first?.frame.maxY else { return }
-		
-		let resolvedDirection = direction.resolved(from: sourceFrame, to: targetFrame)
-
-		// 一時的に状態を設定してカーブを計算
-		let savedTarget = self.targetRect
-		let savedDirection = self.direction
-		self.targetRect = targetFrame
-		self.direction = resolvedDirection
-
-		let cgFrameY = screenHeight - sourceFrame.origin.y - sourceFrame.height
-		let paths = computeCurvePaths(frame: sourceFrame, cgFrameY: cgFrameY, screenHeight: screenHeight)
-		let ext = computeExtensionEndpoints(paths: paths, targetFrame: targetFrame, direction: resolvedDirection, screenHeight: screenHeight)
-
-		// 補正カーブ（近接時のみ）
-		var correctedCurveData: CorrectedCurveData?
-		if let correctedFrame = computeCorrectedFrame(sourceFrame: sourceFrame, targetFrame: targetFrame, direction: resolvedDirection) {
-			correctedCurveData = computeCorrectedCurveDataInternal(
-				correctedFrame: correctedFrame, targetFrame: targetFrame,
-				direction: resolvedDirection, screenHeight: screenHeight
-			)
-		}
-
-		// 状態を復元
-		self.targetRect = savedTarget
-		self.direction = savedDirection
-
-		overlay.receiveCurveGuideData(
-			leftCurve: (p0: paths.leftP0, p1: paths.leftP1, p2: paths.leftP2, p3: paths.leftP3),
-			rightCurve: (p0: paths.rightP0, p1: paths.rightP1, p2: paths.rightP2, p3: paths.rightP3),
-			sourceFrame: sourceFrame,
-			targetFrame: targetFrame,
-			fitRect: paths.fitRect,
-			leftExtensionEnd: ext.left,
-			rightExtensionEnd: ext.right,
-			correctedData: correctedCurveData
-		)
-	}
-
 	// MARK: - Animation Lifecycle
 
 	private func startAnimation() {
@@ -365,10 +309,6 @@ public class GenieEffect {
 		}
         clock.start(at:Double(cutoffStart))
         currentProgress = isReversed ? 1 : 0
-
-
-		// デバッグオーバーレイにカーブ情報を送る
-		updateDebugOverlay()
 
 		startDisplayLink()
 	}
@@ -392,9 +332,6 @@ public class GenieEffect {
 				resetMeshWarp(for: window)
 			}
 		}
-
-		// アニメーション終了時にメッシュ外枠表示をクリア
-		debugOverlayReceiver?.clearMeshEdgePoints()
 
 		let finished = completion
         completion = nil
@@ -505,103 +442,6 @@ public class GenieEffect {
 		var r = passesThroughTarget ? timingProfile.value(t) : easingType.function(t)
 		if reversed { r = 1.0 - r }
 		return r
-	}
-
-	// MARK: - Debug Overlay
-
-	private func updateDebugOverlay() {
-		guard let overlay = debugOverlayReceiver else { return }
-		guard let screenHeight = NSScreen.screens.first?.frame.maxY else { return }
-
-		let frame = originalFrame
-		let cgFrameY = screenHeight - frame.origin.y - frame.height
-		let paths = computeCurvePaths(frame: frame, cgFrameY: cgFrameY, screenHeight: screenHeight)
-		let ext = computeExtensionEndpoints(paths: paths, targetFrame: targetRect, direction: direction, screenHeight: screenHeight)
-
-		// 補正カーブ（近接時のみ）
-		var correctedCurveData: CorrectedCurveData?
-		if let correctedFrame = computeCorrectedFrame(sourceFrame: frame, targetFrame: targetRect, direction: direction) {
-			correctedCurveData = computeCorrectedCurveDataInternal(
-				correctedFrame: correctedFrame, targetFrame: targetRect,
-				direction: direction, screenHeight: screenHeight
-			)
-		}
-
-		overlay.receiveCurveGuideData(
-			leftCurve: (p0: paths.leftP0, p1: paths.leftP1, p2: paths.leftP2, p3: paths.leftP3),
-			rightCurve: (p0: paths.rightP0, p1: paths.rightP1, p2: paths.rightP2, p3: paths.rightP3),
-			sourceFrame: frame,
-			targetFrame: targetRect,
-			fitRect: paths.fitRect,
-			leftExtensionEnd: ext.left,
-			rightExtensionEnd: ext.right,
-			correctedData: correctedCurveData
-		)
-	}
-
-	/// 補正フレームからカーブデータを計算する
-	///
-	/// correctedFrame に基づいてフルカーブ（P0〜P3）をそのまま生成する。
-	/// メッシュは computeGeniePoint 内で同じ correctedFrame から同一カーブを計算するため、ガイド線とメッシュの移動パスが完全に一致する。
-	///
-	/// trailing 辺がカーブ P0 に到達するのは progress 初期のみで、
-	/// retreat 完了時には t=rowSlide まで進んでいるが、これはカーブ形状の自然な挙動であり、ガイドカーブとの整合性に影響しない。
-	private func computeCorrectedCurveDataInternal(
-		correctedFrame: CGRect,
-		targetFrame: CGRect,
-		direction: GenieDirection,
-		screenHeight: CGFloat
-	) -> CorrectedCurveData {
-		let cgFrameY = screenHeight - correctedFrame.origin.y - correctedFrame.height
-		let paths = computeCurvePaths(frame: correctedFrame, cgFrameY: cgFrameY, screenHeight: screenHeight)
-		let ext = computeExtensionEndpoints(paths: paths, targetFrame: targetFrame, direction: direction, screenHeight: screenHeight)
-
-		return CorrectedCurveData(
-			leftCurve: (p0: paths.leftP0, p1: paths.leftP1, p2: paths.leftP2, p3: paths.leftP3),
-			rightCurve: (p0: paths.rightP0, p1: paths.rightP1, p2: paths.rightP2, p3: paths.rightP3),
-			leftExtensionEnd: ext.left,
-			rightExtensionEnd: ext.right,
-			sourceFrame: correctedFrame
-		)
-	}
-
-	/// P3 (near edge) から far edge への延長線終点を計算する (CG座標系)
-	private func computeExtensionEndpoints(
-		paths: CurvePaths,
-		targetFrame: CGRect,
-		direction: GenieDirection,
-		screenHeight: CGFloat
-	) -> (left: CGPoint, right: CGPoint) {
-		let targetCGY = screenHeight - targetFrame.origin.y - targetFrame.height
-		let targetTop = targetCGY
-		let targetBottom = targetCGY + targetFrame.height
-
-		switch direction {
-		case .auto, .bottom:
-			// P3 は targetTop (near edge), far edge は targetBottom
-			return (
-				left: CGPoint(x: paths.leftP3.x, y: targetBottom),
-				right: CGPoint(x: paths.rightP3.x, y: targetBottom)
-			)
-		case .top:
-			// P3 は targetBottom (near edge), far edge は targetTop
-			return (
-				left: CGPoint(x: paths.leftP3.x, y: targetTop),
-				right: CGPoint(x: paths.rightP3.x, y: targetTop)
-			)
-		case .left:
-			// P3 は maxX (near edge), far edge は origin.x
-			return (
-				left: CGPoint(x: targetFrame.origin.x, y: paths.leftP3.y),
-				right: CGPoint(x: targetFrame.origin.x, y: paths.rightP3.y)
-			)
-		case .right:
-			// P3 は origin.x (near edge), far edge は maxX
-			return (
-				left: CGPoint(x: targetFrame.maxX, y: paths.leftP3.y),
-				right: CGPoint(x: targetFrame.maxX, y: paths.rightP3.y)
-			)
-		}
 	}
 
 	// MARK: - Mesh Warp
@@ -724,39 +564,6 @@ public class GenieEffect {
             fail(lastWarpError)
             return
         }
-
-		// デバッグオーバーレイにメッシュ外枠の交点を送る（CG座標系）
-		if debugOverlayReceiver != nil {
-			var edgePoints = [CGPoint]()
-			// 上辺 (row=0), 下辺 (row=gh-1)
-			for col in 0..<gw {
-				let nx = CGFloat(col) / CGFloat(gw - 1)
-				for row in [0, gh - 1] {
-					let ny = CGFloat(row) / CGFloat(gh - 1)
-					let pt = computeGeniePoint(normalizedX: nx, normalizedY: ny,
-											   frame: computeFrame, cgFrameY: computeCgFrameY,
-											   screenHeight: screenHeight, progress: p)
-					edgePoints.append(pt)
-				}
-			}
-			// 左辺 (col=0), 右辺 (col=gw-1) — 角は上で追加済みなので除外
-			for row in 1..<(gh - 1) {
-				let ny = CGFloat(row) / CGFloat(gh - 1)
-				for col in [0, gw - 1] {
-					let nx = CGFloat(col) / CGFloat(gw - 1)
-					let pt = computeGeniePoint(normalizedX: nx, normalizedY: ny,
-											   frame: computeFrame, cgFrameY: computeCgFrameY,
-											   screenHeight: screenHeight, progress: p)
-					edgePoints.append(pt)
-				}
-			}
-			debugOverlayReceiver?.receiveMeshEdgePoints(
-				edgePoints,
-				gridWidth: gw,
-				gridHeight: gh,
-				screenHeight: screenHeight
-			)
-		}
 	}
 
     private func applyPassageWarp(to window: NSWindow, session: WarpSession, frame: CGRect, cgFrameY: CGFloat,

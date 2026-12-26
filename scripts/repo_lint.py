@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 from pathlib import Path
 import re
@@ -22,16 +23,6 @@ SETTINGS_ACCESSOR_ALLOWLIST = {
     "Sources/MacTaskbar/ShelfGestureDisplay.swift",
 }
 
-COMPAT_CHECKED_MODELS = {
-    "Sources/TaskbarCore/ShelfArrangement.swift",
-    "Sources/TaskbarCore/ShelfCategories.swift",
-    "Sources/TaskbarCore/TaskbarOrder.swift",
-    "Sources/MacTaskbar/ShelfBrowse.swift",
-    "Sources/MacTaskbar/Recovery.swift",
-    "Sources/MacTaskbar/ShelfCategoryStore.swift",
-    "Sources/MacTaskbar/StateFileWriter.swift",
-}
-
 LIVE_BLUR_ALLOWLIST = {
     "Sources/MacTaskbar/ShelfReveal.swift",
     "Sources/MacTaskbar/ShelfLaunchDeparture.swift",
@@ -42,31 +33,8 @@ CREATE_FILE_ALLOWLIST = {
     "Sources/MacTaskbar/ShelfPortal.swift",
 }
 
-SHELF_MOTION_RATE_OWNERS = {
-    "Sources/MacTaskbar/PanelMotion.swift",
-    "Sources/MacTaskbar/Views.swift",
-    "Sources/MacTaskbar/ShelfSurfaceMotion.swift",
-    "Sources/MacTaskbar/ShelfPagePlayback.swift",
-    "Sources/MacTaskbar/ShelfBrowseTransition.swift",
-    "Sources/MacTaskbar/ShelfCategoryDensityMorph.swift",
-    "Sources/MacTaskbar/ShelfModePicker.swift",
-    "Sources/MacTaskbar/ShelfLaunchDeparture.swift",
-    "Sources/MacTaskbar/ShelfReveal.swift",
-    "Sources/MacTaskbar/ShelfGlassMotionPlate.swift",
-    "Sources/MacTaskbar/ShelfGlassDepartureSurface.swift",
-    "Sources/MacTaskbar/ShelfSpring.swift",
-    "Sources/MacTaskbar/ShelfInteractionMotion.swift",
-    "Sources/MacTaskbar/ShelfLetterIndex.swift",
-    "Sources/MacTaskbar/ShelfCanvas.swift",
-    "Sources/MacTaskbar/PointerLight.swift",
-    "Sources/MacTaskbar/VistaLightView.swift",
-    "Sources/MacTaskbar/StickiesContent.swift",
-    "Sources/MacTaskbar/StickiesController.swift",
-    "Sources/MacTaskbar/RunningAppsContent.swift",
-    "Sources/MacTaskbar/RunningAppsController.swift",
-    "Sources/MacTaskbar/StickyFloatingWindow.swift",
-    "Sources/MacTaskbar/ShelfAlertPopover.swift",
-    "Sources/MacTaskbar/TaskbarControl.swift",
+SHELF_MOTION_RATE_EXEMPT = {
+    "Sources/MacTaskbar/ShelfMotionRate.swift",
 }
 
 BANNED_GHOST_SYMBOLS = ("NSCollectionView",)
@@ -202,15 +170,33 @@ def check_private_apis(root: Path, errors: list[str]) -> None:
 
 def check_prerelease_compat(root: Path, errors: list[str]) -> None:
     pat = re.compile(r'\b(legacy\w*|migrat\w*|schemaVersion|formatVersion)\b', re.IGNORECASE)
-    for rel in sorted(COMPAT_CHECKED_MODELS):
-        p = root / rel
-        if not p.is_file():
-            continue
+    persistence_pat = re.compile(r'\b(Codable|Decodable|Encodable|JSONDecoder|JSONEncoder|PropertyListDecoder|PropertyListEncoder|StateFileWriter|UserDefaults)\b')
+    apple_bundle_id_pat = re.compile(r'"com\.apple\.[^"]*"')
+
+    candidates: list[Path] = []
+    core_dir = root / "Sources/TaskbarCore"
+    if core_dir.is_dir():
+        candidates.extend(sorted(core_dir.glob("*.swift")))
+    app_dir = root / "Sources/MacTaskbar"
+    if app_dir.is_dir():
+        for p in sorted(app_dir.glob("*.swift")):
+            code = _strip_comments(p.read_text(encoding="utf-8", errors="replace"), ".swift")
+            if persistence_pat.search(code):
+                candidates.append(p)
+
+    for p in candidates:
+        rel = p.relative_to(root).as_posix()
+        in_block_comment = False
         for lineno, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-            stripped = re.sub(r"//.*$", "", line)
-            if _has_allow_comment(line, "no-prerelease-compat"):
+            if "/*" in line:
+                in_block_comment = True
+            code_part = "" if in_block_comment else re.sub(r"//.*$", "", line)
+            if "*/" in line:
+                in_block_comment = False
+            if not code_part or _has_allow_comment(line, "no-prerelease-compat"):
                 continue
-            m = pat.search(stripped)
+            cleaned = apple_bundle_id_pat.sub('""', code_part)
+            m = pat.search(cleaned)
             if m:
                 errors.append(f"[no-prerelease-compat] `{m.group(1)}` in {rel}:{lineno}; ProperTaskbar is unreleased, so replace formats outright without version/migration layers.")
 
@@ -224,11 +210,14 @@ def check_animation_and_appkit(root: Path, errors: list[str]) -> None:
         re.compile(r'NSClassFromString\(\s*"CAFilter"\s*\)'),
         re.compile(r'\.filters\s*='),
     ]
+    ca_anim_pat = re.compile(r'\bCA(?:Basic|Spring|Keyframe)Animation\(')
     for f in _source_files(root):
         rel = f.relative_to(root).as_posix()
         if not rel.startswith("Sources/"):
             continue
-        lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        raw = f.read_text(encoding="utf-8", errors="replace")
+        has_motion_rate = "ShelfMotionRate" in raw
+        lines = raw.splitlines()
         in_block_comment = False
         for lineno, line in enumerate(lines, 1):
             if "/*" in line:
@@ -250,13 +239,14 @@ def check_animation_and_appkit(root: Path, errors: list[str]) -> None:
                             continue
                         errors.append(f"[no-live-blur-filter] Live layer blur/filter pattern in {rel}:{lineno}; pre-bake offscreen textures and animate CA opacity instead.")
 
-            if "CADisplayLink(" in code_part or ".displayLink(target:" in code_part:
-                if "ShelfMotionRate" not in "\n".join(lines) and not _has_allow_comment(line, "shelf-motion-rate"):
-                    errors.append(f"[shelf-motion-rate] CADisplayLink in {rel}:{lineno} must configure 80-120 Hz cadence via ShelfMotionRate.")
+            if rel not in SHELF_MOTION_RATE_EXEMPT:
+                if "CADisplayLink(" in code_part or ".displayLink(target:" in code_part:
+                    if not has_motion_rate and not _has_allow_comment(line, "shelf-motion-rate"):
+                        errors.append(f"[shelf-motion-rate] CADisplayLink in {rel}:{lineno} must configure 80-120 Hz cadence via ShelfMotionRate.")
 
-            if rel in SHELF_MOTION_RATE_OWNERS and re.search(r'\bCA(?:Basic|Spring|Keyframe)Animation\(', code_part):
-                if "ShelfMotionRate" not in "\n".join(lines) and not _has_allow_comment(line, "shelf-motion-rate"):
-                    errors.append(f"[shelf-motion-rate] CAAnimation in {rel}:{lineno} must configure cadence via ShelfMotionRate.")
+                if rel.startswith("Sources/MacTaskbar/") and ca_anim_pat.search(code_part):
+                    if not has_motion_rate and not _has_allow_comment(line, "shelf-motion-rate"):
+                        errors.append(f"[shelf-motion-rate] CAAnimation in {rel}:{lineno} must configure cadence via ShelfMotionRate.")
 
             if re.search(r'\bNSAnimationContext\b|\.animator\(\)', code_part):
                 if not _has_allow_comment(line, "no-appkit-animator"):
@@ -267,7 +257,7 @@ def check_scripts_sdk_options(root: Path, errors: list[str]) -> None:
     scripts_dir = root / "scripts"
     if not scripts_dir.is_dir():
         return
-    exempt = {"scripts/swift-sdk-options.sh", "scripts/proof_support.py", "scripts/repo_lint.py", "scripts/repo_lint_test.py"}
+    exempt = {"scripts/swift-sdk-options.sh", "scripts/repo_lint.py", "scripts/repo_lint_test.py"}
     for f in sorted(scripts_dir.rglob("*")):
         if not f.is_file() or f.suffix not in (".sh", ".py"):
             continue
@@ -279,14 +269,47 @@ def check_scripts_sdk_options(root: Path, errors: list[str]) -> None:
         has_swift_cmd = bool(re.search(r'\bswift\s+(build|test)\b|\bswiftc\b', code))
         if not has_swift_cmd:
             continue
-        uses_shared = ("swift-sdk-options.sh" in raw) or ("swift_sdk_options" in raw) or ("swiftc_sdk_options" in raw)
-        if not uses_shared:
-            errors.append(f"[sdk-options] {rel} invokes swift build/test/swiftc without sourcing scripts/swift-sdk-options.sh or using scripts/proof_support.py; bare builds stamp the wrong macOS SDK.")
+        if "swift-sdk-options.sh" not in raw:
+            errors.append(f"[sdk-options] {rel} invokes swift build/test/swiftc without sourcing scripts/swift-sdk-options.sh; bare builds stamp the wrong macOS SDK.")
+
+
+def _bundle_copy_sources(btext: str, errors: list[str]) -> list[str]:
+    try:
+        tree = ast.parse(btext)
+    except SyntaxError as exc:
+        errors.append(f"[bundle-and-legal] scripts/bundle.py failed to parse: {exc.msg}.")
+        return []
+    sources: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        is_copy2 = (
+            isinstance(func, ast.Attribute)
+            and func.attr == "copy2"
+            and isinstance(func.value, ast.Name)
+            and func.value.id == "shutil"
+        )
+        if is_copy2 and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+            sources.append(node.args[0].value)
+    return sources
 
 
 def check_bundle_and_legal(root: Path, errors: list[str]) -> None:
     third_party = root / "THIRD_PARTY.md"
     tp_text = third_party.read_text(encoding="utf-8", errors="replace") if third_party.is_file() else ""
+
+    bundle_py = root / "scripts/bundle.py"
+    btext = bundle_py.read_text(encoding="utf-8", errors="replace") if bundle_py.is_file() else ""
+    copied_list = _bundle_copy_sources(btext, errors) if bundle_py.is_file() else []
+    copied_sources = set(copied_list)
+
+    has_root_license = (root / "LICENSE").is_file()
+    if not has_root_license:
+        errors.append("[bundle-and-legal] Missing root LICENSE file.")
+    elif bundle_py.is_file() and "LICENSE" not in copied_sources:
+        errors.append("[bundle-and-legal] scripts/bundle.py must copy root LICENSE into app bundle.")
+
     vendor_dir = root / "Vendor"
     if vendor_dir.is_dir():
         for sub in sorted(vendor_dir.iterdir()):
@@ -296,12 +319,21 @@ def check_bundle_and_legal(root: Path, errors: list[str]) -> None:
                 errors.append(f"[bundle-and-legal] Vendor/{sub.name} is missing LICENSE file.")
             if sub.name not in tp_text:
                 errors.append(f"[bundle-and-legal] Vendor/{sub.name} is not attributed in THIRD_PARTY.md.")
+            if bundle_py.is_file() and f"Vendor/{sub.name}/LICENSE" not in copied_sources:
+                errors.append(f"[bundle-and-legal] scripts/bundle.py must copy Vendor/{sub.name}/LICENSE into app bundle.")
 
-    bundle_py = root / "scripts/bundle.py"
+    licenses_dir = root / "LICENSES"
+    if licenses_dir.is_dir():
+        for f in sorted(licenses_dir.iterdir()):
+            if not f.is_file() or f.name.startswith("."):
+                continue
+            if f.stem not in tp_text:
+                errors.append(f"[bundle-and-legal] LICENSES/{f.name} is not attributed in THIRD_PARTY.md (orphaned license?).")
+            if bundle_py.is_file() and f"LICENSES/{f.name}" not in copied_sources:
+                errors.append(f"[bundle-and-legal] scripts/bundle.py must copy LICENSES/{f.name} into app bundle.")
+
     if bundle_py.is_file():
-        btext = bundle_py.read_text(encoding="utf-8", errors="replace")
-        for m in re.finditer(r'shutil\.copy2\(\s*"([^"]+)"', btext):
-            src_rel = m.group(1)
+        for src_rel in copied_list:
             if src_rel.endswith(".md"):
                 errors.append(f"[bundle-and-legal] scripts/bundle.py must not ship markdown doc `{src_rel}` inside app bundle.")
             if not (root / src_rel).is_file():
@@ -309,6 +341,8 @@ def check_bundle_and_legal(root: Path, errors: list[str]) -> None:
         m_min = re.search(r"LSMinimumSystemVersion\s*=\s*'([^']+)'", btext)
         if not m_min or m_min.group(1) != KNOWN_MINOS:
             errors.append(f"[bundle-and-legal] scripts/bundle.py LSMinimumSystemVersion must match {KNOWN_MINOS}.")
+        if "def verify_build_metadata" not in btext or not re.search(rf"""['"]{re.escape(KNOWN_MINOS)}['"]""", btext.split("def verify_build_metadata", 1)[1]):
+            errors.append(f"[bundle-and-legal] scripts/bundle.py verify_build_metadata must check minos {KNOWN_MINOS}.")
 
     pkg = root / "Package.swift"
     if pkg.is_file() and ".macOS(.v14)" not in pkg.read_text(encoding="utf-8", errors="replace"):
@@ -317,10 +351,6 @@ def check_bundle_and_legal(root: Path, errors: list[str]) -> None:
     sdk_sh = root / "scripts/swift-sdk-options.sh"
     if sdk_sh.is_file() and not re.search(rf"\bmacos(?:\s+-Xlinker)?\s+{re.escape(KNOWN_MINOS)}\b", sdk_sh.read_text(encoding="utf-8", errors="replace")):
         errors.append(f"[bundle-and-legal] scripts/swift-sdk-options.sh must pass macos {KNOWN_MINOS} to -platform_version.")
-
-    proof_py = root / "scripts/proof_support.py"
-    if proof_py.is_file() and f'"{KNOWN_MINOS}"' not in proof_py.read_text(encoding="utf-8", errors="replace"):
-        errors.append(f"[bundle-and-legal] scripts/proof_support.py verify_build_metadata must check minos {KNOWN_MINOS}.")
 
 
 def check_taskbarcore_imports(root: Path, errors: list[str]) -> None:
@@ -360,31 +390,6 @@ def check_atomic_writes(root: Path, errors: list[str]) -> None:
                 errors.append(f"[atomic-writes] Non-atomic `.write(to:)` in {rel}:{lineno}; pass `options: .atomic` to prevent torn state files.")
             if "createFile(atPath:" in code and rel not in CREATE_FILE_ALLOWLIST and not _has_allow_comment(line, "atomic-writes"):
                 errors.append(f"[atomic-writes] Unlisted `createFile(atPath:)` in {rel}:{lineno}; use atomic write or document append-log necessity.")
-
-
-def check_test_catalog_parity(root: Path, errors: list[str]) -> None:
-    cat_path = root / "scripts/testing/catalog.py"
-    tests_dir = root / "Tests"
-    if not cat_path.is_file() or not tests_dir.is_dir():
-        return
-    ctext = cat_path.read_text(encoding="utf-8", errors="replace")
-    m = re.search(r"DIRECTORIES\s*=\s*\{([^}]+)\}", ctext)
-    if not m:
-        errors.append("[test-catalog-parity] Cannot parse DIRECTORIES from scripts/testing/catalog.py.")
-        return
-    known_dirs = set(re.findall(r':\s*"([^"]+)"', m.group(1)))
-    targets = ("TaskbarCoreTests", "ShelfRuntimeTests")
-    for target in targets:
-        tdir = tests_dir / target
-        if not tdir.is_dir():
-            continue
-        for f in sorted(tdir.rglob("*.swift")):
-            rel = f.relative_to(tdir)
-            if not rel.parts or rel.parts[0] not in known_dirs:
-                errors.append(f"[test-catalog-parity] Test file Tests/{target}/{rel.as_posix()} is outside catalog.py behavior groups {sorted(known_dirs)}.")
-            classes = re.findall(r"\bclass\s+(\w+)\s*:\s*XCTestCase", f.read_text(encoding="utf-8", errors="replace"))
-            if not classes:
-                errors.append(f"[test-catalog-parity] Tests/{target}/{rel.as_posix()} defines no XCTestCase subclass discoverable by catalog.py.")
 
 
 def _strip_code_fences(text: str) -> str:
@@ -507,83 +512,10 @@ def check_no_em_dash(root: Path, errors: list[str]) -> None:
                 errors.append(f"[no-em-dash] Em dash in {rel}:{lineno}; rewrite using commas, colons, or separate sentences.")
 
 
-def check_watch_registry(root: Path, errors: list[str]) -> None:
-    watch_path = root / "scripts/watch_registry.json"
-    if not watch_path.is_file():
-        errors.append("[upstream-watch] Missing scripts/watch_registry.json; restore the upstream diff registry.")
-        return
-    try:
-        data = json.loads(watch_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        errors.append(f"[upstream-watch] Invalid JSON in scripts/watch_registry.json: {exc}.")
-        return
-
-    third_party = root / "THIRD_PARTY.md"
-    tp_text = third_party.read_text(encoding="utf-8", errors="replace") if third_party.is_file() else ""
-    if not isinstance(data, dict):
-        errors.append("[upstream-watch] scripts/watch_registry.json must be a JSON object.")
-        return
-    upstreams = data.get("upstreams")
-    if not isinstance(upstreams, dict) or not upstreams:
-        errors.append("[upstream-watch] scripts/watch_registry.json must define at least one upstream.")
-        return
-    for name, info in sorted(upstreams.items()):
-        commit = info.get("reviewed_commit") if isinstance(info, dict) else None
-        url = info.get("url") if isinstance(info, dict) else None
-        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
-            errors.append(f"[upstream-watch] Upstream `{name}` must have a 40-char lowercase hex reviewed_commit.")
-        if not isinstance(url, str) or not url.strip():
-            errors.append(f"[upstream-watch] Upstream `{name}` is missing a repository url.")
-        if name not in tp_text:
-            errors.append(f"[upstream-watch] Watched upstream `{name}` is not attributed in THIRD_PARTY.md.")
-
-    topics = data.get("topics")
-    if not isinstance(topics, list) or not topics:
-        errors.append("[upstream-watch] scripts/watch_registry.json must define at least one topic.")
-        return
-    for topic in topics:
-        if not isinstance(topic, dict):
-            errors.append("[upstream-watch] Topic entry must be a JSON object.")
-            continue
-        raw_id = topic.get("id")
-        tid = raw_id.strip() if isinstance(raw_id, str) and raw_id.strip() else None
-        label = tid or "<missing>"
-        description = topic.get("description")
-        owners = topic.get("local_owners")
-        invariants = topic.get("invariants")
-        watches = topic.get("watches")
-        if tid is None:
-            errors.append("[upstream-watch] Topic is missing a non-empty string `id`.")
-        if not isinstance(description, str) or not description.strip():
-            errors.append(f"[upstream-watch] Topic `{label}` must define a non-empty string `description`.")
-        if not isinstance(invariants, list) or not invariants or not all(isinstance(i, str) and i.strip() for i in invariants):
-            errors.append(f"[upstream-watch] Topic `{label}` must define a non-empty list of string `invariants`.")
-        if not isinstance(owners, list) or not owners:
-            errors.append(f"[upstream-watch] Topic `{label}` must define non-empty local_owners.")
-        else:
-            for owner in owners:
-                if not isinstance(owner, str) or not owner.startswith("Sources/") or not (root / owner).is_file():
-                    errors.append(f"[upstream-watch] Topic `{label}` references missing or non-Sources local_owner `{owner}`.")
-        if not isinstance(watches, list) or not watches:
-            errors.append(f"[upstream-watch] Topic `{label}` must define at least one upstream watch.")
-        else:
-            for watch in watches:
-                if not isinstance(watch, dict):
-                    errors.append(f"[upstream-watch] Topic `{label}` watch entry must be a JSON object.")
-                    continue
-                uname = watch.get("upstream", "")
-                paths = watch.get("paths")
-                if not isinstance(uname, str) or uname not in upstreams:
-                    errors.append(f"[upstream-watch] Topic `{label}` references undeclared upstream `{uname}`.")
-                if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p.strip() for p in paths):
-                    errors.append(f"[upstream-watch] Topic `{label}` watch for `{uname}` must list non-empty string `paths`.")
-
-
 def lint(root: Path) -> dict:
     root = root.resolve()
     errors: list[str] = []
     check_private_apis(root, errors)
-    check_watch_registry(root, errors)
     check_prerelease_compat(root, errors)
     check_animation_and_appkit(root, errors)
     check_scripts_sdk_options(root, errors)
@@ -591,7 +523,6 @@ def lint(root: Path) -> dict:
     check_taskbarcore_imports(root, errors)
     check_settings_chokepoint(root, errors)
     check_atomic_writes(root, errors)
-    check_test_catalog_parity(root, errors)
     check_docs(root, errors)
     check_no_em_dash(root, errors)
     return {"ok": not errors, "error_count": len(errors), "errors": errors}

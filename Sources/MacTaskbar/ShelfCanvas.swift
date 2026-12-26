@@ -1245,8 +1245,6 @@ final class ShelfTile: NSView {
     var dragValid: ((String,UUID) -> Bool)?
     var dragSourceIsFolder: ((String) -> Bool)?
     var canReorderCategoryScope: ((String) -> Bool)?
-    var dragResolution: (([String:Any]) -> Void)?
-    private var lastDragResolution: TimeInterval = 0
     var commitFolderDrop: ((String,String,[String:ShelfGrid.Position]?) -> Bool)?
     var commitDrop: ((String,String?,Int,String?) -> Bool)?
     var rootInsertionPlan: ((String,ShelfGrid.Position) -> [String:ShelfGrid.Position]?)?
@@ -3031,14 +3029,7 @@ final class ShelfTile: NSView {
     private func updateDrop(_ info: NSDraggingInfo, allowEdgeScroll: Bool = true) -> NSDragOperation {
         guard validDrag(info), let source = info.draggingPasteboard.string(forType:Self.dragType) else { clearDrop(); return [] }
         let point = content.convert(info.draggingLocation,from:nil), now = ProcessInfo.processInfo.systemUptime
-        let result = updateDrop(source:source,point:point,time:now,allowEdgeScroll:allowEdgeScroll)
-        if now-lastDragResolution >= 0.15, dragResolution != nil {
-            lastDragResolution = now
-            dragResolution?(["source":source,"scope":scope ?? "root","x":point.x,"y":point.y,
-                             "operation":result.rawValue,"proposal":dropProposal.map { String(describing:$0.action) } ?? "none",
-                             "contentMotion":contentMotionActive,"offset":offset,"targetPage":targetPage])
-        }
-        return result
+        return updateDrop(source:source,point:point,time:now,allowEdgeScroll:allowEdgeScroll)
     }
     /// Same resolver for native motion, hover ticks and the final mouse release.
     @discardableResult func updateDrop(source: String, point: NSPoint, time: Double, allowEdgeScroll: Bool = true) -> NSDragOperation {

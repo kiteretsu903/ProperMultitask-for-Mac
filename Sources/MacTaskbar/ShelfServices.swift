@@ -369,35 +369,6 @@ actor ApplicationIndex {
     }
 }
 
-@MainActor final class ShelfMetrics {
-    private var samples: [String:[Double]] = [:]
-    private var counts: [String:Int] = [:]
-    private var maxima: [String:Double] = [:]
-    let enabled: Bool
-    init(enabled: Bool) { self.enabled = enabled }
-    func record(_ name: String, since start: TimeInterval) {
-        guard enabled else { return }; counts[name,default: 0] += 1
-        var values = samples[name,default: []]; if values.count == 1024 { values.removeFirst() }
-        let elapsed = (ProcessInfo.processInfo.systemUptime-start)*1000
-        maxima[name] = max(maxima[name] ?? 0,elapsed)
-        values.append(elapsed); samples[name] = values
-    }
-    var snapshot: [String:Any] {
-        var output: [String:Any] = [:]
-        for (name,values) in samples {
-            let sorted = values.sorted()
-            var metric: [String:Any] = ["count":counts[name] ?? 0,"retained":sorted.count,
-                "p50Milliseconds":sorted[(sorted.count-1)/2],"maxMilliseconds":maxima[name] ?? 0]
-            if sorted.count >= 100 {
-                metric["p95Milliseconds"] = sorted[Int(Double(sorted.count-1)*0.95)]
-                metric["p99Milliseconds"] = sorted[Int(Double(sorted.count-1)*0.99)]
-            }
-            output[name] = metric
-        }
-        return output
-    }
-}
-
 /// The window's public display link follows the display on cross-screen transfers.
 /// Callbacks measure scheduled main-loop work, never rendered frames or photons.
 @MainActor final class ShelfDisplayPulse: NSObject {
