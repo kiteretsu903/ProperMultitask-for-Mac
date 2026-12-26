@@ -612,7 +612,7 @@ private struct SwitcherSizeSample: View {
         .frame(width: height * (folders ? 1.6 : 1.35) + 6)
         .background {
             if style.usesLiquidGlass, #available(macOS 26, *) {
-                Color.clear.glassEffect(.clear, in: RoundedRectangle(cornerRadius: 7))
+                Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 7))
             } else {
                 RoundedRectangle(cornerRadius: 7).fill(.white.opacity(style.dark ? 0.11 : 0.42))
             }

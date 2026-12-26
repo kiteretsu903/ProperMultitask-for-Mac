@@ -243,7 +243,7 @@ private final class SwitcherThumbnail: NSView {
                     surface.wantsLayer = true
                     if style.usesLiquidGlass, #available(macOS 26, *) {
                         let glass = NSGlassEffectView(frame:surface.bounds)
-                        glass.style = .clear
+                        glass.style = .regular
                         glass.cornerRadius = contour.effectiveRadius
                         surface.addSubview(glass)
                     } else {
