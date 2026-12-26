@@ -976,4 +976,5 @@
 "⌥  Option + 1–9" = "⌥  Option + 1–9";
 "⌥⇧  Option + Shift + 1–9" = "⌥⇧  Option + Shift + 1–9";
 "Don’t Show Again" = "不再提示";
-"Enable Screen Recording to see window thumbnails." = "建议开启屏幕录制权限，以显示窗口缩略图。";
+"Enable Window Previews" = "开启窗口缩略图";
+"Allow Screen Recording to see window thumbnails." = "允许屏幕录制，即可在任务栏预览窗口内容。";

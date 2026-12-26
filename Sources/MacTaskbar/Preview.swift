@@ -18,7 +18,9 @@ enum PreviewAction: CaseIterable, Hashable {
     var contextMenu: ((TrackedWindow) -> AppMenu)?
     var onActivityChanged: (() -> Void)?
     private weak var fullHoverCard: PreviewCard?
-    init() {
+    private let settings: Settings
+    init(settings: Settings = Settings()) {
+        self.settings = settings
         fullSize.onActivityChanged = { [weak self] in self?.onActivityChanged?() }
     }
     func reconcileFullSizeHover() {
@@ -715,7 +717,7 @@ enum PreviewAction: CaseIterable, Hashable {
     func show(windows: [TrackedWindow], anchor: NSRect, screen: NSScreen, snapshots: SnapshotService,
               style: TaskbarStyle, previewHeight: CGFloat,
               sessionAlreadyStarted: Bool = false,
-              appIcons: [TaskbarAppIdentity:NSImage] = [:], clickSettings: Settings? = nil,
+              appIcons: [TaskbarAppIdentity:NSImage] = [:],
               consumeHandoff: (() -> HoverPopoverPose?)? = nil,
               isStillValid: @escaping () -> Bool = { true },
               canCreateWindow: @escaping (TrackedWindow) async -> Bool,
@@ -743,7 +745,7 @@ enum PreviewAction: CaseIterable, Hashable {
             let replayAnchor = self.anchorRect.isEmpty ? anchor : self.anchorRect
             self.show(windows:replayWindows,anchor:replayAnchor,screen:screen,snapshots:snapshots,
                       style:self.presentationStyle,previewHeight:previewHeight,sessionAlreadyStarted:true,
-                      appIcons:appIcons,clickSettings:clickSettings,isStillValid:isStillValid,
+                      appIcons:appIcons,isStillValid:isStillValid,
                       canCreateWindow:canCreateWindow,choose:choose,perform:perform)
         }
         let missing = snapshots.permitted ? Self.firstViewport(windows,screen:screen,snapshots:snapshots,height:previewHeight).filter {
@@ -752,7 +754,7 @@ enum PreviewAction: CaseIterable, Hashable {
         guard !missing.isEmpty else {
             guard isStillValid() else { return }
             present(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,style:style,
-                    previewHeight:previewHeight,appIcons:appIcons,clickSettings:clickSettings,consumeHandoff:consumeHandoff,
+                    previewHeight:previewHeight,appIcons:appIcons,consumeHandoff:consumeHandoff,
                     canCreateWindow:canCreateWindow,choose:choose,perform:perform)
             return
         }
@@ -782,14 +784,14 @@ enum PreviewAction: CaseIterable, Hashable {
             self.onActivityChanged?()
             guard stillValid else { return }
             self.present(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,style:style,
-                         previewHeight:previewHeight,appIcons:appIcons,clickSettings:clickSettings,initialImages:images,prepared:Set(missing.map(\.identity)),
+                         previewHeight:previewHeight,appIcons:appIcons,initialImages:images,prepared:Set(missing.map(\.identity)),
                          consumeHandoff:consumeHandoff,
                          canCreateWindow:canCreateWindow,choose:choose,perform:perform)
         }
     }
     private func present(windows: [TrackedWindow], anchor: NSRect, screen: NSScreen, snapshots: SnapshotService,
               style: TaskbarStyle, previewHeight: CGFloat,
-              appIcons: [TaskbarAppIdentity:NSImage], clickSettings: Settings?,
+              appIcons: [TaskbarAppIdentity:NSImage],
               initialImages: [WindowIdentity:NSImage] = [:], prepared: Set<WindowIdentity> = [],
               consumeHandoff: (() -> HoverPopoverPose?)? = nil,
               canCreateWindow: @escaping (TrackedWindow) async -> Bool,
@@ -806,20 +808,20 @@ enum PreviewAction: CaseIterable, Hashable {
             let titles = currentWindows.map { $0.title.isEmpty ? $0.appName : $0.title }
             let longest = titles.map { ($0 as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:13)]).width }.max() ?? 0
             var hint: PreviewPermissionHint?
-            if let clickSettings, !clickSettings.dismissedPreviewPermissionHint {
+            if !settings.dismissedPreviewPermissionHint {
                 hint = PreviewPermissionHint(openSettings: { [weak self] in
                     self?.hide()
                     Task {
                         await snapshots.requestPermission()
                         SettingsWindow.openScreenCaptureSettings()
                     }
-                }, dismiss: { [weak self] in
-                    clickSettings.dismissedPreviewPermissionHint = true
+                }, dismiss: { [weak self, settings] in
+                    settings.dismissedPreviewPermissionHint = true
                     self?.cards.first?.list?.hint = nil
                     self?.reflowCards()
                 })
             }
-            let width = min(screen.visibleFrame.width-16, min(360,max(hint == nil ? 240 : 306,ceil(longest)+88)))
+            let width = min(screen.visibleFrame.width-16, min(360,max(hint == nil ? 240 : 310,ceil(longest)+88)))
             list = PreviewWindowList(width:width,hint:hint)
         }
         if panel != nil && displayID == destinationID &&

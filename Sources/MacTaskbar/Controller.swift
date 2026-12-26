@@ -8,7 +8,7 @@ import TaskbarCore
     let settings: Settings
     let rectangle: RectangleCompatibility
     let stateDirectory: URL
-    let preview = PreviewController()
+    let preview: PreviewController
     let stickies: StickiesController
     let runningAppsMonitor = RunningAppsMonitor()
     let runningApps = RunningAppsController()
@@ -182,6 +182,7 @@ import TaskbarCore
                             catalogueProvider: shelfProof ? shelfProofAppRoot.map { ApplicationIndex(directory:stateDirectory,roots:[$0]) } : nil)
         stickies = StickiesController(url: stateDirectory.appendingPathComponent("stickies.json"))
         settings = Settings(suite: e2e ? "app.mactaskbar.e2e" : settingsSuite)
+        preview = PreviewController(settings:settings)
         snapshots.stageManagerProtection = !settings.appPanelOnlyMode && settings.previewStageManagerProtection
         snapshots.smallQuality = settings.previewSmallQuality
         snapshots.maximumCacheBytes = (!settings.appPanelOnlyMode && settings.previewImageCaching) ? SnapshotService.defaultMaximumCacheBytes : 0
@@ -3153,12 +3154,7 @@ import TaskbarCore
         }
         cancelPreviewHover()
         previewHoverButton = button; previewHoverWindows = identities; hoverDisplayID = display.geometry.id
-        if !permitted {
-            guard windows.count > 1 else { preview.hide(); return }
-            // A mouse move over a clicked group must not replace its permission hint.
-            if previewAnchorButton === button, preview.cards.first?.list != nil,
-               preview.cards.map(\.identity) == identities { return }
-        }
+        if !permitted && windows.count == 1 { preview.hide(); return }
         snapshots.beginPreviewSession()
         syncPreviewCacheActivity()
         let revision = previewHoverRevision
@@ -3259,7 +3255,7 @@ import TaskbarCore
             }
         }
         preview.show(windows: windows,anchor: screenRect(button),screen: display.screen,snapshots: snapshots,style: settings.style,previewHeight: settings.previewHeight,
-                     sessionAlreadyStarted:fromHover, appIcons:appIcons, clickSettings:fromHover ? nil : settings,
+                     sessionAlreadyStarted:fromHover, appIcons:appIcons,
                      consumeHandoff: consumeHandoff,
                      isStillValid: { [weak self,weak button] in
                          guard let self, let button, button.window?.isVisible == true,

@@ -11,7 +11,7 @@ struct PreviewPermissionHint {
 final class PreviewWindowList {
     let width: CGFloat
     var hint: PreviewPermissionHint?
-    var footerHeight: CGFloat { hint == nil ? 0 : 78 }
+    var footerHeight: CGFloat { hint == nil ? 0 : 126 }
     init(width: CGFloat, hint: PreviewPermissionHint?) {
         self.width = width
         self.hint = hint
@@ -587,12 +587,23 @@ private struct TrafficLightGlyph: View {
 }
 
 @MainActor private struct PreviewListRow: View {
+    let showsAppIcon: Bool
     @ObservedObject var card: PreviewCard
     var body: some View {
         Button { card.activate() } label: {
             HStack(spacing:8) {
-                Image(nsImage:card.icon ?? TaskbarIconCache.fallbackApplicationIcon)
-                    .resizable().frame(width:24,height:24)
+                if showsAppIcon {
+                    Image(nsImage:card.icon ?? TaskbarIconCache.fallbackApplicationIcon)
+                        .resizable().frame(width:24,height:24)
+                } else {
+                    ZStack {
+                        if card.windowState.minimized {
+                            Image(systemName:"minus").foregroundStyle(.secondary)
+                        } else if card.windowState.focused {
+                            Image(systemName:"checkmark")
+                        }
+                    }.font(.system(size:12,weight:.semibold)).frame(width:14)
+                }
                 Text(card.displayName).font(.system(size:13)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength:0)
             }
@@ -608,8 +619,8 @@ private struct TrafficLightGlyph: View {
         .overlay(alignment:.trailing) {
             if card.actionsPresented {
                 Button { card.performAction(.closeWindow) } label: {
-                    Image(systemName:"xmark").font(.system(size:10,weight:.semibold))
-                        .frame(width:20,height:20).background(.primary.opacity(0.14),in:Circle())
+                    Image(systemName:"xmark").font(.system(size:9,weight:.semibold))
+                        .frame(width:17,height:17).background(.primary.opacity(0.14),in:Circle())
                         .frame(width:card.geometry.rowClose.width,height:card.geometry.rowClose.height)
                         .contentShape(Rectangle())
                 }
@@ -618,7 +629,7 @@ private struct TrafficLightGlyph: View {
                 .padding(.trailing,card.frame.width-card.geometry.rowClose.maxX)
             }
         }
-        .background(.primary.opacity(card.actionsPresented ? 0.13 : 0),in:RoundedRectangle(cornerRadius:14))
+        .background(.primary.opacity(card.actionsPresented ? 0.13 : 0),in:Capsule())
         .disabled(!card.active).allowsHitTesting(card.active).accessibilityHidden(!card.active)
         .onHover { card.setCardHovered($0) }
     }
@@ -700,7 +711,7 @@ private struct TrafficLightGlyph: View {
 @MainActor private struct PreviewPlateScene: View {
     @ObservedObject var state: PreviewSceneState
     var body: some View {
-        PreviewPlate(style:state.style,radius:CGFloat(PreviewLayout.plateCornerRadius))
+        PreviewPlate(style:state.style,radius:state.cards.first?.list == nil ? CGFloat(PreviewLayout.plateCornerRadius) : 22)
             .shadow(color:.black.opacity(state.style.dark ? 0.22 : 0.16),radius:12,y:3)
             .padding(PreviewChrome.shadowInset)
             .frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -713,29 +724,46 @@ private struct TrafficLightGlyph: View {
         VStack(spacing:0) {
             rows
             if let list = state.cards.first?.list, let hint = list.hint {
-                VStack(alignment:.leading,spacing:7) {
-                    Divider()
-                    Text(L10n.tr("Enable Screen Recording to see window thumbnails."))
-                        .font(.system(size:12)).fixedSize(horizontal:false,vertical:true)
-                    HStack {
-                        Button(L10n.tr("Open Settings"),action:hint.openSettings).buttonStyle(.borderedProminent)
-                        Spacer()
-                        Button(L10n.tr("Don’t Show Again"),action:hint.dismiss).buttonStyle(.plain)
-                    }.controlSize(.small)
-                }.padding(.horizontal,12).frame(height:list.footerHeight)
+                VStack(alignment:.leading,spacing:0) {
+                    HStack(spacing:8) {
+                        Image(systemName:"rectangle.on.rectangle")
+                            .font(.system(size:15,weight:.medium))
+                            .foregroundStyle(state.style.dark ? Color.cyan : Color.blue)
+                        Text(L10n.tr("Enable Window Previews")).font(.system(size:13,weight:.semibold))
+                    }.frame(height:19)
+                    Text(L10n.tr("Allow Screen Recording to see window thumbnails."))
+                        .font(.system(size:12)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal:false,vertical:true).padding(.top,5)
+                    HStack(spacing:12) {
+                        Button(action:hint.openSettings) {
+                            Text(L10n.tr("Open Settings")).padding(.horizontal,14).frame(height:26)
+                                .foregroundStyle(.white).background(Color.blue.gradient,in:Capsule())
+                        }
+                        Button(L10n.tr("Don’t Show Again"),action:hint.dismiss)
+                    }.font(.system(size:12,weight:.medium)).buttonStyle(PreviewActionStyle()).padding(.top,12)
+                }
+                .padding(12)
+                .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
+                .background(.primary.opacity(state.style.dark ? 0.10 : 0.06),in:RoundedRectangle(cornerRadius:16))
+                .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(.primary.opacity(0.14),lineWidth:0.5))
+                .padding(.horizontal,3).padding(.top,5).padding(.bottom,3)
+                .frame(height:list.footerHeight)
             }
         }
         .padding(CGFloat(PreviewLayout.chromeInset))
         .frame(maxWidth:.infinity,maxHeight:.infinity)
     }
     private var rows: some View {
-        ScrollView(.vertical) {
+        let showsAppIcon = state.cards.first?.list != nil && state.cards.contains {
+            $0.windowState.bundleID != state.cards.first?.windowState.bundleID
+        }
+        return ScrollView(.vertical) {
             VStack(alignment:.leading,spacing:0) {
                 ForEach(Array(state.rows.enumerated()),id:\.offset) { rowIndex,row in
                     HStack(alignment:.top,spacing:0) {
                         ForEach(Array(row.enumerated()),id:\.element.identity) { index,card in
                             Group {
-                                if card.list != nil { PreviewListRow(card:card) }
+                                if card.list != nil { PreviewListRow(showsAppIcon:showsAppIcon,card:card) }
                                 else { PreviewCardContent(card:card) }
                             }.id(card.identity)
                                 .padding(.leading,card.frame.minX-(index == 0 ? 0 : row[index-1].frame.maxX))
