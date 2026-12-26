@@ -527,6 +527,11 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         changed?()
     }
 
+    func cancelModifierShortcuts() {
+        setDoubleTapState(.idle)
+        slotHoldCancelled = true
+        cancelSlotOverlay()
+    }
     func cancelSlotOverlay() {
         slotHoldWork?.cancel()
         slotHoldWork = nil

@@ -280,7 +280,7 @@ struct ShelfCategoryManagerData {
             "\(s.dismissedAICategoryBanner)",
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)|\(s.autoRestartRectangle)|\(rectangleExternalChange)|\(rectangleCanReapply)|\(controller.rectangle.layoutHelperUrlEnabled)|\(rectangleLayoutHelperAvailable)|\(rectangleLayoutHelperNeedsMaster)|\(rectangleLayoutHelperRestartAvailable)|\(rectangleRestarting)|\(rectangleLayoutHelperError)|\(controller.rectangle.running != nil)",
             rectangleSummary, status, controller.loginLaunch.status,
-            "\(s.shortcutSettings.fingerprint)|\(controller.globalShortcut.statusFingerprint)|\(controller.canRetryShortcuts)",
+            "\(s.shortcutSettings.fingerprint)|\(controller.windowSwitcher.failed)|\(controller.globalShortcut.statusFingerprint)|\(controller.canRetryShortcuts)",
             "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.globalGesture.needsAttention)|\(controller.canRetryOpeningGesture)",
             "\(s.windowGestureSettings)|\(controller.windowGesture.status)|\(controller.windowGesture.engineSummary)|\(controller.windowGesture.registered)|\(controller.windowGesture.needsAttention)|\(controller.windowGesture.systemConflict)|\(controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted().map(String.init).joined(separator: ","))",
             "\(s.stickiesEnabled)|\(s.stickiesOpenTrigger.rawValue)|\(s.stickiesCardSize.rawValue)|\(controller.stickies.noteCount)|\(controller.stickies.loadError ?? "")|\(controller.stickies.saveError ?? "")|\(controller.stickies.statusMessage)",

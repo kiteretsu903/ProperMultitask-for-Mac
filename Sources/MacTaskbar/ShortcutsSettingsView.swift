@@ -53,6 +53,7 @@ import TaskbarCore
     var body: some View {
         Group {
             appPanelSection
+            switcherSection
             runningAppsSection
             stickiesSection
             taskbarSection
@@ -63,6 +64,27 @@ import TaskbarCore
         .onChange(of: shortcutSettings) { _, _ in
             pendingConflict = nil
         }
+    }
+
+    private var switcherSection: some View {
+        let shortcuts = model.binding(\Settings.shortcutSettings)
+        return Section {
+            Toggle(L10n.tr("Replace system ⌘Tab"), isOn: shortcuts.replaceCommandTab)
+                .accessibilityIdentifier("switcher-enabled")
+            if settings.appPanelOnlyMode {
+                Text(L10n.tr("Unavailable in App Panel only mode.")).font(.caption).foregroundStyle(.secondary)
+            } else if shortcutSettings.replaceCommandTab {
+                if model.controller.windowSwitcher.failed {
+                    warning(L10n.tr("Could not capture ⌘Tab. Check Accessibility access."))
+                }
+                Toggle(L10n.tr("Show windows from current desktop only"), isOn: shortcuts.switcherCurrentDesktop)
+                Toggle(L10n.tr("Include minimized windows"), isOn: shortcuts.switcherMinimized)
+                Toggle(L10n.tr("Include hidden apps"), isOn: shortcuts.switcherHidden)
+            }
+        } header: {
+            Text(L10n.tr("Window Switcher")).font(.headline)
+        }
+        .disabled(settings.appPanelOnlyMode)
     }
 
     private var appPanelSection: some View {
@@ -281,6 +303,14 @@ import TaskbarCore
         Section {
             SettingsDisclosure(title: L10n.tr("Built-in shortcuts"), symbol: "keyboard") {
                 VStack(alignment: .leading, spacing: 10) {
+                    Text(L10n.tr("Window Switcher")).font(.subheadline.weight(.medium))
+                    builtInRow(L10n.tr("Switch windows"), "⌘Tab / ⇧⌘Tab")
+                    builtInRow(L10n.tr("Switch app groups"), "⌥⌘← / ⌥⌘→")
+                    builtInRow(L10n.tr("Cycle within group"), "⌘`")
+                    builtInRow(L10n.tr("Navigate grid"), "← ↑ ↓ →")
+                    builtInRow(L10n.tr("Close window"), "⌘W")
+                    builtInRow(L10n.tr("Quit app"), "⌘Q")
+                    builtInRow(L10n.tr("Close panel"), "⎋")
                     Text(L10n.tr("App Panel (when open)"))
                         .font(.subheadline.weight(.medium))
                     builtInRow(L10n.tr("Close panel"), "⎋")

@@ -1,0 +1,178 @@
+import AppKit
+import TaskbarCore
+
+@MainActor final class WindowSwitcher {
+    private unowned let controller: TaskbarController
+    private var input: SwitcherInput?
+    private var recent: [SwitcherID] = []
+    private var session: SwitcherSession?
+    private var overlay: SwitcherPanel?
+    private var pending: DispatchWorkItem?
+    private(set) var failed = false
+    var active: Bool { session != nil }
+
+    init(controller: TaskbarController) { self.controller = controller }
+
+    func configure(enabled: Bool) {
+        if !enabled {
+            input?.stop()
+            input = nil
+            failed = false
+            if active { dismiss() }
+            return
+        }
+        guard input == nil else { return }
+        let tap = SwitcherInput { [weak self] command in self?.handle(command) }
+        failed = !AXIsProcessTrusted() || !tap.start()
+        if !failed { input = tap }
+    }
+
+    private func remember(_ id: SwitcherID) {
+        guard recent.first != id else { return }
+        recent.removeAll { $0 == id }
+        recent.insert(id,at:0)
+    }
+
+    func activated(_ app: NSRunningApplication) {
+        guard input != nil, app.activationPolicy == .regular else { return }
+        if case .window(let id) = recent.first, id.pid == app.processIdentifier { return }
+        remember(.application(app))
+    }
+
+    func updateInventory(_ windows: [TrackedWindow], frontPID: Int32?, surfaces: [FullscreenSurface]?) {
+        guard input != nil else { return }
+        let ids = Set(windows.map(\.identity))
+        recent.removeAll {
+            switch $0 {
+            case .window(let id): return !ids.contains(id)
+            case .application(let app): return app.isTerminated
+            }
+        }
+        // Start with WindowServer stacking order before the first focus changes.
+        if recent.isEmpty, let surfaces {
+            for surface in surfaces.reversed() where surface.ordinary {
+                if let id = ids.first(where: { $0.windowID == surface.id && $0.pid == surface.pid }) {
+                    remember(.window(id))
+                }
+            }
+        }
+        if let focused = windows.first(where: { $0.focused && $0.identity.pid == frontPID }) {
+            remember(.window(focused.identity))
+        }
+    }
+
+    private func begin(_ direction: Int) {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
+        let workspace = NSWorkspace.shared
+        let front = workspace.frontmostApplication
+        let settings = controller.settings.shortcutSettings
+        var current: SwitcherID?
+        // Use optimistic focus only until a newer activation or AX focus arrives.
+        if case .focused(let id) = controller.focusFeedback, recent.first == .window(id) {
+            current = .window(id)
+        } else if let focused = controller.windows.first(where: { $0.focused && $0.identity.pid == front?.processIdentifier }) {
+            current = .window(focused.identity)
+        } else if let front { current = .application(front) }
+        if let current { remember(current) }
+        let inventory = Dictionary(grouping:controller.windows,by: { $0.identity.pid })
+        let displays = controller.displays
+        let geometry = displays.map(\.geometry)
+        var candidates: [SwitcherItem] = []
+        for app in workspace.runningApplications where app.activationPolicy == .regular && app.processIdentifier != getpid() {
+            if app.isHidden && !settings.switcherHidden { continue }
+            let pid = app.processIdentifier
+            let bundle = app.bundleIdentifier ?? "pid.\(pid)"
+            let name = app.localizedName ?? bundle
+            guard let windows = inventory[pid] else {
+                candidates.append(.init(id:.application(app),bundle:bundle,appName:name,title:name,
+                    size:CGSize(width:1.2,height:1),status:app.isHidden ? L10n.tr("Hidden") : nil))
+                continue
+            }
+            for window in windows {
+                if window.minimized && !settings.switcherMinimized { continue }
+                let owner = Geometry.owner(of:window.frame,displays:geometry)
+                let space = displays.first { $0.geometry.id == owner?.id }.flatMap { controller.activeSpace(for:$0) }
+                let local = SpaceFilter.includes(windowSpaces:window.spaces,activeSpace:space,allSpaces:false)
+                if !local && settings.switcherCurrentDesktop { continue }
+                var badges: [String] = []
+                if !local && space != nil && !window.spaces.isEmpty { badges.append(L10n.tr("Other desktop")) }
+                if window.minimized { badges.append(L10n.tr("Minimized")) }
+                if window.appHidden { badges.append(L10n.tr("Hidden")) }
+                candidates.append(.init(id:.window(window.identity),bundle:window.bundleID,appName:window.appName,
+                    title:window.title.isEmpty ? window.appName : window.title,size:window.frame.size,
+                    status:badges.isEmpty ? nil : badges.joined(separator:" · ")))
+            }
+        }
+        let ranks = Dictionary(uniqueKeysWithValues:recent.enumerated().map { ($1,$0) })
+        candidates.sort { ranks[$0.id,default:Int.max] < ranks[$1.id,default:Int.max] }
+        guard let start = SwitcherSession(recent:candidates,current:current,direction:direction,screen:screen.visibleFrame.size) else { return }
+        session = start
+        controller.prepareForWindowSwitcher()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let session = self.session else { return }
+            self.overlay = SwitcherPanel(session:session,screen:screen,controller:self.controller)
+            self.pending = nil
+        }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.1,execute:work)
+    }
+
+    func pointer(_ event: NSEvent.EventType?) {
+        guard event == .mouseMoved || event == .leftMouseDown,
+              let index = overlay?.hit(at:NSEvent.mouseLocation,click:event == .leftMouseDown) else { return }
+        session?.selected = index
+        if event == .leftMouseDown {
+            input?.cancelSelection()
+            handle(.commit)
+        } else { overlay?.select(index) }
+    }
+
+    private func handle(_ command: SwitcherCommand) {
+        if command == .disabled {
+            configure(enabled:false)
+            failed = true
+            return
+        }
+        guard var session else {
+            if case .step(let direction) = command { begin(direction) }
+            return
+        }
+        switch command {
+        case .cancel: dismiss()
+        case .commit, .close, .quit:
+            let id = session.items[session.selected].id
+            dismiss()
+            switch id {
+            case .window(let identity):
+                guard let window = controller.windows.first(where: { $0.identity == identity }) else { return }
+                if command == .commit {
+                    remember(id)
+                    controller.activate(window)
+                } else {
+                    Task { await controller.performPreviewAction(command == .close ? .closeWindow : .quitApp,on:window) }
+                }
+            case .application(let app):
+                guard !app.isTerminated else { return }
+                if command == .quit { app.terminate() }
+                if command == .commit {
+                    remember(id)
+                    if app.isHidden { app.unhide() }
+                    app.activate(options:[])
+                }
+            }
+        default:
+            session.navigate(command)
+            self.session = session
+            overlay?.select(session.selected)
+        }
+    }
+
+    private func dismiss() {
+        pending?.cancel()
+        pending = nil
+        overlay?.dismiss()
+        overlay = nil
+        session = nil
+        controller.syncPreviewCacheActivity()
+    }
+}

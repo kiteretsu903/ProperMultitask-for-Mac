@@ -176,6 +176,7 @@
 "Close Running Apps" = "关闭运行中的应用";
 "Close Window" = "关闭窗口";
 "Close panel" = "关闭面板";
+"Close window" = "关闭窗口";
 "Collapsed" = "已折叠";
 "Communication" = "通讯";
 "Compact" = "紧凑";
@@ -191,6 +192,7 @@
 "Continuous bar" = "连续长条";
 "Controls" = "控制";
 "Could Not Import Stickies" = "无法导入便签";
+"Could not capture ⌘Tab. Check Accessibility access." = "无法接管⌘Tab。请检查辅助功能权限。";
 "Could not disable login startup: %@" = "无法关闭登录时启动：%@";
 "Could not enable login startup: %@" = "无法开启登录时启动：%@";
 "Could not establish the current user's Trash context." = "无法确定当前用户的废纸篓环境。";
@@ -224,6 +226,7 @@
 "Cyan" = "青色";
 "Cycle Stacked Windows" = "切换堆叠窗口";
 "Cycle Stacked Windows Backward" = "反向切换堆叠窗口";
+"Cycle within group" = "在组内循环";
 "Dark" = "深色";
 "Data" = "数据";
 "Delete Category" = "删除分类";
@@ -385,6 +388,8 @@
 "Import failed: %@" = "导入失败：%@";
 "Import…" = "导入…";
 "In folder %@" = "位于文件夹“%@”中";
+"Include hidden apps" = "包含已隐藏的应用";
+"Include minimized windows" = "包含已最小化的窗口";
 "Inspecting installed apps…" = "正在检查已安装的应用…";
 "Install Rectangle or select macOS Window Tiling actions." = "请安装 Rectangle，或选择 macOS 窗口拼贴操作。";
 "Invalid application order. The original file was kept." = "应用排序数据无效，已保留原文件。";
@@ -564,6 +569,7 @@
 "Organize with Apple Intelligence…" = "使用 Apple 智能整理…";
 "Organize…" = "整理…";
 "Organizing your apps…" = "正在整理您的应用…";
+"Other desktop" = "其他桌面";
 "Other" = "其他";
 "Other has no apps to sort. Switch to All apps instead." = "“其他”中没有可整理的应用，请改为选择“所有应用”。";
 "Other is the catch-all category and cannot be deleted." = "“其他”为默认兜底分类，无法删除。";
@@ -613,6 +619,7 @@
 "Purple" = "紫色";
 "Put in Other" = "放入“其他”";
 "Quality & Behavior" = "画质与行为";
+"Quit app" = "退出应用";
 "Quit" = "退出";
 "Quit %@" = "退出 %@";
 "Quit ProperTaskbar" = "退出 ProperTaskbar";
@@ -657,6 +664,7 @@
 "Rename category" = "重命名分类";
 "Rename folder" = "重命名文件夹";
 "Rename…" = "重命名…";
+"Replace system ⌘Tab" = "替换系统⌘Tab";
 "Replace" = "替换";
 "Replace All" = "全部替换";
 "Replaced stickies with %lld imported stickies." = "已替换为导入的 %lld 条便签。";
@@ -735,6 +743,7 @@
 "Shortcut unavailable (error %lld)." = "快捷键不可用（错误 %lld）。";
 "Shortcuts" = "快捷键";
 "Shortcuts & Gestures" = "快捷键与手势";
+"Show windows from current desktop only" = "仅显示当前桌面的窗口";
 "Show" = "显示";
 "Show %@ in App Panel" = "在应用面板中显示 %@";
 "Show %@ in Taskbar and App Panel" = "在任务栏和应用面板中显示 %@";
@@ -809,8 +818,10 @@
 "Swipe up" = "向上轻扫";
 "Swipes over windows from these apps will not trigger window snapping or minimizing." = "在这些应用的窗口上轻扫不会触发窗口贴靠或最小化。";
 "Switch Snap with to Rectangle or change actions." = "请将“贴靠方式”切换为 Rectangle，或更改手势操作。";
+"Switch app groups" = "切换应用组";
 "Switch pages" = "翻页";
 "Switch to items 1–9" = "切换到第 1–9 项";
+"Switch windows" = "切换窗口";
 "System" = "系统";
 "Taskbar" = "任务栏";
 "Taskbar Exclusions" = "任务栏排除列表";
@@ -941,6 +952,7 @@
 "Width" = "宽度";
 "Window Gestures" = "窗口手势";
 "Window Swipes" = "窗口轻扫";
+"Window Switcher" = "窗口切换器";
 "Window gestures" = "窗口手势";
 "Window previews" = "窗口预览";
 "Window previews are unavailable in App Panel only mode." = "窗口预览在仅应用面板模式下不可用。";

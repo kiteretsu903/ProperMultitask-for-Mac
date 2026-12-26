@@ -176,6 +176,7 @@
 "Close Running Apps" = "Close Running Apps";
 "Close Window" = "Close Window";
 "Close panel" = "Close panel";
+"Close window" = "Close window";
 "Collapsed" = "Collapsed";
 "Communication" = "Communication";
 "Compact" = "Compact";
@@ -191,6 +192,7 @@
 "Continuous bar" = "Continuous bar";
 "Controls" = "Controls";
 "Could Not Import Stickies" = "Could Not Import Stickies";
+"Could not capture ⌘Tab. Check Accessibility access." = "Could not capture ⌘Tab. Check Accessibility access.";
 "Could not disable login startup: %@" = "Could not disable login startup: %@";
 "Could not enable login startup: %@" = "Could not enable login startup: %@";
 "Could not establish the current user's Trash context." = "Could not establish the current user's Trash context.";
@@ -224,6 +226,7 @@
 "Cyan" = "Cyan";
 "Cycle Stacked Windows" = "Cycle Stacked Windows";
 "Cycle Stacked Windows Backward" = "Cycle Stacked Windows Backward";
+"Cycle within group" = "Cycle within group";
 "Dark" = "Dark";
 "Data" = "Data";
 "Delete Category" = "Delete Category";
@@ -385,6 +388,8 @@
 "Import failed: %@" = "Import failed: %@";
 "Import…" = "Import…";
 "In folder %@" = "In folder %@";
+"Include hidden apps" = "Include hidden apps";
+"Include minimized windows" = "Include minimized windows";
 "Inspecting installed apps…" = "Inspecting installed apps…";
 "Install Rectangle or select macOS Window Tiling actions." = "Install Rectangle or select macOS Window Tiling actions.";
 "Invalid application order. The original file was kept." = "Invalid application order. The original file was kept.";
@@ -564,6 +569,7 @@
 "Organize with Apple Intelligence…" = "Organize with Apple Intelligence…";
 "Organize…" = "Organize…";
 "Organizing your apps…" = "Organizing your apps…";
+"Other desktop" = "Other desktop";
 "Other" = "Other";
 "Other has no apps to sort. Switch to All apps instead." = "Other has no apps to sort. Switch to All apps instead.";
 "Other is the catch-all category and cannot be deleted." = "Other is the catch-all category and cannot be deleted.";
@@ -613,6 +619,7 @@
 "Purple" = "Purple";
 "Put in Other" = "Put in Other";
 "Quality & Behavior" = "Quality & Behavior";
+"Quit app" = "Quit app";
 "Quit" = "Quit";
 "Quit %@" = "Quit %@";
 "Quit ProperTaskbar" = "Quit ProperTaskbar";
@@ -657,6 +664,7 @@
 "Rename category" = "Rename category";
 "Rename folder" = "Rename folder";
 "Rename…" = "Rename…";
+"Replace system ⌘Tab" = "Replace system ⌘Tab";
 "Replace" = "Replace";
 "Replace All" = "Replace All";
 "Replaced stickies with %lld imported stickies." = "Replaced stickies with %lld imported stickies.";
@@ -735,6 +743,7 @@
 "Shortcut unavailable (error %lld)." = "Shortcut unavailable (error %lld).";
 "Shortcuts" = "Shortcuts";
 "Shortcuts & Gestures" = "Shortcuts & Gestures";
+"Show windows from current desktop only" = "Show windows from current desktop only";
 "Show" = "Show";
 "Show %@ in App Panel" = "Show %@ in App Panel";
 "Show %@ in Taskbar and App Panel" = "Show %@ in Taskbar and App Panel";
@@ -809,8 +818,10 @@
 "Swipe up" = "Swipe up";
 "Swipes over windows from these apps will not trigger window snapping or minimizing." = "Swipes over windows from these apps will not trigger window snapping or minimizing.";
 "Switch Snap with to Rectangle or change actions." = "Switch Snap with to Rectangle or change actions.";
+"Switch app groups" = "Switch app groups";
 "Switch pages" = "Switch pages";
 "Switch to items 1–9" = "Switch to items 1–9";
+"Switch windows" = "Switch windows";
 "System" = "System";
 "Taskbar" = "Taskbar";
 "Taskbar Exclusions" = "Taskbar Exclusions";
@@ -941,6 +952,7 @@
 "Width" = "Width";
 "Window Gestures" = "Window Gestures";
 "Window Swipes" = "Window Swipes";
+"Window Switcher" = "Window Switcher";
 "Window gestures" = "Window gestures";
 "Window previews" = "Window previews";
 "Window previews are unavailable in App Panel only mode." = "Window previews are unavailable in App Panel only mode.";

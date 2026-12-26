@@ -42,6 +42,7 @@ BANNED_GHOST_SYMBOLS = ("NSCollectionView",)
 KNOWN_MINOS = "14.0"
 
 ALLOWED_DOC_FILES = {
+    "docs/window-switcher.md",
     "AGENTS.md",
     "README.md",
     "THIRD_PARTY.md",

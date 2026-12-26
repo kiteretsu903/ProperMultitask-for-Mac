@@ -41,6 +41,7 @@ import TaskbarCore
     let writeStatusFile: Bool
     let globalGesture = ShelfGlobalGesture()
     let windowGesture = WindowGlobalGesture()
+    lazy var windowSwitcher = WindowSwitcher(controller:self)
     let globalShortcut: GlobalShortcutManager
     private(set) var slotBadgeDisplayID: UInt32?
     let loginLaunch: LoginLaunchService
@@ -757,6 +758,7 @@ import TaskbarCore
     func stopOpeningInputs() {
         openingInputsStopped = true; shortcutRecording = false
         wakeInputRetryWork?.cancel(); wakeInputRetryWork = nil; pendingWakeInputRetries = []
+        windowSwitcher.configure(enabled:false)
         globalShortcut.stop(); globalGesture.stop(); windowGesture.stop()
     }
     func resumeOpeningInputs() { openingInputsStopped = false; configureOpeningShortcut() }
@@ -834,6 +836,7 @@ import TaskbarCore
         globalGesture.configure(enabled:settings.shelfGestureEnabled && !openingInputsStopped,paused:openingInputSuspended || shortcutRecording)
     }
     private func configureOpeningShortcutInput() {
+        configureSwitcher()
         if openingInputsStopped { globalShortcut.stop() }
         else if openingInputSuspended { globalShortcut.pause() }
         else if shortcutRecording { globalShortcut.pauseForRecording() }
@@ -846,6 +849,18 @@ import TaskbarCore
             )
         }
         startWatchdogIfNeeded()
+    }
+    private func configureSwitcher() {
+        windowSwitcher.configure(enabled:allowSystemIntegration && !settings.appPanelOnlyMode &&
+            !openingInputsStopped && !openingInputSuspended && !shortcutRecording && settings.shortcutSettings.replaceCommandTab)
+    }
+    func prepareForWindowSwitcher() {
+        globalShortcut.cancelModifierShortcuts()
+        if shelf.occupied { shelf.dismiss(.escape) }
+        stickies.hide(animated:false)
+        runningApps.hide(animated:false)
+        cancelPreviewHover()
+        preview.hide(animated:false)
     }
     private func configureOpeningShortcut() {
         configureOpeningGestureInput()
@@ -1244,6 +1259,7 @@ import TaskbarCore
         guard !settings.appPanelOnlyMode else { return }
         if let filter = service.onlyPID, app?.processIdentifier != filter { return }
         let pid = app?.processIdentifier
+        if note.name == NSWorkspace.didActivateApplicationNotification, let app { windowSwitcher.activated(app) }
         if let target = preview.fullSize.identity {
             if (note.name == NSWorkspace.didActivateApplicationNotification && pid != nil && pid != target.pid) ||
                 (note.name == NSWorkspace.didHideApplicationNotification && pid == target.pid) {
@@ -1363,7 +1379,7 @@ import TaskbarCore
         windowGesture.checkPermission()
         let axTrusted = AXIsProcessTrusted()
         let axChanged = axTrusted != lastAccessibilityGranted
-        if axChanged { lastAccessibilityGranted = axTrusted }
+        if axChanged { lastAccessibilityGranted = axTrusted; configureSwitcher() }
         if axTrusted, !openingInputsStopped, !openingInputSuspended, !shortcutRecording,
            globalShortcut.needsPermissionRetry ||
            (settings.shelfGestureEnabled && !globalGesture.registered && globalGesture.awaitingPermission) ||
@@ -1607,6 +1623,13 @@ import TaskbarCore
         let oldHiddenDisplays = fullscreenHiddenDisplays
         let oldSpaceTransitions = pendingSpaceTransitions
         windows = next
+        var switcherFrontPID = feedbackRevision == focusFeedbackRevision ? result.frontPID : nil
+        // AX can briefly focus a sibling while macOS is moving to the requested Space.
+        if case .focused(let target) = focusFeedback, target.pid == switcherFrontPID, focusFeedbackMatches == 0,
+           !next.contains(where: { $0.identity == target && $0.focused }) {
+            switcherFrontPID = nil
+        }
+        windowSwitcher.updateInventory(next,frontPID:switcherFrontPID,surfaces:result.fullscreenSurfaces)
         let unverifiedPIDs = result.pendingAXPIDs.union(result.withheldWindowPIDs)
         let confirmedScannedPIDs = result.successfulPIDs
             .intersection(result.runningPIDs)
@@ -2067,7 +2090,7 @@ import TaskbarCore
             self.shelf.toggle(at: self.screenRect(p.shelfButton),on: current.screen,style: self.settings.style)
         }
         p.runningAppsButton.enter = { [weak self, weak p] in
-            guard let self, let p, self.settings.runningAppsEnabled, !self.shelf.occupied,
+            guard let self, let p, self.settings.runningAppsEnabled, !self.shelf.occupied, !self.windowSwitcher.active,
                   !self.stickies.isLockedOpen, !self.runningApps.isLockedOpen,
                   !self.trackingMenu, self.reorderDisplayID == nil,
                   NSEvent.pressedMouseButtons == 0,
@@ -2132,7 +2155,7 @@ import TaskbarCore
             self.runningApps.toggle(at: self.screenRect(p.runningAppsButton), on: current.screen, style: self.settings.style)
         }
         p.stickiesButton.enter = { [weak self, weak p] in
-            guard let self, let p, self.settings.stickiesEnabled, !self.shelf.occupied,
+            guard let self, let p, self.settings.stickiesEnabled, !self.shelf.occupied, !self.windowSwitcher.active,
                   !self.stickies.isLockedOpen, !self.runningApps.isLockedOpen,
                   !self.trackingMenu, self.reorderDisplayID == nil,
                   NSEvent.pressedMouseButtons == 0,
@@ -2808,6 +2831,7 @@ import TaskbarCore
         return (settings.autoHideTaskbar || fullscreenHiddenDisplays.contains(display)) && fullscreenReveal[display]?.revealed != true
     }
     func pointerDidMove(event: NSEvent.EventType? = nil) {
+        if windowSwitcher.active { windowSwitcher.pointer(event); return }
         if settings.appPanelOnlyMode {
             if trackingMenu {
                 shelf.suspendPointerLight()
@@ -2965,12 +2989,12 @@ import TaskbarCore
         }
     }
     func screenRect(_ view: NSView) -> NSRect { view.window?.convertToScreen(view.convert(view.bounds,to: nil)) ?? .zero }
-    private func syncPreviewCacheActivity() {
+    func syncPreviewCacheActivity() {
         if !preview.isPreparing && preview.panel == nil {
             previewAnchorButton = nil
         }
         snapshots.setPreviewActive(
-            previewHoverButton != nil || preview.isPreparing || preview.panel != nil ||
+            windowSwitcher.active || previewHoverButton != nil || preview.isPreparing || preview.panel != nil ||
             preview.fullSize.isPreparing || preview.fullSize.panel != nil
         )
     }
@@ -3131,7 +3155,7 @@ import TaskbarCore
     }
     func scheduleHoverPreview(_ windows: [TrackedWindow],button: TaskButton,display: DisplayState) {
         let point = NSEvent.mouseLocation
-        guard !shelf.occupied, !stickies.isLockedOpen, !runningApps.isLockedOpen,
+        guard !windowSwitcher.active, !shelf.occupied, !stickies.isLockedOpen, !runningApps.isLockedOpen,
               !trackingMenu, settings.previews, NSEvent.pressedMouseButtons == 0,
               screenRect(button).contains(point),
               !isPreviewHoverSuppressed(button: button,displayID: display.geometry.id,at: point) else { return }

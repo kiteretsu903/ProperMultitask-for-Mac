@@ -51,6 +51,11 @@ final class StateAndSetupTests: XCTestCase {
 
         let optR = KeyCombo(keyCode: 15, modifiers: KeyCombo.optionBit, keyName: "R")
         var settings = ShortcutSettings.defaults
+        settings.replaceCommandTab = true
+        settings.switcherMinimized = false
+        settings.switcherHidden = false
+        settings.switcherCurrentDesktop = true
+        XCTAssertFalse(settings.isDefault)
         settings.appPanelMode = .custom
         settings.assign(.defaultAppPanelCustom, to: .toggleAppPanel)
         settings.assign(optR, to: .toggleRunningApps)
