@@ -196,16 +196,10 @@ private final class LaunchServicesBackgroundAPI: @unchecked Sendable {
     }
 }
 
-enum BackgroundStopState: Equatable, Sendable {
-    case stopping
-    case stopped
-    case failed
-}
-
 @MainActor
 final class RunningAppsMonitor {
     var onChange: (() -> Void)?
-    var onBackgroundStopStateChanged: ((RunningAppEntry, BackgroundStopState) -> Void)?
+    var onBackgroundStopFailure: ((RunningAppEntry) -> Void)?
 
     private static let backgroundActivitySettingsURL = "x-apple.systempreferences:com.apple.LoginItems-Settings.extension"
     private let backgroundQueue = DispatchQueue(label: "app.mactaskbar.running-apps.background", qos: .utility)
@@ -217,6 +211,8 @@ final class RunningAppsMonitor {
     private var postExitStopWorkItems: [UUID: DispatchWorkItem] = [:]
     private var backgroundApps: [ExitedBackgroundApp] = []
     private var backgroundASNRefs: [String: AnyObject] = [:]
+    private var quittingProcesses: [Int32: TimeInterval] = [:]
+    private var postExitStops: [Int32: PendingBackgroundStop] = [:]
     private var stoppingBackgroundIDs: Set<String> = []
     private var stopVerificationWorkItems: [String: DispatchWorkItem] = [:]
     private var backgroundRefreshInFlight = false
@@ -291,6 +287,8 @@ final class RunningAppsMonitor {
             workItem.cancel()
         }
         postExitStopWorkItems.removeAll()
+        postExitStops.removeAll()
+        quittingProcesses.removeAll()
         for workItem in stopVerificationWorkItems.values {
             workItem.cancel()
         }
@@ -379,7 +377,10 @@ final class RunningAppsMonitor {
             verifiedWindowPIDs: verifiedWindowPIDs,
             backgroundApps: backgroundApps,
             hasWindowAccess: hasWindowAccess,
-            excludedQuitAllBundleIDs: excludedQuitAllBundleIDs
+            excludedQuitAllBundleIDs: excludedQuitAllBundleIDs,
+            quittingProcesses: quittingProcesses,
+            stoppingBackgroundIDs: stoppingBackgroundIDs,
+            postExitStops: postExitStops
         )
     }
 
@@ -513,7 +514,26 @@ final class RunningAppsMonitor {
     func quitApp(_ entry: RunningAppEntry, force: Bool, stopBackgroundAfterExit: Bool) {
         guard !entry.isFinder, entry.canQuit,
               let app = verifiedRunningApp(for: entry) else { return }
-        _ = quitRunningApplication(app, force: force, stopBackgroundAfterExit: stopBackgroundAfterExit)
+        if quitRunningApplication(app, force: force, stopBackgroundAfterExit: stopBackgroundAfterExit),
+           stopBackgroundAfterExit {
+            hideQuittingApps([entry])
+        }
+    }
+
+    private func hideQuittingApps(_ entries: [RunningAppEntry]) {
+        for entry in entries {
+            if let pid = entry.pid { quittingProcesses[pid] = entry.processStartTime }
+        }
+        onChange?()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, !self.stopped else { return }
+            for entry in entries {
+                if let pid = entry.pid, self.quittingProcesses[pid] == entry.processStartTime {
+                    self.quittingProcesses.removeValue(forKey: pid)
+                }
+            }
+            if self.active { self.onChange?() }
+        }
     }
 
     func stopBackgroundApp(_ entry: RunningAppEntry, force: Bool) {
@@ -527,7 +547,7 @@ final class RunningAppsMonitor {
         let targetBundleID = entry.bundleID
         stoppingBackgroundIDs.insert(targetID)
         stopVerificationWorkItems.removeValue(forKey: targetID)?.cancel()
-        onBackgroundStopStateChanged?(entry, .stopping)
+        onChange?()
 
         let liveRegularSnapshot = Self.liveRegularAppsSnapshot()
 
@@ -543,7 +563,7 @@ final class RunningAppsMonitor {
             }) else {
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        self?.finishBackgroundStop(entry: entry, state: .stopped, refreshedBackground: liveBackground)
+                        self?.finishBackgroundStop(entry: entry, failed: false, refreshedBackground: liveBackground)
                     }
                 }
                 return
@@ -566,7 +586,7 @@ final class RunningAppsMonitor {
             guard eligibilityCheck.background.contains(where: { $0.id == targetID }) else {
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        self?.finishBackgroundStop(entry: entry, state: .stopped, refreshedBackground: liveBackground)
+                        self?.finishBackgroundStop(entry: entry, failed: false, refreshedBackground: liveBackground)
                     }
                 }
                 return
@@ -574,7 +594,7 @@ final class RunningAppsMonitor {
             guard !coalitionContainsForegroundApp else {
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        self?.finishBackgroundStop(entry: entry, state: .failed, refreshedBackground: liveBackground)
+                        self?.finishBackgroundStop(entry: entry, failed: true, refreshedBackground: liveBackground)
                     }
                 }
                 return
@@ -599,10 +619,15 @@ final class RunningAppsMonitor {
     }
 
     func quitAllWindowless(_ targets: [RunningAppEntry], stopBackgroundAfterExit: Bool) {
+        var accepted: [RunningAppEntry] = []
         for target in targets where target.section == .noOpenWindows && !target.isFinder && target.canQuit && !target.isSkippedOnQuitAll {
             guard let app = verifiedRunningApp(for: target) else { continue }
-            _ = quitRunningApplication(app, force: false, stopBackgroundAfterExit: stopBackgroundAfterExit)
+            if quitRunningApplication(app, force: false, stopBackgroundAfterExit: stopBackgroundAfterExit),
+               stopBackgroundAfterExit {
+                accepted.append(target)
+            }
         }
+        if !accepted.isEmpty { hideQuittingApps(accepted) }
     }
 
     func openBackgroundActivitySettings() {
@@ -719,6 +744,7 @@ final class RunningAppsMonitor {
               LaunchServicesBackgroundAPI.shared.isSupported else {
             return
         }
+        postExitStops[pending.pid] = pending
         let remainingDelays = Array(delays.dropFirst())
         let token = UUID()
         let workItem = DispatchWorkItem { [weak self] in
@@ -740,17 +766,20 @@ final class RunningAppsMonitor {
         guard !stopped else { return }
         if let expectedStartTime = pending.processStartTime,
            ProcessLaunch.kernelTime(pending.pid) == expectedStartTime {
+            finishPostExitStop(pending)
             return
         }
 
         backgroundQueue.async { [weak self] in
             if let expectedStartTime = pending.processStartTime,
                ProcessLaunch.kernelTime(pending.pid) == expectedStartTime {
+                DispatchQueue.main.async { self?.finishPostExitStop(pending) }
                 return
             }
             if let runningSamePID = NSRunningApplication(processIdentifier: pending.pid),
                !runningSamePID.isTerminated,
                runningSamePID.activationPolicy == .regular {
+                DispatchQueue.main.async { self?.finishPostExitStop(pending) }
                 return
             }
 
@@ -778,6 +807,8 @@ final class RunningAppsMonitor {
                             self?.schedulePostExitBackgroundStopChecks(for: pending, delays: remainingDelays)
                         }
                     }
+                } else {
+                    DispatchQueue.main.async { self?.finishPostExitStop(pending, refreshedBackground: liveBackground) }
                 }
                 return
             }
@@ -788,19 +819,36 @@ final class RunningAppsMonitor {
                 }
                 return runningApp.activationPolicy == .regular
             }
-            guard !coalitionContainsForegroundApp else { return }
+            guard !coalitionContainsForegroundApp else {
+                DispatchQueue.main.async { self?.finishPostExitStop(pending, refreshedBackground: liveBackground) }
+                return
+            }
 
-            _ = Self.stopLiveBackgroundTarget(
+            let dispatched = Self.stopLiveBackgroundTarget(
                 liveTarget,
                 allExitedBackground: liveBackground.map(\.record),
                 force: pending.force
             )
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, !self.stopped, self.active else { return }
-                    self.scheduleBackgroundFollowUpRefresh()
+            self?.backgroundQueue.asyncAfter(deadline: .now() + (dispatched ? 1 : 0)) { [weak self] in
+                let queried = LaunchServicesBackgroundAPI.shared.queryExitedForegroundApps()
+                DispatchQueue.main.async {
+                    self?.finishPostExitStop(pending, refreshedBackground: queried)
                 }
             }
+        }
+    }
+
+    private func finishPostExitStop(
+        _ pending: PendingBackgroundStop,
+        refreshedBackground: [LaunchServicesBackgroundAPI.QueriedBackgroundApp]? = nil
+    ) {
+        guard postExitStops[pending.pid] == pending else { return }
+        postExitStops.removeValue(forKey: pending.pid)
+        guard active else { return }
+        if let refreshedBackground {
+            applyBackgroundRefreshResult(refreshedBackground, visibilityChanged: true)
+        } else {
+            onChange?()
         }
     }
 
@@ -818,7 +866,10 @@ final class RunningAppsMonitor {
         }
     }
 
-    private func applyBackgroundRefreshResult(_ queried: [LaunchServicesBackgroundAPI.QueriedBackgroundApp]) {
+    private func applyBackgroundRefreshResult(
+        _ queried: [LaunchServicesBackgroundAPI.QueriedBackgroundApp],
+        visibilityChanged: Bool = false
+    ) {
         guard !stopped, active else { return }
         var newRecords: [ExitedBackgroundApp] = []
         var newASNRefs: [String: AnyObject] = [:]
@@ -833,7 +884,7 @@ final class RunningAppsMonitor {
         let changed = backgroundApps != newRecords
         backgroundApps = newRecords
         backgroundASNRefs = newASNRefs
-        if changed {
+        if changed || visibilityChanged {
             onChange?()
         }
     }
@@ -845,7 +896,7 @@ final class RunningAppsMonitor {
     ) {
         guard !stopped, active, stoppingBackgroundIDs.contains(entry.id) else { return }
         guard let delay = delays.first else {
-            finishBackgroundStop(entry: entry, state: .failed, refreshedBackground: nil)
+            finishBackgroundStop(entry: entry, failed: true, refreshedBackground: nil)
             return
         }
         let remainingDelays = Array(delays.dropFirst())
@@ -870,7 +921,7 @@ final class RunningAppsMonitor {
                                 return
                             }
                             if !stillPresent {
-                                self.finishBackgroundStop(entry: entry, state: .stopped, refreshedBackground: liveBackground)
+                                self.finishBackgroundStop(entry: entry, failed: false, refreshedBackground: liveBackground)
                             } else if !remainingDelays.isEmpty {
                                 self.applyBackgroundRefreshResult(liveBackground)
                                 self.scheduleBackgroundStopVerification(
@@ -879,7 +930,7 @@ final class RunningAppsMonitor {
                                     delays: remainingDelays
                                 )
                             } else {
-                                self.finishBackgroundStop(entry: entry, state: .failed, refreshedBackground: liveBackground)
+                                self.finishBackgroundStop(entry: entry, failed: true, refreshedBackground: liveBackground)
                                 self.scheduleBackgroundFollowUpRefresh()
                             }
                         }
@@ -893,16 +944,18 @@ final class RunningAppsMonitor {
 
     private func finishBackgroundStop(
         entry: RunningAppEntry,
-        state: BackgroundStopState,
+        failed: Bool,
         refreshedBackground: [LaunchServicesBackgroundAPI.QueriedBackgroundApp]?
     ) {
         stopVerificationWorkItems.removeValue(forKey: entry.id)?.cancel()
         let wasStopping = stoppingBackgroundIDs.remove(entry.id) != nil
         if let refreshedBackground {
-            applyBackgroundRefreshResult(refreshedBackground)
+            applyBackgroundRefreshResult(refreshedBackground, visibilityChanged: wasStopping)
+        } else if active && wasStopping {
+            onChange?()
         }
-        guard !stopped, active, wasStopping else { return }
-        onBackgroundStopStateChanged?(entry, state)
+        guard active, wasStopping, failed else { return }
+        onBackgroundStopFailure?(entry)
     }
 
     private func scheduleBackgroundFollowUpRefresh() {

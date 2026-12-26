@@ -466,7 +466,10 @@ public enum RunningAppsGrouping {
         verifiedWindowPIDs: Set<Int32>,
         backgroundApps: [ExitedBackgroundApp],
         hasWindowAccess: Bool,
-        excludedQuitAllBundleIDs: Set<String>
+        excludedQuitAllBundleIDs: Set<String>,
+        quittingProcesses: [Int32: TimeInterval] = [:],
+        stoppingBackgroundIDs: Set<String> = [],
+        postExitStops: [Int32: PendingBackgroundStop] = [:]
     ) -> RunningAppsSnapshot {
         let normalizedExcludedQuitAll = Set(
             excludedQuitAllBundleIDs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
@@ -497,6 +500,7 @@ public enum RunningAppsGrouping {
                 liveBundlePaths.insert(normalizedPath)
             }
 
+            if let start = quittingProcesses[app.pid], start == app.processStartTime { continue }
             let isFinder = isFinderBundleID(app.bundleID)
             let summary = hasWindowAccess ? (windowsByPID[app.pid] ?? AppWindowSummary(totalCount: 0)) : AppWindowSummary(totalCount: 0)
             let isConfirmedWindowless = hasWindowAccess && verifiedWindowPIDs.contains(app.pid) && summary.totalCount == 0 && !isFinder
@@ -534,7 +538,11 @@ public enum RunningAppsGrouping {
         for bg in backgroundApps {
             guard !isExcludedSystemBundleID(bg.bundleID), !isFinderBundleID(bg.bundleID) else { continue }
             let entryID = backgroundEntryID(asn: bg.asn, bundleID: bg.bundleID, bundlePath: bg.bundlePath)
-            guard seenBackgroundIDs.insert(entryID).inserted else { continue }
+            guard seenBackgroundIDs.insert(entryID).inserted, !stoppingBackgroundIDs.contains(entryID) else { continue }
+            if let pid = bg.exitedPID, let stop = postExitStops[pid],
+               stop.matchesIdentity(of: bg) {
+                continue
+            }
 
             if let exitedPID = bg.exitedPID, seenLivePIDs.contains(exitedPID) {
                 continue
@@ -657,15 +665,25 @@ public struct PendingBackgroundStop: Equatable, Sendable {
         _ candidate: ExitedBackgroundApp,
         liveRegularApps: [LiveRunningApp]
     ) -> Bool {
+        guard matchesIdentity(of: candidate),
+              !liveRegularApps.contains(where: { $0.pid == pid }) else { return false }
+        let eligibility = RunningAppsGrouping.build(
+            liveApps: liveRegularApps,
+            windowsByPID: [:],
+            verifiedWindowPIDs: [],
+            backgroundApps: [candidate],
+            hasWindowAccess: false,
+            excludedQuitAllBundleIDs: []
+        )
+        return !eligibility.background.isEmpty
+    }
+
+    fileprivate func matchesIdentity(of candidate: ExitedBackgroundApp) -> Bool {
         guard pid > 0,
               candidate.exitedPID == pid,
               !RunningAppsGrouping.isFinderBundleID(bundleID),
               !RunningAppsGrouping.isFinderBundleID(candidate.bundleID),
               !RunningAppsGrouping.isExcludedSystemBundleID(candidate.bundleID) else {
-            return false
-        }
-
-        if liveRegularApps.contains(where: { $0.pid == pid }) {
             return false
         }
 
@@ -685,15 +703,7 @@ public struct PendingBackgroundStop: Equatable, Sendable {
             return false
         }
 
-        let eligibility = RunningAppsGrouping.build(
-            liveApps: liveRegularApps,
-            windowsByPID: [:],
-            verifiedWindowPIDs: [],
-            backgroundApps: [candidate],
-            hasWindowAccess: false,
-            excludedQuitAllBundleIDs: []
-        )
-        return !eligibility.background.isEmpty
+        return true
     }
 
     private static func normalizedPath(_ path: String?) -> String? {

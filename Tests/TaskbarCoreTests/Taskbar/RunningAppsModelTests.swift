@@ -233,6 +233,33 @@ final class RunningAppsModelTests: XCTestCase {
         XCTAssertEqual(decoded.bindings[.toggleRunningApps], optR)
     }
 
+    func testOptimisticRemovalKeepsNewInstancesAndRestoresUnfinishedTargets() {
+        let app = LiveRunningApp(pid: 21, processStartTime: 10, bundleID: "example.app", name: "App", bundlePath: nil)
+        let other = LiveRunningApp(pid: 22, processStartTime: 11, bundleID: "example.other", name: "Other", bundlePath: nil)
+        let helper = ExitedBackgroundApp(asn: 1, exitedPID: 21, bundleID: app.bundleID, name: "Helper", bundlePath: nil, coalitionPIDs: [31])
+        let manual = ExitedBackgroundApp(asn: 2, exitedPID: 24, bundleID: "example.sync", name: "Sync", bundlePath: nil, coalitionPIDs: [32])
+        let stop = PendingBackgroundStop(pid: 21, processStartTime: 10, bundleID: app.bundleID, bundlePath: nil, force: false, expiresAt: 25)
+
+        func snapshot(_ live: [LiveRunningApp], removing: Bool) -> RunningAppsSnapshot {
+            RunningAppsGrouping.build(
+                liveApps: live, windowsByPID: [:], verifiedWindowPIDs: [22],
+                backgroundApps: [helper, manual], hasWindowAccess: true, excludedQuitAllBundleIDs: [],
+                quittingProcesses: removing ? [21: 10, 22: 11] : [:],
+                stoppingBackgroundIDs: removing ? ["asn:2"] : [],
+                postExitStops: removing && live.isEmpty ? [21: stop] : [:]
+            )
+        }
+
+        let quitting = snapshot([app, other], removing: true)
+        XCTAssertEqual(quitting.badgeCount, 0)
+        XCTAssertTrue(quitting.quitAllTargets.isEmpty)
+        XCTAssertTrue(snapshot([], removing: true).background.isEmpty)
+        XCTAssertEqual(snapshot([], removing: false).background.map(\.name), ["Helper", "Sync"])
+        XCTAssertEqual(snapshot([app, other], removing: false).quitAllTargets.map(\.pid), [22])
+        let relaunched = LiveRunningApp(pid: 21, processStartTime: 12, bundleID: app.bundleID, name: "App", bundlePath: nil)
+        XCTAssertEqual(snapshot([relaunched], removing: true).running.map(\.pid), [21])
+    }
+
     func testPendingBackgroundStopQueueExpiryFinderGuardAndExactPIDMatching() {
         var queue = PendingBackgroundStopQueue()
         let baseNow: TimeInterval = 1000

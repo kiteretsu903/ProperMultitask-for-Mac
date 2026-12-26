@@ -1020,14 +1020,8 @@ import XCTest
         XCTAssertEqual(controller.mode, .hover)
         XCTAssertFalse(panel.canBecomeKey)
 
-        // Stopping -> Failed shows notice and grows panel frame; Settings action opens settings & hides panel.
         let initialPanelHeight = panel.frame.height
-        controller.handleBackgroundStopStateChanged(bgEntry, state: .stopping)
-        XCTAssertTrue(model.stoppingEntryIDs.contains(bgEntry.id))
-        XCTAssertNil(model.backgroundStopNotice)
-
-        controller.handleBackgroundStopStateChanged(bgEntry, state: .failed)
-        XCTAssertFalse(model.stoppingEntryIDs.contains(bgEntry.id))
+        controller.handleBackgroundStopFailure(bgEntry)
         XCTAssertEqual(model.backgroundStopNotice, BackgroundStopNotice(entryID: bgEntry.id, appName: "Slack"))
         XCTAssertEqual(
             panel.frame.height - initialPanelHeight,
@@ -1042,7 +1036,7 @@ import XCTest
 
         // Restore background entry, show notice again, and verify notice settings button invokes callback & hides panel.
         controller.updateSnapshot(snapshotWithBG)
-        controller.handleBackgroundStopStateChanged(bgEntry, state: .failed)
+        controller.handleBackgroundStopFailure(bgEntry)
         XCTAssertNotNil(model.backgroundStopNotice)
         model.onOpenBackgroundActivitySettings?()
         XCTAssertEqual(openedSettingsCount, 1)

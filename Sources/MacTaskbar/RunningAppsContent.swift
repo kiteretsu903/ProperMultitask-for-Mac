@@ -108,7 +108,6 @@ struct BackgroundStopNotice: Equatable, Sendable {
     @Published var optionKeyPressed = false
     @Published var confirmingQuitAll = false
     @Published private(set) var armedQuitAllTargets: [RunningAppEntry] = []
-    @Published var stoppingEntryIDs: Set<String> = []
     @Published var backgroundStopNotice: BackgroundStopNotice?
     @Published private(set) var interactionResetToken = UUID()
 
@@ -157,10 +156,6 @@ struct BackgroundStopNotice: Equatable, Sendable {
             self.needsVerticalScroll = needsVerticalScroll
         }
         let backgroundIDs = Set(next.background.map(\.id))
-        let prunedStopping = stoppingEntryIDs.intersection(backgroundIDs)
-        if prunedStopping != stoppingEntryIDs {
-            stoppingEntryIDs = prunedStopping
-        }
         if let notice = backgroundStopNotice, !backgroundIDs.contains(notice.entryID) {
             backgroundStopNotice = nil
         }
@@ -317,7 +312,6 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     let icon: NSImage
     let style: TaskbarStyle
     let optionKeyPressed: Bool
-    let isStopping: Bool
     let resetToken: UUID
     let onOpen: () -> Void
     let onAction: (Bool) -> Void
@@ -393,20 +387,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             .accessibilityIdentifier("running-apps-row-\(entry.id)")
             .modifier(RowQuitAccessibilityActions(entry: entry, onAction: onAction))
 
-            if isStopping && isBackground {
-                Text(L10n.tr("Stopping…"))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 9)
-                    .frame(height: RunningAppsLayout.actionPillHeight)
-                    .background(pillShape.fill(Color.primary.opacity(dark ? 0.10 : 0.06)))
-                    .overlay(pillShape.strokeBorder(Color.primary.opacity(dark ? 0.12 : 0.08), lineWidth: 0.5))
-                    .transition(.opacity)
-                    .accessibilityLabel(L10n.tr("Stopping…"))
-                    .accessibilityIdentifier("running-apps-stopping-\(entry.id)")
-            } else if rowHovered && entry.canQuit {
+            if rowHovered && entry.canQuit {
                 Button {
                     onAction(optionKeyPressed)
                 } label: {
@@ -805,7 +786,6 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             icon: model.icon(for: entry),
             style: model.style,
             optionKeyPressed: model.optionKeyPressed,
-            isStopping: model.stoppingEntryIDs.contains(entry.id),
             resetToken: model.interactionResetToken,
             onOpen: { model.onOpenApp?(entry) },
             onAction: { force in

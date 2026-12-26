@@ -734,34 +734,20 @@ import TaskbarCore
         repositionPanel()
     }
 
-    func handleBackgroundStopStateChanged(_ entry: RunningAppEntry, state: BackgroundStopState) {
-        switch state {
-        case .stopping:
-            sceneModel?.stoppingEntryIDs.insert(entry.id)
-            if sceneModel?.backgroundStopNotice?.entryID == entry.id {
-                clearBackgroundStopNotice(reposition: isVisible)
+    func handleBackgroundStopFailure(_ entry: RunningAppEntry) {
+        guard isVisible, let sceneModel else { return }
+        sceneModel.backgroundStopNotice = BackgroundStopNotice(entryID: entry.id, appName: entry.name)
+        repositionPanel()
+        noticeDismissWork?.cancel()
+        let entryID = entry.id
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.sceneModel?.backgroundStopNotice?.entryID == entryID else { return }
+                self.clearBackgroundStopNotice(reposition: self.isVisible)
             }
-        case .stopped:
-            sceneModel?.stoppingEntryIDs.remove(entry.id)
-            if sceneModel?.backgroundStopNotice?.entryID == entry.id {
-                clearBackgroundStopNotice(reposition: isVisible)
-            }
-        case .failed:
-            sceneModel?.stoppingEntryIDs.remove(entry.id)
-            guard isVisible, let sceneModel else { return }
-            sceneModel.backgroundStopNotice = BackgroundStopNotice(entryID: entry.id, appName: entry.name)
-            repositionPanel()
-            noticeDismissWork?.cancel()
-            let entryID = entry.id
-            let work = DispatchWorkItem { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self, self.sceneModel?.backgroundStopNotice?.entryID == entryID else { return }
-                    self.clearBackgroundStopNotice(reposition: self.isVisible)
-                }
-            }
-            noticeDismissWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0, execute: work)
         }
+        noticeDismissWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6.0, execute: work)
     }
 
     private func clearBackgroundStopNotice(reposition: Bool) {
