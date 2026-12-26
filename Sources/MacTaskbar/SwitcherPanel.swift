@@ -207,7 +207,11 @@ private final class SwitcherThumbnail: NSView {
                     fill.fillColor = NSColor.white.withAlphaComponent(dark ? 0.10 : 0.20).cgColor
                     group.layer!.addSublayer(fill)
                     document.addSubview(group)
-                    let icon = TaskbarIconCache.prepare(app.icon) ?? TaskbarIconCache.fallbackApplicationIcon
+                    let pid = app.processIdentifier
+                    let cached = ProcessLaunch.kernelTime(pid).flatMap {
+                        controller.appIcons[TaskbarAppIdentity(pid:pid,launched:$0)]
+                    }
+                    let icon = cached ?? TaskbarIconCache.prepare(app.icon) ?? TaskbarIconCache.fallbackApplicationIcon
                     let logo = NSImageView(image:icon)
                     logo.frame = CGRect(x:card.minX+contour.padding,y:card.minY+contour.padding,
                                         width:contour.iconSide,height:contour.iconSide)

@@ -166,7 +166,10 @@ final class WindowSwitcherTests: XCTestCase {
             screen:CGSize(width:1440,height:900),previewHeight:170))
         let frames = session.layout.frames
         XCTAssertEqual(frames[3].minY,frames[0].minY)
-        XCTAssertGreaterThan(frames[4].minY,frames[3].maxY)
+        let across = frames[1].minX-frames[0].maxX
+        XCTAssertGreaterThan(across,0)
+        XCTAssertEqual(frames[4].minY-frames[3].maxY,across)
+        XCTAssertEqual(frames[5].maxY,session.layout.document.height)
         XCTAssertEqual(session.items.map(\.id),recent.map(\.id))
         session.navigate(.group(1))
         XCTAssertEqual(session.selected,3)

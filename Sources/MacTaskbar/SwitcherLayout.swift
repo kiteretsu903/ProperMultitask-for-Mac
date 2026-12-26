@@ -127,15 +127,22 @@ struct SwitcherLayout {
                     first = last
                 }
             }
+            let windowRows = rows.count
             rows += footer
             rowWidths += footer.map { row in row.reduce(-gap) { $0 + gap + $1.frame.width } }
             let heights = rows.map { $0.map(\.frame.height).max()! }
-            let totalHeight = heights.reduce(0,+) + CGFloat(rows.count-1)*gap
+            var totalHeight: CGFloat = 0
+            let origins = rows.indices.map { r in
+                if r > 0 { totalHeight += r < windowRows ? cardGap : gap }
+                let top = totalHeight
+                totalHeight += heights[r]
+                return top
+            }
             // Use vertical space first. Shrink only to expose more windows in complete rows.
             var completeHeight: CGFloat = 0
             var visibleCount = 0
             for r in rows.indices {
-                let bottom = completeHeight + (r == 0 ? 0 : gap) + heights[r]
+                let bottom = origins[r] + heights[r]
                 if bottom > height { break }
                 visibleCount += rows[r].reduce(0) { $0 + $1.range.count }
                 completeHeight = bottom
@@ -148,11 +155,10 @@ struct SwitcherLayout {
             usedHeight = totalHeight
             usedWidth = rowWidths.max()!
             visible = max(completeHeight,min(height,heights.max()!))
-            var y: CGFloat = 0
             for (r,row) in rows.enumerated() {
                 var offset = floor((usedWidth-rowWidths[r])/2)
                 for plate in row {
-                    var frame = plate.frame.offsetBy(dx:offset,dy:y)
+                    var frame = plate.frame.offsetBy(dx:offset,dy:origins[r])
                     if plate.kind == .application { offset += frame.width + gap }
                     if plate.kind == .grid {
                         frame.size.height = heights[r]
@@ -173,8 +179,6 @@ struct SwitcherLayout {
                     ordered.append(contentsOf:items[plate.range])
                     panels.append(Plate(frame:frame,range:first..<ordered.count,columns:plate.columns,kind:plate.kind))
                 }
-                y += heights[r]
-                y += gap
             }
             if totalHeight <= height { break }
         }
