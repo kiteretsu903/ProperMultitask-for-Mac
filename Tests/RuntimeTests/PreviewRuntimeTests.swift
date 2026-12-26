@@ -267,6 +267,35 @@ import XCTest
         XCTAssertEqual(source.started,[selected,windows[0].identity])
     }
 
+    func testDismissingDelayedSwitcherRemovesOnlyItsQueuedCapture() async throws {
+        let source = Captures()
+        let service = SnapshotService(captureImage:source.capture,permission:{ true })
+        defer { service.configureFirstFrames(enabled:false,windows:[]); source.finishAll() }
+        service.configureFirstFrames(enabled:true,windows:[])
+        let ids = (1...4).map { makeWindow(UInt32($0)).identity }
+        let first = Task { await service.capture(ids[0]) }
+        let second = Task { await service.capture(ids[1]) }
+        await settle()
+        XCTAssertEqual(service.activeCaptureCount,2)
+        service.prioritizeSwitcherFrames([ids[2]])
+        await settle()
+        XCTAssertEqual(service.waitingCaptureCount,1)
+        let hover = Task { await service.capture(ids[3]) }
+        await settle()
+        service.endSwitcherPreparation()
+        XCTAssertEqual(service.waitingCaptureCount,1)
+        source.finish(ids[0],nil)
+        _ = await first.value
+        await settle()
+        XCTAssertEqual(source.started.last,ids[3])
+        source.finishAll()
+        _ = await second.value
+        await settle()
+        source.finishAll()
+        _ = await hover.value
+        XCTAssertFalse(source.started.contains(ids[2]))
+    }
+
     func testRetiredPreparationLeavesRoomForForegroundCapture() async throws {
         let source = Captures()
         let service = SnapshotService(captureImage:source.capture,permission:{ true })
@@ -302,7 +331,7 @@ import XCTest
         XCTAssertEqual(source.started.count,3)
     }
 
-    func testSelectedPrewarmUpgradesAfterDwell() async throws {
+    func testVisiblePrewarmSurvivesWarningAndUpgradesAfterDwell() async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
         let suite = "app.mactaskbar.prewarm." + UUID().uuidString
@@ -334,6 +363,7 @@ import XCTest
         defer { panel.dismiss() }
         await settle()
         XCTAssertEqual(qualities,[.low])
+        service.handleMemoryPressure(.warning)
         source.finish(window.identity,try solidImage())
         for _ in 0..<50 where qualities.count < 2 { try await Task.sleep(for:.milliseconds(20)) }
         XCTAssertEqual(qualities,[.low,.high])

@@ -134,7 +134,7 @@ private final class SwitcherThumbnail: NSView {
     private var dark: Bool { style.dark }
     private let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     private var highlight = NSView()
-    private var highlightShape = CAShapeLayer()
+    private var highlightShape: CAShapeLayer?
     private var selection: Int?
     private var titles: [Int:NSTextField] = [:]
     private var images: [Int:SwitcherThumbnail] = [:]
@@ -236,28 +236,33 @@ private final class SwitcherThumbnail: NSView {
                         }
                         continue
                     }
-                    let pad = SwitcherLayout.imageInset
+                    let pad = SwitcherLayout.selectionInset
+                    let inset = SwitcherLayout.previewInset
                     let contour = SwitcherLayout.cardContour
                     let surface = NSView(frame:card.insetBy(dx:pad,dy:pad))
                     surface.wantsLayer = true
-                    let mask = CAShapeLayer()
-                    mask.path = contour.path(in:surface.bounds)
-                    surface.layer!.mask = mask
-                    surface.layer!.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.11 : 0.42).cgColor
+                    if style.usesLiquidGlass, #available(macOS 26, *) {
+                        let glass = NSGlassEffectView(frame:surface.bounds)
+                        glass.style = .clear
+                        glass.cornerRadius = contour.effectiveRadius
+                        surface.addSubview(glass)
+                    } else {
+                        let fill = CAShapeLayer()
+                        fill.path = contour.path(in:surface.bounds)
+                        fill.fillColor = NSColor.white.withAlphaComponent(dark ? 0.11 : 0.42).cgColor
+                        surface.layer!.addSublayer(fill)
+                    }
                     document.addSubview(surface)
                     windowTitle(i,icon:icon,midY:surface.frame.minY+contour.span/2,centered:false)
-                    let box = CGRect(x:0,y:0,width:surface.bounds.width,height:surface.bounds.height-contour.span)
+                    let box = CGRect(x:inset,y:inset,width:surface.bounds.width-2*inset,
+                                     height:surface.bounds.height-contour.span-inset)
                     let thumbnail = SwitcherThumbnail(frame:box,size:item.size,style:style,
                                                       cached:item.canPreview ? snapshots.cachedThumbnail(id) : nil,statuses:item.statuses)
+                    let mask = CAShapeLayer()
+                    mask.path = contour.inset(by:inset).path(in:thumbnail.bounds)
+                    thumbnail.layer!.mask = mask
                     thumbnail.setAccessibilityLabel(item.title)
                     surface.addSubview(thumbnail)
-                    let edge = CAShapeLayer()
-                    edge.path = mask.path
-                    edge.fillColor = nil
-                    edge.strokeColor = NSColor.white.withAlphaComponent(dark ? 0.26 : 0.55).cgColor
-                    edge.lineWidth = 1
-                    edge.zPosition = 1
-                    surface.layer!.addSublayer(edge)
                     images[i] = thumbnail
                 }
             }
@@ -383,7 +388,7 @@ private final class SwitcherThumbnail: NSView {
             let start = layer.presentation() ?? layer
             let position = start.position, size = start.frame.size
             highlight.frame = frame
-            highlightShape.path = path
+            highlightShape?.path = path
             if animated {
                 // Lay out the glass at its destination once, then animate its container.
                 let scale = CATransform3DMakeScale(size.width/frame.width,size.height/frame.height,1)
@@ -396,10 +401,6 @@ private final class SwitcherThumbnail: NSView {
         highlight = NSView(frame:frame)
         highlight.wantsLayer = true
         let layer = highlight.layer!
-        let shape = CAShapeLayer()
-        highlightShape = shape
-        shape.path = path
-        shape.fillColor = nil
         if style.usesLiquidGlass, #available(macOS 26, *) {
             let glass = NSGlassEffectView(frame:highlight.bounds)
             glass.style = dark ? .regular : .clear
@@ -411,11 +412,14 @@ private final class SwitcherThumbnail: NSView {
             layer.shadowRadius = 5
             layer.shadowOffset = CGSize(width:0,height:-2)
         } else {
+            let shape = CAShapeLayer()
+            highlightShape = shape
+            shape.path = path
             shape.fillColor = NSColor.white.withAlphaComponent(dark ? 0.28 : 0.76).cgColor
+            shape.strokeColor = NSColor.white.withAlphaComponent(dark ? 0.18 : 0.38).cgColor
+            shape.lineWidth = 0.5
+            layer.addSublayer(shape)
         }
-        shape.strokeColor = NSColor.white.withAlphaComponent(dark ? 0.18 : 0.38).cgColor
-        shape.lineWidth = 0.5
-        layer.addSublayer(shape)
         document.addSubview(highlight,positioned:.below,relativeTo:nil)
         if animated {
             CATransaction.begin()

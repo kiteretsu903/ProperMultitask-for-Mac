@@ -1358,6 +1358,7 @@ final class WindowService {
 
     func endSwitcherPreparation() {
         switcherFrames.removeAll()
+        if let queued = waiting.first(where: { $0.demand == .switcherDelay }) { retire(queued) }
     }
 
     private func stopPreparation() {
@@ -1366,7 +1367,7 @@ final class WindowService {
         preparation = nil
         pendingFrames.removeAll()
         endSwitcherPreparation()
-        for request in requests.values where request.preparing { retire(request) }
+        for request in requests.values where request.demand.speculative { retire(request) }
     }
 
     private func discardFirstFrames() {
@@ -1381,7 +1382,8 @@ final class WindowService {
         preparation = Task(priority:.utility) { [weak self] in
             while !Task.isCancelled, let self {
                 let id: WindowIdentity
-                if let visible = self.switcherFrames.popLast() {
+                let visible = self.switcherFrames.popLast()
+                if let visible {
                     guard self.cachedThumbnail(visible) == nil,
                           self.requests[Key(id:visible,quality:self.smallQuality,fullSize:false,size:nil)] == nil else { continue }
                     id = visible
@@ -1406,7 +1408,7 @@ final class WindowService {
                     self.trimCache()
                     await Task.yield()
                 } else {
-                    _ = await self.capture(id,fresh:true,quality:.low,preparing:true)
+                    _ = await self.capture(id,fresh:true,quality:.low,demand:visible == nil ? .background : .switcherDelay)
                 }
             }
             if !Task.isCancelled { self?.preparation = nil }
@@ -1547,8 +1549,7 @@ final class WindowService {
         let low = Key(id:id,quality:.low,fullSize:false,size:nil)
         if let request = requests[low], request.preparing {
             if request.running {
-                request.requestedBySwitcher = true
-                return (await capture(id,quality:.low,preparing:true),smallQuality != .low)
+                return (await capture(id,quality:.low,demand:.visiblePrewarm),smallQuality != .low)
             }
             // Replace unsubmitted work with a foreground request at the requested quality.
             retire(request)
@@ -1650,16 +1651,20 @@ final class WindowService {
     private var contentRequest: (token: UUID,task: Task<Result<SCShareableContent,Error>,Never>)?
     private let permission: () -> Bool
     private let now: () -> Date
+    enum CaptureDemand {
+        case background, switcherDelay, visiblePrewarm, foreground
+        var speculative: Bool { self == .background || self == .switcherDelay }
+    }
     private final class Request {
         let key: Key
         var id: WindowIdentity { key.id }
         var waiters: [UUID:CheckedContinuation<NSImage?,Never>] = [:]
-        var preparing = true
-        var requestedBySwitcher = false
+        var demand: CaptureDemand
+        var preparing: Bool { demand != .foreground }
         var running = false
         var deadline: DispatchWorkItem?
         var task: Task<Void,Never>?
-        init(_ key: Key) { self.key = key }
+        init(_ key: Key, demand: CaptureDemand) { self.key = key; self.demand = demand }
     }
     private var requests: [Key:Request] = [:]
     private var waiting: [Request] = []
@@ -1822,7 +1827,7 @@ final class WindowService {
         DispatchQueue.main.asyncAfter(deadline: .now() + idleClearDelay, execute: work)
     }
     func capture(_ id: WindowIdentity, fresh: Bool = false, quality: PreviewCaptureQuality? = nil,
-                 fullSize: Bool = false, allowStale: Bool = true, size: CGSize? = nil, preparing: Bool = false) async -> NSImage? {
+                 fullSize: Bool = false, allowStale: Bool = true, size: CGSize? = nil, demand: CaptureDemand = .foreground) async -> NSImage? {
         let key = Key(id:id,quality:quality ?? smallQuality,fullSize:fullSize,size:size)
         guard !Task.isCancelled else { return nil }
         if !fresh, isFresh(id,quality:key.quality,fullSize:fullSize,size:size), var entry = cache[key] {
@@ -1833,14 +1838,14 @@ final class WindowService {
         let result: NSImage? = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 guard !Task.isCancelled else { continuation.resume(returning:nil); return }
-                let request = requests[key] ?? Request(key)
+                let request = requests[key] ?? Request(key,demand:demand)
                 if requests[key] == nil {
                     // Cancelled/retired requests leave waiting immediately. When
                     // genuine demand still fills the queue, prefer the newest
                     // hover over an older capture that has not been submitted.
                     if active >= 2 && waiting.count >= Self.maximumWaiting {
                         RefreshDiagnostics.shared.record("snapshot.queue-limit",fields:["pid":id.pid,"window":id.windowID])
-                        if preparing { continuation.resume(returning:nil); return }
+                        if demand.speculative { continuation.resume(returning:nil); return }
                         retire(waiting.first(where:{ $0.preparing }) ?? waiting[0])
                     }
                     requests[key] = request; waiting.append(request)
@@ -1852,8 +1857,7 @@ final class WindowService {
                     }
                     request.deadline = deadline
                     DispatchQueue.main.asyncAfter(deadline:.now()+captureTimeout,execute:deadline)
-                }
-                if !preparing { request.preparing = false }
+                } else if !demand.speculative { request.demand = demand }
                 request.waiters[waiter] = continuation
                 startWaiting()
             }
@@ -1946,7 +1950,7 @@ final class WindowService {
                     if image != nil { rejectedWindows.remove(request.id) }
                     if !request.key.fullSize {
                         if image != nil { missingThumbnails.remove(request.id) }
-                        else if !request.preparing || request.requestedBySwitcher { missingThumbnails.insert(request.id) }
+                        else if !request.demand.speculative { missingThumbnails.insert(request.id) }
                     }
                     // Submitted captures cannot be recalled. Keep their result for
                     // a quick return hover even if its original waiter moved away.

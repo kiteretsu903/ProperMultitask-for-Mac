@@ -34,9 +34,10 @@ struct SwitcherItem {
 struct SwitcherLayout {
     static let margin: CGFloat = 16
     static let iconSize: CGFloat = 20
-    static let imageInset: CGFloat = 5
+    static let previewInset: CGFloat = 6
+    static let selectionInset: CGFloat = 5
     static let cardContour = ConcentricCapsule(iconSide:iconSize,padding:7)
-    static let selectionContour = cardContour.inset(by:-imageInset)
+    static let selectionContour = cardContour.inset(by:-selectionInset)
     static let capsuleContour = ConcentricCapsule(iconSide:20,padding:6)
     static let capsuleTrailing: CGFloat = 10
     static let labelGap: CGFloat = 7
@@ -88,7 +89,7 @@ struct SwitcherLayout {
         var cards: [CGRect] = [], panels: [Plate] = []
         var usedWidth: CGFloat = 0, usedHeight: CGFloat = 0, visible: CGFloat = 0
         var bestVisibleCount = -1
-        let chrome = 2*Self.imageInset + Self.cardContour.span
+        let chrome = 2*Self.selectionInset + Self.cardContour.span + Self.previewInset
         let target = min(previewHeight, max(90, height - chrome))
         for h in stride(from: target, through: max(90, target-20), by: -10) {
             let tileHeight = h + chrome
@@ -110,7 +111,7 @@ struct SwitcherLayout {
                         last = first+1
                         let size = items[first].size
                         let imageWidth = max(92,floor(h * min(size.width/size.height,2.8)))
-                        span = min(width,imageWidth + 2*Self.imageInset)
+                        span = min(width,imageWidth + 2*(Self.selectionInset + Self.previewInset))
                         contentHeight = tileHeight
                     }
                     // Flow across group boundaries. A continued text grid starts on the next row.
