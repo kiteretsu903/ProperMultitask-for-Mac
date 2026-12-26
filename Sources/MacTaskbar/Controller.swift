@@ -2559,7 +2559,6 @@ import TaskbarCore
                 b.pinnedBundleID = bundleID
                 b.reorderItem = item
                 b.targetTokens = otherDesktopMembers.map(\.token)
-                b.groupsReorderPreview = true
                 configureReorderCallbacks(for: b)
                 b.selected = false
                 let (appName, running) = pinnedAppStatus(for: bundleID)
@@ -2642,7 +2641,6 @@ import TaskbarCore
             b.showsRunningIndicator = isPinned && iconOnly
             b.reorderItem = item
             b.targetTokens = members.map(\.token)
-            b.groupsReorderPreview = isPinned || settings.groupItemsByApp
             configureReorderCallbacks(for: b)
             b.selected = selectedForFeedback(members)
             let accessibilityLabel = members.count > 1 ? L10n.fmt("%1$@, %2$lld windows", window.appName, members.count) :
@@ -2771,17 +2769,14 @@ import TaskbarCore
             $0.applyStyle(style, animatedWidth: animateWidth && !fadeContent)
         }
         previous.filter { old in !panel.buttons.contains { $0 === old } }.forEach { $0.removeFromSuperview() }
-        if !preparing, reorderDisplayID == panel.displayID,
-           let source = panel.buttons.first(where: { $0.draggedItem != nil }),
-           let item = source.validDraggedItem,
-           previous.count != panel.buttons.count || panel.buttons.contains(where: {
-               previousPositions[$0.accessibilityIdentifier()]?.target != $0.frame
-           }) {
-            // Refresh the canvas and the insertion slot even when the pointer
-            // is stationary while a neighboring window opens or closes.
-            if source.prepareReorderPreviews(app:item.app) {
-                let point = panel.background.convert(panel.mouseLocationOutsideOfEventStream,from:nil)
-                _ = reorder(source,on:panel,at:point.x,commit:false)
+        if !preparing, reorderDisplayID == panel.displayID {
+            if let source = panel.buttons.first(where: { $0.validDraggedItem != nil }) {
+                if previous.count != panel.buttons.count || panel.buttons.contains(where: {
+                    previousPositions[$0.accessibilityIdentifier()]?.target != $0.frame
+                }) {
+                    let point = panel.background.convert(panel.mouseLocationOutsideOfEventStream,from:nil)
+                    _ = reorder(source,on:panel,at:point.x,commit:false)
+                }
             } else {
                 _ = panel.background.endReorderPreview()
             }

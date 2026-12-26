@@ -662,7 +662,6 @@ struct VistaBackdrop: View {
 
 struct VistaButtonPlate: View {
     let value: TaskbarControlPresentation
-    let dragImage: Bool
     @Environment(\.colorSchemeContrast) private var contrast
 
     private var active: Bool { value.pressed || value.selected }
@@ -778,13 +777,6 @@ struct VistaButtonPlate: View {
             value.geometry.title.isEmpty && value.geometry.badge.isEmpty
             && value.geometry.notificationBadge.isEmpty
         ZStack {
-            if dragImage && !plain {
-                if value.style.vistaEdition == .modern {
-                    border.fill(vertical(Color(0x28323e), Color(0x0c1119), Color(0x070a10)))
-                } else {
-                    border.fill(vertical(Color(0x4b5560), Color(0x2e3640), Color(0x10151d), Color(0x0c1118)))
-                }
-            }
             if active || !plain {
                 if value.style.vistaEdition == .modern {
                     modernPlate(border)

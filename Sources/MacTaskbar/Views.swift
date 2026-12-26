@@ -13,7 +13,6 @@ final class TaskButton: NSView, NSDraggingSource {
     var targetTokens: [String] = [] {
         didSet { if oldValue != targetTokens { cancelPointerPress() } }
     }
-    var groupsReorderPreview = true
     private(set) var draggedItem: LayoutItem?
     var validDraggedItem: LayoutItem? {
         guard let draggedItem, !isHiddenOrHasHiddenAncestor,
@@ -23,11 +22,10 @@ final class TaskButton: NSView, NSDraggingSource {
     }
     var reorderStarted: (() -> Void)?
     var reorderEnded: (() -> Void)?
-    private var dragArtwork: TaskbarDragArtwork.ImagePair?
-    private var grabX: CGFloat = 0
+    private var grabFraction: CGFloat = 0
     private var probeX: CGFloat = 0
 
-    // Only the insertion decision has hysteresis. The image follows every point.
+    // Only the insertion decision has hysteresis. The button follows every point.
     func reorderProbe(at x: CGFloat) -> CGFloat {
         probeX = min(x+3,max(x-3,probeX))
         return probeX
@@ -168,24 +166,12 @@ final class TaskButton: NSView, NSDraggingSource {
         }
     }
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        dragArtwork = nil
         draggedItem = nil; reorderEnded?()
     }
-    func prepareReorderPreviews(app: String) -> Bool {
-        guard let parent = superview else { return false }
-        let peers = groupsReorderPreview ? parent.subviews.compactMap { $0 as? TaskButton }.filter {
-            !$0.isHidden && $0.reorderItem?.app == app
-        } : [self]
-        let items = peers.compactMap { peer -> (frame:CGRect,value:TaskbarControlPresentation)? in
-            guard let value = peer.controlPresentation else { return nil }; return (peer.frame,value)
-        }
-        dragArtwork = TaskbarDragArtwork.render(items,grabbed:accessibilityIdentifier(),scale:window!.backingScaleFactor)
-        return dragArtwork != nil
-    }
     func previewReorder(at x: CGFloat, boundary: CGFloat, group: Bool) {
-        guard let artwork = dragArtwork, let panel = window as? BarPanel else { return }
-        panel.background.previewReorder(source:self, buttons:panel.buttons, x:x-grabX,
-            boundary:boundary, group:group, artwork:artwork)
+        guard let panel = window as? BarPanel else { return }
+        panel.background.previewReorder(source:self, buttons:panel.buttons, x:x-grabFraction*frame.width,
+            boundary:boundary, group:group)
     }
     override func mouseDragged(with event: NSEvent) {
         guard let press = pointerPress else { return }
@@ -205,11 +191,10 @@ final class TaskButton: NSView, NSDraggingSource {
         let pasteboardItem = NSPasteboardItem()
         pasteboardItem.setString(item.app,forType: Self.reorderType)
         let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
-        guard prepareReorderPreviews(app:item.app) else { draggedItem = nil; reorderEnded?(); return }
-        grabX = convert(press.origin,from:nil).x
+        let grabX = convert(press.origin,from:nil).x
+        grabFraction = grabX / bounds.width
         probeX = frame.minX + grabX
-        // AppKit owns cancellation and drop delivery. Draw the only visible
-        // image in the bar so vertical pointer movement cannot lift it off the row.
+        // AppKit delivers the drop and cancellation. The live buttons stay in the bar.
         draggingItem.setDraggingFrame(bounds,contents:NSImage(size:bounds.size))
         let session = beginDraggingSession(with: [draggingItem],event: event,source: self)
         session.draggingFormation = .none
@@ -291,50 +276,67 @@ final class TaskButton: NSView, NSDraggingSource {
 final class TaskbarBackground: NSView {
     var reorderDestination: ((TaskButton,CGFloat,Bool) -> Bool)?
     private let backdrop = TaskbarBackdrop()
-    private let dragLayer = CALayer()
     private var previewButtons: [TaskButton] = []
-    private var dragOffset: CGFloat = 0
 
     func previewReorder(source: TaskButton, buttons: [TaskButton], x: CGFloat, boundary: CGFloat,
-                        group: Bool, artwork: TaskbarDragArtwork.ImagePair) {
+                        group: Bool) {
         let row = buttons.filter { $0.reorderItem != nil && ($0.pinnedBundleID != nil) == (source.pinnedBundleID != nil) }
         guard let first = row.first, let last = row.last else { return }
-        let block = group ? artwork.frame : source.frame
-        dragOffset = max(first.frame.minX-block.minX,min(last.frame.maxX-block.maxX,x-source.frame.minX))
+        var block = source.frame
+        if group {
+            for button in row where button.reorderItem?.app == source.reorderItem?.app {
+                block = block.union(button.frame)
+            }
+        }
+        let dragOffset = max(first.frame.minX-block.minX,min(last.frame.maxX-block.maxX,x-source.frame.minX))
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        if dragLayer.superlayer == nil {
-            dragLayer.zPosition = 2
-            controls.layer?.addSublayer(dragLayer)
-        }
-        let image = group ? artwork.group : artwork.single
-        dragLayer.contents = image.layerContents(forContentsScale:window!.backingScaleFactor)
-        dragLayer.frame = artwork.frame.offsetBy(dx:dragOffset,dy:0)
         for button in previewButtons where button.superview !== controls {
             button.layer?.removeAnimation(forKey:"reorder-preview")
             button.layer?.transform = CATransform3DIdentity
-            button.layer?.opacity = 1
+            button.layer?.zPosition = 0
+            button.layer?.mask = nil
         }
         previewButtons = row
+        // Keep neighboring labels from showing through the moving material.
+        let cutout = CGMutablePath()
+        cutout.addRect(bounds.insetBy(dx:-bounds.width,dy:-bounds.height))
+        cutout.addRect(CGRect(x:0,y:-bounds.height,width:block.width,height:3*bounds.height))
         let stride = block.width + style.metrics.spacing
         for button in row {
             guard let layer = button.layer else { continue }
             let moving = button === source || (group && button.reorderItem?.app == source.reorderItem?.app)
-            layer.opacity = moving ? 0 : 1
+            layer.zPosition = moving ? 2 : 0
+            if moving {
+                layer.mask = nil
+                layer.removeAnimation(forKey:"reorder-preview")
+                layer.transform = CATransform3DMakeTranslation(dragOffset,0,0)
+                continue
+            }
             let center = button.frame.midX
             let shift: CGFloat = center < block.minX && center > boundary ? stride :
                 center > block.maxX && center < boundary ? -stride : 0
+            let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+            mask.fillRule = .evenOdd
+            mask.path = cutout
+            mask.position = CGPoint(x:block.minX+dragOffset-button.frame.minX,y:0)
+            mask.transform = CATransform3DMakeTranslation(-shift,0,0)
+            layer.mask = mask
             guard layer.transform.m41 != shift else { continue }
             let start = layer.presentation()?.transform.m41 ?? layer.transform.m41
             layer.transform = CATransform3DMakeTranslation(shift,0,0)
             layer.removeAnimation(forKey:"reorder-preview")
-            if !moving && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            mask.removeAnimation(forKey:"reorder-preview")
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 let motion = CABasicAnimation(keyPath:"transform.translation.x")
                 motion.fromValue = start; motion.toValue = shift
                 motion.duration = 0.15
                 motion.timingFunction = CAMediaTimingFunction(name:.easeOut)
                 ShelfMotionRate.configure(motion)
                 layer.add(motion,forKey:"reorder-preview")
+                // Counter the neighbor's slide to keep the cutout under the pointer.
+                motion.fromValue = -start; motion.toValue = -shift
+                mask.add(motion,forKey:"reorder-preview")
             }
         }
     }
@@ -342,14 +344,13 @@ final class TaskbarBackground: NSView {
     func endReorderPreview() -> [String:NSRect] {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        dragLayer.removeFromSuperlayer(); dragLayer.contents = nil
         var origins: [String:NSRect] = [:]
         for button in previewButtons {
             guard let layer = button.layer else { continue }
-            let dx = layer.opacity == 0 ? dragOffset : (layer.presentation() ?? layer).transform.m41
+            let dx = layer.animation(forKey:"reorder-preview") == nil ? layer.transform.m41 : (layer.presentation() ?? layer).transform.m41
             origins[button.accessibilityIdentifier()] = button.frame.offsetBy(dx:dx,dy:0)
             layer.removeAnimation(forKey:"reorder-preview")
-            layer.transform = CATransform3DIdentity; layer.opacity = 1
+            layer.transform = CATransform3DIdentity; layer.zPosition = 0; layer.mask = nil
         }
         previewButtons.removeAll()
         return origins

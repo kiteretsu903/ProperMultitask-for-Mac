@@ -196,7 +196,7 @@ struct TaskbarControlShape: InsettableShape {
 }
 
 // The icon owns the leading corners. Keep the full contour for hit testing.
-private struct TaskbarPlateShape: Shape {
+struct TaskbarPlateShape: Shape {
     let geometry: TaskbarControlGeometry
     func path(in rect: CGRect) -> Path {
         let outline = TaskbarControlShape(geometry:geometry).path(in:rect)
@@ -224,7 +224,6 @@ private struct TaskbarPlateShape: Shape {
 
 @MainActor private struct TaskbarControlPlate: View {
     let value: TaskbarControlPresentation
-    var dragImage = false
     var width: CGFloat?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -232,7 +231,7 @@ private struct TaskbarPlateShape: Shape {
     var body: some View {
         Group {
             if value.style.isVista {
-                VistaButtonPlate(value:value,dragImage:dragImage)
+                VistaButtonPlate(value:value)
             } else {
                 standardPlate
             }
@@ -245,9 +244,7 @@ private struct TaskbarPlateShape: Shape {
         let shape = TaskbarPlateShape(geometry:value.geometry)
         let style = value.effectiveStyle(in:colorScheme)
         return Group {
-            if dragImage {
-                shape.fill(Color(nsColor:.windowBackgroundColor).opacity(0.96))
-            } else if style.usesLiquidGlass, #available(macOS 26,*) {
+            if style.usesLiquidGlass, #available(macOS 26,*) {
                 if let makeGlass = TaskbarGlassAppearance.makeTahoeButtonGlass {
                     TahoeButtonGlass(makeGlass:makeGlass,value:value).id(colorScheme)
                 } else {
@@ -267,7 +264,7 @@ private struct TaskbarPlateShape: Shape {
             if style.usesLiquidGlass {
                 shape.fill(Color(nsColor:style.glassTint(selected:value.selectionVisible)))
             } else {
-                if style.layout.isFloating || dragImage { shape.fill(Color(nsColor:style.tintColor)) }
+                if style.layout.isFloating { shape.fill(Color(nsColor:style.tintColor)) }
                 if value.selectionVisible {
                     shape.fill(Color.primary.opacity(style.dark ? 0.14 : 0.10))
                     // Lift subtle tints while retaining enough contrast at maximum strength.
@@ -285,7 +282,7 @@ private struct TaskbarPlateShape: Shape {
     }
 }
 
-@MainActor private struct TaskbarControlContent: View {
+@MainActor struct TaskbarControlContent: View {
     let value: TaskbarControlPresentation
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -850,36 +847,4 @@ private struct TaskbarPlateShape: Shape {
         }
     }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
-
-@MainActor enum TaskbarDragArtwork {
-    struct ImagePair {
-        let frame: CGRect
-        let single: NSImage
-        let group: NSImage
-    }
-    static func render(_ items: [(frame:CGRect,value:TaskbarControlPresentation)], grabbed: String, scale: CGFloat) -> ImagePair? {
-        let frame = items.reduce(CGRect.null) { $0.union($1.frame) }
-        guard !frame.isNull, frame.width > 0, frame.height > 0 else { return nil }
-        func image(group: Bool) -> NSImage? {
-            let content = ZStack(alignment:.topLeading) {
-                ForEach(Array(items.enumerated()),id:\.offset) { _,item in
-                    if group || item.value.identifier == grabbed {
-                        ZStack {
-                            if !item.value.geometry.isStandaloneIcon {
-                                TaskbarControlPlate(value:item.value,dragImage:true)
-                            }
-                            TaskbarControlContent(value:item.value)
-                        }.environment(\.colorScheme,item.value.style.dark ? .dark : .light)
-                            .position(x:item.frame.midX-frame.minX,y:frame.maxY-item.frame.midY)
-                    }
-                }
-            }.frame(width:frame.width,height:frame.height,alignment:.topLeading)
-            let renderer = ImageRenderer(content:content); renderer.scale = scale
-            return renderer.nsImage
-        }
-        guard let single = image(group:false), let group = image(group:true) else { return nil }
-        return ImagePair(frame:frame,single:single,group:group)
-    }
 }

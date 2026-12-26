@@ -1,9 +1,21 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import MacTaskbar
 @testable import TaskbarCore
 
 final class TaskButtonTrackingTests: XCTestCase {
+    @MainActor private func render(_ value: TaskbarControlPresentation) throws -> NSBitmapImageRep {
+        let content = TaskbarControlContent(value:value)
+            .background {
+                if !value.geometry.isStandaloneIcon { TaskbarPlateShape(geometry:value.geometry).fill(.black) }
+            }
+            .environment(\.colorScheme,value.style.dark ? .dark : .light)
+        let renderer = ImageRenderer(content:content)
+        renderer.scale = 2
+        return NSBitmapImageRep(cgImage:try XCTUnwrap(renderer.cgImage))
+    }
+
     @MainActor private func withButton(_ body: (NSPanel,TaskButton) throws -> Void) rethrows {
         _ = NSApplication.shared
         let panel = NSPanel(contentRect: NSRect(x: 40,y: 40,width: 160,height: 80),
@@ -91,27 +103,26 @@ final class TaskButtonTrackingTests: XCTestCase {
         let frames = buttons.map(\.frame)
         panel.buttons = buttons
         let source = buttons[1]
-        XCTAssertTrue(source.prepareReorderPreviews(app:"B"))
-        let originalLayers = Set(bar.controls.layer!.sublayers!)
+        let originalLayers = bar.controls.layer?.sublayers
         source.previewReorder(at:0,boundary:0,group:true)
         XCTAssertGreaterThan(try XCTUnwrap(buttons[0].layer).transform.m41,0)
-        XCTAssertEqual(buttons[1].layer?.opacity,0)
-        XCTAssertEqual(buttons[2].layer?.opacity,0)
+        XCTAssertEqual(source.layer?.transform.m41,-90)
+        XCTAssertEqual(buttons[2].layer?.transform.m41,-90)
+        XCTAssertTrue(buttons.allSatisfy { $0.layer?.opacity == 1 })
+        XCTAssertEqual(bar.controls.layer?.sublayers,originalLayers)
         source.previewReorder(at:160,boundary:240,group:false)
         XCTAssertEqual(buttons[0].layer?.transform.m41,0)
         XCTAssertLessThan(try XCTUnwrap(buttons[2].layer).transform.m41,0)
-        XCTAssertEqual(buttons[2].layer?.opacity,1)
+        XCTAssertGreaterThan(source.layer!.zPosition,buttons[2].layer!.zPosition)
         XCTAssertEqual(buttons.map(\.frame),frames)
         buttons[0].removeFromSuperview()
         panel.buttons.removeFirst()
         for button in panel.buttons { button.frame.origin.x -= 90 }
-        XCTAssertTrue(source.prepareReorderPreviews(app:"B"))
         source.previewReorder(at:160,boundary:260,group:false)
-        let preview = try XCTUnwrap(bar.controls.layer?.sublayers?.first { !originalLayers.contains($0) })
-        XCTAssertEqual(preview.frame.minX,160)
+        XCTAssertEqual(source.layer?.transform.m41,160)
         let origins = bar.endReorderPreview()
         XCTAssertEqual(origins["item-1"]?.origin,NSPoint(x:160,y:2))
-        XCTAssertTrue(buttons.allSatisfy { $0.layer?.opacity == 1 && $0.layer?.transform.m41 == 0 })
+        XCTAssertTrue(buttons.allSatisfy { $0.layer?.zPosition == 0 && $0.layer?.transform.m41 == 0 && $0.layer?.mask == nil })
     }
 
     @MainActor func testTargetTokensChangeCancelsPendingPress() {
@@ -277,10 +288,6 @@ final class TaskButtonTrackingTests: XCTestCase {
                 button.highlight(false)
                 button.clearPointerLight(animated:false)
                 XCTAssertTrue(lights.allSatisfy { $0.opacity == 0 && $0.animationKeys()?.isEmpty != false })
-                let presentation = try XCTUnwrap(button.controlPresentation)
-                let artwork = try XCTUnwrap(TaskbarDragArtwork.render([(button.frame, presentation)], grabbed: presentation.identifier, scale: 2))
-                XCTAssertGreaterThan(artwork.single.size.width, 0)
-                XCTAssertGreaterThan(artwork.single.size.height, 0)
             }
             let surface = try XCTUnwrap(button.subviews.compactMap { $0 as? ControlSurface }.first)
             button.applyStyle(TaskbarStyle())
@@ -373,10 +380,6 @@ final class TaskButtonTrackingTests: XCTestCase {
                 button.applyStyle(style)
                 let filled = try XCTUnwrap(button.controlPresentation)
                 XCTAssertEqual(filled.geometry.icon,button.bounds)
-                func render(_ value: TaskbarControlPresentation) throws -> NSBitmapImageRep {
-                    let drag = try XCTUnwrap(TaskbarDragArtwork.render([(button.bounds,value)],grabbed:value.identifier,scale:2))
-                    return try XCTUnwrap(NSBitmapImageRep(data:try XCTUnwrap(drag.single.tiffRepresentation)))
-                }
                 let single = try render(filled)
                 button.text = "Example"
                 button.compactContent = false
@@ -412,8 +415,7 @@ final class TaskButtonTrackingTests: XCTestCase {
             button.notificationBadge = badge
             button.applyStyle(TaskbarStyle())
             let value = try XCTUnwrap(button.controlPresentation)
-            let drag = try XCTUnwrap(TaskbarDragArtwork.render([(button.bounds,value)],grabbed:value.identifier,scale:2))
-            let pixels = try XCTUnwrap(NSBitmapImageRep(data:try XCTUnwrap(drag.single.tiffRepresentation)))
+            let pixels = try render(value)
             return (0..<pixels.pixelsWide).filter { x in
                 guard let color = pixels.colorAt(x:x,y:pixels.pixelsHigh-2)?.usingColorSpace(.sRGB) else { return false }
                 return color.alphaComponent > 0.9 && color.redComponent > 0.8
@@ -440,8 +442,7 @@ final class TaskButtonTrackingTests: XCTestCase {
             style.dark = dark
             button.applyStyle(style)
             let value = try XCTUnwrap(button.controlPresentation)
-            let drag = try XCTUnwrap(TaskbarDragArtwork.render([(button.bounds,value)],grabbed:value.identifier,scale:2))
-            let pixels = try XCTUnwrap(NSBitmapImageRep(data:try XCTUnwrap(drag.single.tiffRepresentation)))
+            let pixels = try render(value)
             let mark = try XCTUnwrap(pixels.colorAt(x:32,y:62)?.usingColorSpace(.sRGB))
             let base = try XCTUnwrap(pixels.colorAt(x:10,y:62)?.usingColorSpace(.sRGB))
             XCTAssertEqual(mark.redComponent > base.redComponent,dark)
@@ -459,8 +460,7 @@ final class TaskButtonTrackingTests: XCTestCase {
             button.notificationBadge = text
             button.applyStyle(style)
             let value = try XCTUnwrap(button.controlPresentation)
-            let drag = try XCTUnwrap(TaskbarDragArtwork.render([(button.bounds,value)],grabbed:value.identifier,scale:2))
-            let bitmap = try XCTUnwrap(NSBitmapImageRep(data:try XCTUnwrap(drag.single.tiffRepresentation)))
+            let bitmap = try render(value)
             let badge = value.geometry.notificationBadge.applying(CGAffineTransform(scaleX:2,y:2))
             var ink = CGRect.null
             var weight: CGFloat = 0, momentX: CGFloat = 0
@@ -1129,8 +1129,7 @@ final class TaskButtonTrackingTests: XCTestCase {
                 button.frame = NSRect(x: 0, y: 0, width: LayoutEngine.minimumLabeledWidth * style.size.scale, height: style.metrics.controlHeight)
                 button.applyStyle(style)
                 let value = try XCTUnwrap(button.controlPresentation)
-                let drag = try XCTUnwrap(TaskbarDragArtwork.render([(button.bounds, value)], grabbed: value.identifier, scale: 2))
-                let bitmap = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(drag.single.tiffRepresentation)))
+                let bitmap = try render(value)
                 let badgeMinX = !value.geometry.badge.isEmpty ? value.geometry.badge.minX : value.geometry.notificationBadge.minX
                 let gapStart = Int(ceil((value.geometry.title.maxX + 1) * 2))
                 let gapEnd = Int(floor((badgeMinX - 1) * 2))
