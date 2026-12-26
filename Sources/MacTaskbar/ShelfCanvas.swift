@@ -1106,7 +1106,7 @@ final class ShelfTile: NSView {
                     localOutline = tile.folderContour.path(in:localRect)
                 } else {
                     localRect = tile.visibleArtworkFrame
-                    localOutline = TemplateCapsule.path(in:localRect)
+                    localOutline = ContinuousCapsule.path(in:localRect)
                 }
                 let dx = tile.frame.minX-originInContent.x
                 let dy = tile.frame.minY-originInContent.y
@@ -1137,7 +1137,7 @@ final class ShelfTile: NSView {
                     let previewHoles = darkAppearance ? CGMutablePath() : nil
                     for index in 0..<directCount {
                         let localPreview = tile.previewFrame(index)
-                        let rawPreviewOutline = TemplateCapsule.path(in: localPreview).copy(using: &shift)!
+                        let rawPreviewOutline = ContinuousCapsule.path(in: localPreview).copy(using: &shift)!
                         outlines.append(rawPreviewOutline)
                         if darkAppearance {
                             previewHoles?.addPath(rawPreviewOutline)

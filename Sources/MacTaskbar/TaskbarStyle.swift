@@ -13,9 +13,6 @@ enum TaskbarLayout: Int, CaseIterable {
     var title: String { self == .floating ? L10n.tr("Floating capsules") : L10n.tr("Continuous bar") }
     var isFloating: Bool { self == .floating }
     var defaultOuterMargin: Double { isFloating ? 1 : 3 }
-    func cornerRadius(for size: CGSize, roundedSquare: Bool = false) -> CGFloat {
-        size.height * (!roundedSquare && abs(size.width-size.height) < 2 ? 0.5 : 0.375)
-    }
 }
 
 enum SurfaceRenderingMode: String {

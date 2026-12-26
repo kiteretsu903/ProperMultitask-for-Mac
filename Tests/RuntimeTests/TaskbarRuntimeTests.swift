@@ -179,6 +179,26 @@ import XCTest
         XCTAssertTrue(controller.pinnedContextMenu(finderID).items.contains { $0.title == L10n.tr("Close Window") && $0.enabled })
     }
 
+    func testCompactCountAndNotificationBadgesAlignAcrossSizes() {
+        var style = TaskbarStyle()
+        for size in TaskbarSize.allCases {
+            style.size = size
+            for count in [7, 11, 118] {
+                let text = String(count)
+                let width = TaskButton.compactCapsuleWidth(count:count, notificationBadge:text, style:style) * size.scale
+                let layout = TaskbarControlGeometry(size:CGSize(width:width, height:style.metrics.controlHeight),
+                    style:style, text:"", count:count, notificationBadge:text, compact:true,
+                    launcher:false, appIcon:true, displayScale:2)
+                XCTAssertFalse(layout.badge.isEmpty)
+                XCTAssertEqual(layout.badge.size, layout.notificationBadge.size)
+                XCTAssertEqual(layout.badge.midY, layout.notificationBadge.midY)
+                XCTAssertLessThan(layout.badge.maxX, layout.notificationBadge.minX)
+                if count < 10 { XCTAssertEqual(layout.badge.width, layout.badge.height) }
+                else { XCTAssertGreaterThan(layout.badge.width, layout.badge.height) }
+            }
+        }
+    }
+
     func testNotificationBadgeLeftmostPlacementAndPinnedRunningMark() throws {
         _ = NSApplication.shared
         guard let display = DisplayState.read().first else { throw XCTSkip("Requires an active display") }
@@ -261,5 +281,70 @@ import XCTest
         XCTAssertEqual(try glass().effectiveAppearance.name, .aqua)
         panel.appearance = NSAppearance(named: .darkAqua)
         XCTAssertEqual(try glass().effectiveAppearance.name, .darkAqua)
+    }
+
+    func testContinuousAndConcentricCapsuleGeometry() {
+        func collectPoints(_ path: CGPath) -> (points: [CGPoint], cubics: [(CGPoint, CGPoint, CGPoint, CGPoint)]) {
+            var points: [CGPoint] = []
+            var cubics: [(CGPoint, CGPoint, CGPoint, CGPoint)] = []
+            var current = CGPoint.zero
+            path.applyWithBlock { ptr in
+                let el = ptr.pointee
+                switch el.type {
+                case .moveToPoint, .addLineToPoint:
+                    current = el.points[0]
+                    points.append(current)
+                case .addCurveToPoint:
+                    let p1 = el.points[0], p2 = el.points[1], p3 = el.points[2]
+                    points.append(contentsOf: [p1, p2, p3])
+                    cubics.append((current, p1, p2, p3))
+                    current = p3
+                default: break
+                }
+            }
+            return (points, cubics)
+        }
+        func assertRect(_ actual: CGRect, _ expected: CGRect) {
+            XCTAssertEqual(actual.minX, expected.minX, accuracy: 1e-4)
+            XCTAssertEqual(actual.minY, expected.minY, accuracy: 1e-4)
+            XCTAssertEqual(actual.maxX, expected.maxX, accuracy: 1e-4)
+            XCTAssertEqual(actual.maxY, expected.maxY, accuracy: 1e-4)
+        }
+
+        let square = CGRect(x: 10, y: 20, width: 100, height: 100)
+        let wide = CGRect(x: 10, y: 20, width: 220, height: 80)
+        for rect in [square, wide] {
+            let continuous = ContinuousCapsule.path(in: rect)
+            let data = collectPoints(continuous)
+            XCTAssertEqual(data.cubics.count, 12)
+            XCTAssertTrue(data.points.allSatisfy { $0.x.isFinite && $0.y.isFinite })
+            assertRect(continuous.boundingBoxOfPath, rect)
+        }
+
+        let unitSquare = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let cubics = collectPoints(ContinuousCapsule.path(in: unitSquare)).cubics
+        guard cubics.count == 12 else {
+            XCTFail("Expected 12 cubic segments, got \(cubics.count)")
+            return
+        }
+        let blArc = cubics[7]
+        let mid = CGPoint(x: (blArc.0.x + 3 * blArc.1.x + 3 * blArc.2.x + blArc.3.x) / 8,
+                          y: (blArc.0.y + 3 * blArc.1.y + 3 * blArc.2.y + blArc.3.y) / 8)
+        let expectedDepth = 100 * ContinuousCapsule.cornerDiagonalDepth
+        XCTAssertEqual(mid.x, expectedDepth, accuracy: 1e-6)
+        XCTAssertEqual(mid.y, expectedDepth, accuracy: 1e-6)
+
+        let contour = ConcentricCapsule(iconSide: 60, padding: 10)
+        let paddedSquare = CGRect(x: 10, y: 20, width: 80, height: 80)
+        let paddedWide = CGRect(x: 10, y: 20, width: 180, height: 80)
+        let innerBox = ContinuousCapsule.path(in: paddedSquare.insetBy(dx: 10, dy: 10)).boundingBoxOfPath
+        for rect in [paddedSquare, paddedWide] {
+            let outer = contour.path(in: rect)
+            let outerPoints = collectPoints(outer).points
+            XCTAssertTrue(outerPoints.allSatisfy { $0.x.isFinite && $0.y.isFinite })
+            assertRect(outer.boundingBoxOfPath, rect)
+            XCTAssertGreaterThan(outer.boundingBoxOfPath.width, innerBox.width)
+            XCTAssertGreaterThan(outer.boundingBoxOfPath.height, innerBox.height)
+        }
     }
 }

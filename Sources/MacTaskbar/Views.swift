@@ -37,7 +37,6 @@ final class TaskButton: NSView, NSDraggingSource {
     var notificationBadge: String? = nil
     var isMergedApp = false
     var compactContent = false
-    var roundedSquare = false
     var isLaunchpadGrid = false
     var pinnedBundleID: String? = nil
     var showsRunningIndicator = false
@@ -61,8 +60,9 @@ final class TaskButton: NSView, NSDraggingSource {
     /// Logical width for an icon-only capsule (including optional count and notification badges).
     static func compactCapsuleWidth(count: Int = 1, notificationBadge: String? = nil, style: TaskbarStyle) -> CGFloat {
         let height = style.metrics.controlHeight / style.size.scale
-        let countWidth = count > 1 ? TaskbarControlGeometry.countWidth(count, fontScale: style.size.textCompensation) : 0
-        let notifWidth = (notificationBadge?.isEmpty == false) ? TaskbarControlGeometry.notificationWidth(notificationBadge!) : 0
+        let metrics = TaskbarBadgeMetrics(scale:style.size.scale)
+        let countWidth = count > 1 ? metrics.width(String(count)) / metrics.scale : 0
+        let notifWidth = (notificationBadge?.isEmpty == false) ? metrics.width(notificationBadge!) / metrics.scale : 0
         if countWidth == 0 && notifWidth == 0 { return height }
         let icon = style.edgeToEdgeAppIcons ? height : height * 0.9
         let trailingWidth: CGFloat
@@ -826,14 +826,12 @@ final class BarPanel: NSPanel {
         shelfButton.isLaunchpadGrid = true
         shelfButton.setAccessibilityLabel(L10n.tr("App Panel")); shelfButton.setAccessibilityIdentifier("taskbar-app-shelf")
         shelfButton.toolTip = L10n.tr("App Panel")
-        shelfButton.roundedSquare = true
         background.controls.addSubview(shelfButton)
         runningAppsButton.icon = NSImage(systemSymbolName: "square.stack", accessibilityDescription: L10n.tr("Running Apps"))
         runningAppsButton.isLaunchpadGrid = true
         runningAppsButton.setAccessibilityLabel(L10n.tr("Running Apps"))
         runningAppsButton.setAccessibilityIdentifier("taskbar-running-apps")
         runningAppsButton.toolTip = L10n.tr("Running Apps")
-        runningAppsButton.roundedSquare = true
         runningAppsButton.isHidden = true
         background.controls.addSubview(runningAppsButton)
         stickiesButton.icon = NSImage(systemSymbolName: "note.text", accessibilityDescription: L10n.tr("Stickies"))
@@ -841,7 +839,6 @@ final class BarPanel: NSPanel {
         stickiesButton.setAccessibilityLabel(L10n.tr("Stickies"))
         stickiesButton.setAccessibilityIdentifier("taskbar-stickies")
         stickiesButton.toolTip = L10n.tr("Stickies")
-        stickiesButton.roundedSquare = true
         stickiesButton.isHidden = true
         background.controls.addSubview(stickiesButton)
         pinnedDivider.isHidden = true

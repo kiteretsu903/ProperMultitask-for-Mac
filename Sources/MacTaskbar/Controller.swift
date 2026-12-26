@@ -2464,7 +2464,6 @@ import TaskbarCore
         let showsAppsLabel = !style.isVista && settings.showAppsLabel
         let shelfWidth = style.launcherWidth(showLabel:showsAppsLabel)
         panel.shelfButton.text = showsAppsLabel ? L10n.tr("Apps") : ""
-        panel.shelfButton.roundedSquare = !showsAppsLabel
         panel.shelfButton.frame = NSRect(x:metrics.leadingInset,y:style.isVista ? 0 : buttonY,
                                          width:shelfWidth,height:style.launcherHeight)
         panel.shelfButton.selected = !preparing && shelf.occupied && shelf.displayID == display.geometry.id
@@ -2483,7 +2482,6 @@ import TaskbarCore
         panel.runningAppsButton.text = ""
         panel.runningAppsButton.showsSingleCount = settings.runningAppsShowCountBadge
         panel.runningAppsButton.count = settings.runningAppsShowCountBadge ? runningAppsCount : 0
-        panel.runningAppsButton.roundedSquare = !(settings.runningAppsShowCountBadge && runningAppsCount >= 1)
         panel.runningAppsButton.toolTip = runningAppsCount > 0 ? L10n.fmt("Running Apps (%lld)", runningAppsCount) : L10n.tr("Running Apps")
         panel.runningAppsButton.setAccessibilityLabel(runningAppsCount > 0 ? L10n.fmt("Running Apps, %lld running", runningAppsCount) : L10n.tr("Running Apps"))
         panel.runningAppsButton.frame = NSRect(x: metrics.leadingInset + shelfSpace, y: buttonY, width: runningAppsWidth, height: buttonHeight)
@@ -2492,7 +2490,6 @@ import TaskbarCore
         let stickiesEnabled = settings.stickiesEnabled
         panel.stickiesButton.isHidden = !stickiesEnabled
         panel.stickiesButton.text = ""
-        panel.stickiesButton.roundedSquare = true
         panel.stickiesButton.frame = NSRect(x: metrics.leadingInset + shelfSpace + runningAppsSpace, y: buttonY, width: buttonHeight, height: buttonHeight)
         panel.stickiesButton.selected = stickiesEnabled && !preparing && stickies.isLockedOpen && stickies.displayID == display.geometry.id
         let computed = computeTaskbarLayout(display: display, panel: panel, allCurrent: allCurrent)
@@ -2552,7 +2549,6 @@ import TaskbarCore
                 b.icon = otherDesktopMembers.first.flatMap { appIcons[TaskbarAppIdentity($0.identity)] } ?? pinnedIcon(for: bundleID) ?? TaskbarIconCache.fallbackApplicationIcon
                 b.text = ""; b.count = 1; b.notificationBadge = badge
                 b.isMergedApp = false; b.compactContent = true
-                b.roundedSquare = badge?.isEmpty ?? true
                 b.pinnedBundleID = bundleID
                 b.reorderItem = item
                 b.targetTokens = otherDesktopMembers.map(\.token)
@@ -2633,7 +2629,6 @@ import TaskbarCore
             b.notificationBadge = (rawBadge?.isEmpty == false && badgedApps.insert(window.bundleID).inserted) ? rawBadge : nil
             b.isMergedApp = merged
             b.compactContent = iconOnly
-            b.roundedSquare = iconOnly && b.count <= 1 && (b.notificationBadge?.isEmpty ?? true)
             b.pinnedBundleID = isPinned ? window.bundleID : nil
             b.showsRunningIndicator = isPinned && iconOnly
             b.reorderItem = item
@@ -2683,7 +2678,7 @@ import TaskbarCore
             let overflowX = min(x, max(metrics.leadingInset + leadingSpace, barRight - overflowWidth))
             b.frame = NSRect(x: overflowX,y: buttonY,width: overflowWidth,height: buttonHeight)
             b.icon = b.icon ?? NSImage(systemSymbolName: "ellipsis",accessibilityDescription: L10n.tr("More windows"))
-            b.text = ""; b.count = 1; b.notificationBadge = nil; b.isMergedApp = false; b.compactContent = true; b.roundedSquare = true
+            b.text = ""; b.count = 1; b.notificationBadge = nil; b.isMergedApp = false; b.compactContent = true
             b.pinnedBundleID = nil; b.reorderItem = nil; b.targetTokens = []; b.selected = false
             b.setAccessibilityLabel(L10n.tr("More items"))
             let hasOverflowStubs = layout.overflow.contains { $0.windows.isEmpty }

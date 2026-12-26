@@ -5,11 +5,11 @@ struct ConcentricCapsule: Hashable {
     let iconSide: CGFloat
     let padding: CGFloat
     var span: CGFloat { iconSide + 2 * padding }
-    private static let templateRadius: CGFloat = 0.22
-    // Match the 45-degree corner depth of the concentric offset to TemplateCapsule's (78.1029 / 1024) diagonal.
-    private static let shadowPaddingScale: CGFloat = (1 - sqrt(0.5)) / (78.1029 / 1024)
-    var effectiveRadius: CGFloat { iconSide * Self.templateRadius + padding }
-    var cornerExtent: CGFloat { iconSide * (373 / 1024) + padding }
+    private static let nominalRadius: CGFloat = ContinuousCapsule.nominalRadius
+    // Match the 45-degree corner depth of the concentric offset to ContinuousCapsule.cornerDiagonalDepth.
+    private static let shadowPaddingScale: CGFloat = (1 - sqrt(0.5)) / ContinuousCapsule.cornerDiagonalDepth
+    var effectiveRadius: CGFloat { iconSide * Self.nominalRadius + padding }
+    var cornerExtent: CGFloat { iconSide * ContinuousCapsule.cornerExtent + padding }
     func shadowReference(in size: CGSize) -> CGFloat {
         min(min(size.width,size.height),iconSide+padding*Self.shadowPaddingScale)
     }
@@ -23,14 +23,14 @@ struct ConcentricCapsule: Hashable {
         return Self(iconSide:side,padding:(height-side)/2)
     }
 
-    // The template's effective radius is about 22% of its side. Keep the
+    // ContinuousCapsule's effective radius is 22% of its side. Keep the
     // same cubic segments as the straight edges grow around the corners.
     func expanded(toRadius radius: CGFloat, progress: CGFloat) -> Self {
-        Self(iconSide:iconSide+(radius/Self.templateRadius-iconSide)*progress,padding:padding*(1-progress))
+        Self(iconSide:iconSide+(radius/Self.nominalRadius-iconSide)*progress,padding:padding*(1-progress))
     }
 
     // Core Animation interpolates corresponding points. A path union can reorder
-    // them as the card grows. Keep the template's cubics and offset each by the
+    // them as the card grows. Keep the capsule's cubics and offset each by the
     // unit normal arc between its endpoint tangents, computed once at unit scale.
     private struct Point {
         let base: CGPoint
@@ -46,7 +46,7 @@ struct ConcentricCapsule: Hashable {
         func normal(_ t: CGPoint, handle: CGFloat = 0) -> CGPoint {
             CGPoint(x:t.y+handle*t.x,y:-t.x+handle*t.y)
         }
-        TemplateCapsule.path(in:CGRect(x:0,y:0,width:1,height:1)).applyWithBlock { pointer in
+        ContinuousCapsule.path(in:CGRect(x:0,y:0,width:1,height:1)).applyWithBlock { pointer in
             let e = pointer.pointee, p = e.points
             switch e.type {
             case .moveToPoint, .addLineToPoint:
@@ -69,7 +69,7 @@ struct ConcentricCapsule: Hashable {
     func path(in rect: CGRect) -> CGPath {
         let scale = min(1,min(rect.width,rect.height)/span)
         let side = iconSide*scale, inset = padding*scale
-        guard inset > 0 else { return TemplateCapsule.path(in:rect,cornerReferenceSize:side) }
+        guard inset > 0 else { return ContinuousCapsule.path(in:rect,cornerReferenceSize:side) }
         let points = Self.points
         func point(_ i: Int) -> CGPoint {
             let p = points[i]
