@@ -73,12 +73,12 @@ final class TaskbarOrderTests: XCTestCase {
         // Dragging P1's first window past the midpoint of P2 snaps to the whole P2 group boundary.
         let crossApp = TaskbarReorder.destination(source: slots[0].item, x: 260, slots: slots, groupByApp: true)
         XCTAssertEqual(crossApp?.target, TaskbarOrderTarget(app: "P2", window: nil, after: true))
-        XCTAssertEqual(crossApp?.markerX, 335)
+        XCTAssertEqual(crossApp?.boundaryX, 335)
 
         // Dragging P1's first window past P1's second window reorders inside P1.
         let intraApp = TaskbarReorder.destination(source: slots[0].item, x: 140, slots: slots, groupByApp: true)
         XCTAssertEqual(intraApp?.target, TaskbarOrderTarget(app: "P1", window: "p1b", after: true))
-        XCTAssertEqual(intraApp?.markerX, 165)
+        XCTAssertEqual(intraApp?.boundaryX, 165)
 
         var order = TaskbarOrder()
         let mixed = [

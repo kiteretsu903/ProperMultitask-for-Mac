@@ -115,8 +115,8 @@ public struct TaskbarOrderSlot {
 
 public enum TaskbarReorder {
     /// Snap across-app drops to a whole app boundary; allow per-window slots
-    /// inside the source app. The marker describes exactly what drop will do.
-    public static func destination(source: LayoutItem, x: Double, slots: [TaskbarOrderSlot], groupByApp: Bool = true) -> (target: TaskbarOrderTarget, markerX: Double)? {
+    /// inside the source app. Use the original slot edges throughout the drag.
+    public static func destination(source: LayoutItem, x: Double, slots: [TaskbarOrderSlot], groupByApp: Bool = true) -> (target: TaskbarOrderTarget, boundaryX: Double)? {
         guard !slots.isEmpty else { return nil }
         var regions: [TaskbarOrderSlot] = []
         for slot in slots {

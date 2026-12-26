@@ -721,7 +721,6 @@ private struct TaskbarPlateShape: Shape {
 @MainActor private final class TaskbarBackdropState: ObservableObject {
     @Published var size = CGSize.zero
     @Published var style = TaskbarStyle()
-    @Published var marker: CGFloat?
 }
 @MainActor private struct TaskbarBackdropView: View {
     @ObservedObject var state: TaskbarBackdropState
@@ -744,48 +743,9 @@ private struct TaskbarPlateShape: Shape {
         }.frame(width:state.size.width,height:state.size.height).environment(\.appearsActive,true)
     }
 }
-@MainActor private final class TaskbarReorderMarkerView: NSView {
-    private let pill = CALayer()
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        setAccessibilityElement(false)
-        setAccessibilityHidden(true)
-        pill.isHidden = true
-        pill.cornerCurve = .continuous
-        layer?.addSublayer(pill)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    func configure(x: CGFloat?, style: TaskbarStyle, size: CGSize, appearance: NSAppearance) {
-        if frame.size != size { frame.size = size }
-        guard let x else {
-            if !pill.isHidden {
-                CATransaction.begin(); CATransaction.setDisableActions(true)
-                pill.isHidden = true
-                CATransaction.commit()
-            }
-            return
-        }
-        let barHeight = style.metrics.barHeight
-        let h = max(0, barHeight - 12)
-        var accentCG: CGColor = NSColor.controlAccentColor.cgColor
-        appearance.performAsCurrentDrawingAppearance {
-            accentCG = NSColor.controlAccentColor.cgColor
-        }
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        pill.frame = CGRect(x: x - 1.5, y: (barHeight - h) / 2, width: 3, height: h)
-        pill.cornerRadius = 1.5
-        pill.backgroundColor = accentCG
-        pill.isHidden = false
-        CATransaction.commit()
-    }
-}
 @MainActor final class TaskbarBackdrop: NSView {
     private let state = TaskbarBackdropState()
     private let host: NSHostingView<TaskbarBackdropView>
-    private let marker = TaskbarReorderMarkerView()
-    var markerView: NSView { marker }
     override init(frame: NSRect) {
         host = NSHostingView(rootView:TaskbarBackdropView(state:state))
         super.init(frame:frame); setAccessibilityElement(false); host.sizingOptions = []; addSubview(host)
@@ -793,14 +753,8 @@ private struct TaskbarPlateShape: Shape {
     required init?(coder: NSCoder) { fatalError() }
     func configure(_ style: TaskbarStyle, size: CGSize) {
         frame.size = size; host.frame = bounds; appearance = style.appearance
-        marker.configure(x: state.marker, style: style, size: size, appearance: style.appearance ?? effectiveAppearance)
         var transaction = Transaction(); transaction.disablesAnimations = true
         withTransaction(transaction) { if state.style != style { state.style = style }; if state.size != size { state.size = size } }
-    }
-    func setMarker(_ x: CGFloat?) {
-        guard state.marker != x else { return }
-        state.marker = x
-        marker.configure(x: x, style: state.style, size: state.size, appearance: appearance ?? effectiveAppearance)
     }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

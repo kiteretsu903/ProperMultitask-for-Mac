@@ -15,16 +15,23 @@ final class TaskButton: NSView, NSDraggingSource {
     }
     var groupsReorderPreview = true
     private(set) var draggedItem: LayoutItem?
+    var validDraggedItem: LayoutItem? {
+        guard let draggedItem, !isHiddenOrHasHiddenAncestor,
+              reorderItem == draggedItem || (pinnedBundleID != nil && draggedItem.windows.isEmpty && reorderItem?.app == draggedItem.app)
+        else { return nil }
+        return draggedItem
+    }
     var reorderStarted: (() -> Void)?
     var reorderEnded: (() -> Void)?
-    private struct ReorderPreview {
-        let frame: NSRect // Source-button coordinates, preserving the pointer anchor.
-        let image: NSImage
+    private var dragArtwork: TaskbarDragArtwork.ImagePair?
+    private var grabX: CGFloat = 0
+    private var probeX: CGFloat = 0
+
+    // Only the insertion decision has hysteresis. The image follows every point.
+    func reorderProbe(at x: CGFloat) -> CGFloat {
+        probeX = min(x+3,max(x-3,probeX))
+        return probeX
     }
-    private var singleReorderPreview: ReorderPreview?
-    private var groupReorderPreview: ReorderPreview?
-    private var reorderSession: NSDraggingSession?
-    private var showingGroupReorderPreview = false
     var icon: NSImage?
     var text = ""
     var count = 1
@@ -153,11 +160,18 @@ final class TaskButton: NSView, NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         context == .withinApplication ? .move : []
     }
+    func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+        guard let panel = window as? BarPanel, validDraggedItem != nil else { return }
+        let point = panel.background.convert(panel.mouseLocationOutsideOfEventStream,from:nil)
+        if !panel.background.containsReorderDrop(point) {
+            _ = panel.background.reorderDestination?(self,point.x,false)
+        }
+    }
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        reorderSession = nil; singleReorderPreview = nil; groupReorderPreview = nil
+        dragArtwork = nil
         draggedItem = nil; reorderEnded?()
     }
-    private func prepareReorderPreviews(app: String) -> Bool {
+    func prepareReorderPreviews(app: String) -> Bool {
         guard let parent = superview else { return false }
         let peers = groupsReorderPreview ? parent.subviews.compactMap { $0 as? TaskButton }.filter {
             !$0.isHidden && $0.reorderItem?.app == app
@@ -165,31 +179,13 @@ final class TaskButton: NSView, NSDraggingSource {
         let items = peers.compactMap { peer -> (frame:CGRect,value:TaskbarControlPresentation)? in
             guard let value = peer.controlPresentation else { return nil }; return (peer.frame,value)
         }
-        guard let artwork = TaskbarDragArtwork.render(items,grabbed:accessibilityIdentifier(),scale:window!.backingScaleFactor) else { return false }
-        let canvas = convert(artwork.frame,from:parent)
-        singleReorderPreview = ReorderPreview(frame:canvas,image:artwork.single)
-        groupReorderPreview = ReorderPreview(frame:canvas,image:artwork.group)
-        showingGroupReorderPreview = false; return true
+        dragArtwork = TaskbarDragArtwork.render(items,grabbed:accessibilityIdentifier(),scale:window!.backingScaleFactor)
+        return dragArtwork != nil
     }
-    func showGroupReorderPreview(_ requested: Bool) {
-        let showGroup = requested && groupsReorderPreview
-        guard showGroup != showingGroupReorderPreview, let session = reorderSession,
-              let single = singleReorderPreview, let group = groupReorderPreview else { return }
-        let next = showGroup ? group : single
-        showingGroupReorderPreview = showGroup
-        session.enumerateDraggingItems(options: [],for: self,classes: [NSPasteboardItem.self],searchOptions: [:]) { item,_,_ in
-            item.setDraggingFrame(item.draggingFrame,contents: next.image)
-        }
-    }
-    func reorderPreviewOffset() -> NSPoint? {
-        guard let session = reorderSession, let parent = superview,
-              let preview = showingGroupReorderPreview ? groupReorderPreview : singleReorderPreview else { return nil }
-        let original = convert(preview.frame,to: parent)
-        var offset: NSPoint?
-        session.enumerateDraggingItems(options: [],for: parent,classes: [NSPasteboardItem.self],searchOptions: [:]) { item,_,_ in
-            offset = NSPoint(x: item.draggingFrame.minX-original.minX,y: item.draggingFrame.minY-original.minY)
-        }
-        return offset
+    func previewReorder(at x: CGFloat, boundary: CGFloat, group: Bool) {
+        guard let artwork = dragArtwork, let panel = window as? BarPanel else { return }
+        panel.background.previewReorder(source:self, buttons:panel.buttons, x:x-grabX,
+            boundary:boundary, group:group, artwork:artwork)
     }
     override func mouseDragged(with event: NSEvent) {
         guard let press = pointerPress else { return }
@@ -210,12 +206,14 @@ final class TaskButton: NSView, NSDraggingSource {
         pasteboardItem.setString(item.app,forType: Self.reorderType)
         let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
         guard prepareReorderPreviews(app:item.app) else { draggedItem = nil; reorderEnded?(); return }
-        let preview = singleReorderPreview!
-        draggingItem.setDraggingFrame(preview.frame,contents: preview.image)
+        grabX = convert(press.origin,from:nil).x
+        probeX = frame.minX + grabX
+        // AppKit owns cancellation and drop delivery. Draw the only visible
+        // image in the bar so vertical pointer movement cannot lift it off the row.
+        draggingItem.setDraggingFrame(bounds,contents:NSImage(size:bounds.size))
         let session = beginDraggingSession(with: [draggingItem],event: event,source: self)
-        reorderSession = session
         session.draggingFormation = .none
-        session.animatesToStartingPositionsOnCancelOrFail = true
+        session.animatesToStartingPositionsOnCancelOrFail = false
     }
     override func mouseUp(with event: NSEvent) {
         guard pointerPress != nil else { return }
@@ -291,30 +289,85 @@ final class TaskButton: NSView, NSDraggingSource {
 }
 
 final class TaskbarBackground: NSView {
-    var reorderDestination: ((TaskButton,CGFloat,Bool) -> CGFloat?)?
+    var reorderDestination: ((TaskButton,CGFloat,Bool) -> Bool)?
     private let backdrop = TaskbarBackdrop()
-    func clearReorderMarker() { backdrop.setMarker(nil) }
+    private let dragLayer = CALayer()
+    private var previewButtons: [TaskButton] = []
+    private var dragOffset: CGFloat = 0
+
+    func previewReorder(source: TaskButton, buttons: [TaskButton], x: CGFloat, boundary: CGFloat,
+                        group: Bool, artwork: TaskbarDragArtwork.ImagePair) {
+        let row = buttons.filter { $0.reorderItem != nil && ($0.pinnedBundleID != nil) == (source.pinnedBundleID != nil) }
+        guard let first = row.first, let last = row.last else { return }
+        let block = group ? artwork.frame : source.frame
+        dragOffset = max(first.frame.minX-block.minX,min(last.frame.maxX-block.maxX,x-source.frame.minX))
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if dragLayer.superlayer == nil {
+            dragLayer.zPosition = 2
+            controls.layer?.addSublayer(dragLayer)
+        }
+        let image = group ? artwork.group : artwork.single
+        dragLayer.contents = image.layerContents(forContentsScale:window!.backingScaleFactor)
+        dragLayer.frame = artwork.frame.offsetBy(dx:dragOffset,dy:0)
+        for button in previewButtons where button.superview !== controls {
+            button.layer?.removeAnimation(forKey:"reorder-preview")
+            button.layer?.transform = CATransform3DIdentity
+            button.layer?.opacity = 1
+        }
+        previewButtons = row
+        let stride = block.width + style.metrics.spacing
+        for button in row {
+            guard let layer = button.layer else { continue }
+            let moving = button === source || (group && button.reorderItem?.app == source.reorderItem?.app)
+            layer.opacity = moving ? 0 : 1
+            let center = button.frame.midX
+            let shift: CGFloat = center < block.minX && center > boundary ? stride :
+                center > block.maxX && center < boundary ? -stride : 0
+            guard layer.transform.m41 != shift else { continue }
+            let start = layer.presentation()?.transform.m41 ?? layer.transform.m41
+            layer.transform = CATransform3DMakeTranslation(shift,0,0)
+            layer.removeAnimation(forKey:"reorder-preview")
+            if !moving && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                let motion = CABasicAnimation(keyPath:"transform.translation.x")
+                motion.fromValue = start; motion.toValue = shift
+                motion.duration = 0.15
+                motion.timingFunction = CAMediaTimingFunction(name:.easeOut)
+                ShelfMotionRate.configure(motion)
+                layer.add(motion,forKey:"reorder-preview")
+            }
+        }
+    }
+
+    func endReorderPreview() -> [String:NSRect] {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        dragLayer.removeFromSuperlayer(); dragLayer.contents = nil
+        var origins: [String:NSRect] = [:]
+        for button in previewButtons {
+            guard let layer = button.layer else { continue }
+            let dx = layer.opacity == 0 ? dragOffset : (layer.presentation() ?? layer).transform.m41
+            origins[button.accessibilityIdentifier()] = button.frame.offsetBy(dx:dx,dy:0)
+            layer.removeAnimation(forKey:"reorder-preview")
+            layer.transform = CATransform3DIdentity; layer.opacity = 1
+        }
+        previewButtons.removeAll()
+        return origins
+    }
+    func containsReorderDrop(_ point: NSPoint) -> Bool {
+        bounds.contains(point) && (!style.isVista || (0..<style.metrics.barHeight).contains(point.y))
+    }
     private func updateReorder(_ sender: NSDraggingInfo, commit: Bool) -> NSDragOperation {
         let location = convert(sender.draggingLocation,from:nil)
-        guard !style.isVista || (0..<style.metrics.barHeight).contains(location.y),
+        guard containsReorderDrop(location),
               let source = sender.draggingSource as? TaskButton, source.window === window,
-              let dragged = source.draggedItem,
-              source.reorderItem == dragged || (source.pinnedBundleID != nil && dragged.windows.isEmpty && source.reorderItem?.app == dragged.app),
-              !source.isHiddenOrHasHiddenAncestor,
+              source.validDraggedItem != nil,
               sender.draggingSourceOperationMask.contains(.move),
-              let x = reorderDestination?(source,location.x,commit) else {
-            clearReorderMarker(); return []
-        }
-        backdrop.setMarker(commit ? nil : max(1.5,min(bounds.width-1.5,x)))
+              reorderDestination?(source,location.x,commit) == true else { return [] }
         return .move
     }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { updateReorder(sender,commit: false) }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { updateReorder(sender,commit: false) }
-    override func draggingExited(_ sender: NSDraggingInfo?) {
-        (sender?.draggingSource as? TaskButton)?.showGroupReorderPreview(true)
-        clearReorderMarker()
-    }
-    override func draggingEnded(_ sender: NSDraggingInfo) { clearReorderMarker() }
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { updateReorder(sender,commit: false) == .move }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { updateReorder(sender,commit: true) == .move }
     var contextMenuProvider: (() -> AppMenu?)?
@@ -361,7 +414,7 @@ final class TaskbarBackground: NSView {
     override init(frame: NSRect) {
         super.init(frame:frame); clipsToBounds = false; controls.clipsToBounds = false
         backdrop.autoresizingMask = [.width,.height]; controls.autoresizingMask = [.width,.height]
-        addSubview(backdrop); addSubview(controls); addSubview(backdrop.markerView); registerForDraggedTypes([TaskButton.reorderType])
+        addSubview(backdrop); addSubview(controls); registerForDraggedTypes([TaskButton.reorderType])
     }
     required init?(coder: NSCoder) { fatalError() }
     func configure(_ style: TaskbarStyle) {
@@ -959,7 +1012,7 @@ final class BarPanel: NSPanel {
     }
     func resetDesktopInteraction() {
         background.suspendPointerLight(animated: false)
-        background.clearReorderMarker()
+        _ = background.endReorderPreview()
         for button in buttons + [shelfButton, runningAppsButton, stickiesButton] {
             button.endFileDrag(); button.hovered = false; button.highlight(false); button.setShortcutBadge(nil, animated: false)
         }

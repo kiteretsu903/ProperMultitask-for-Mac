@@ -2003,30 +2003,25 @@ import TaskbarCore
         }
     }
 
-    private func commitReorder(on panel: BarPanel, offset: NSPoint?,
-                               moving: (TaskButton) -> Bool, apply: () -> Void) {
+    private func commitReorder(on panel: BarPanel, apply: () -> Void) {
         var origins = Dictionary(uniqueKeysWithValues: panels.map { ($0.key,$0.value.reorderOrigins()) })
-        if let offset {
-            // Land from the drag image while displaced neighbors slide from their old slots.
-            for button in panel.buttons where moving(button) {
-                origins[panel.displayID]?[button.accessibilityIdentifier()] = button.frame.offsetBy(dx:offset.x,dy:offset.y)
-            }
-        }
+        origins[panel.displayID]?.merge(panel.background.endReorderPreview()) { _, visible in visible }
         apply()
         // Finish AppKit's drop before replacing or repositioning its views.
         DispatchQueue.main.async { [weak self] in self?.render(reorderFrom: origins); self?.writeStatus() }
     }
 
-    func reorder(_ source: TaskButton, on panel: BarPanel, at x: CGFloat, commit: Bool) -> CGFloat? {
-        guard let item = source.draggedItem else { return nil }
+    func reorder(_ source: TaskButton, on panel: BarPanel, at x: CGFloat, commit: Bool) -> Bool {
+        let pinned = source.pinnedBundleID != nil
+        let grouped = pinned || settings.groupItemsByApp
+        guard let item = source.draggedItem, let slots = reorderSlots(on:panel,pinned:pinned),
+              let destination = TaskbarReorder.destination(source:item,x:source.reorderProbe(at:x),slots:slots,groupByApp:grouped) else { return false }
+        source.previewReorder(at:x,boundary:destination.boundaryX,group:grouped && destination.target.app != item.app)
+        guard commit else { return true }
         if let pinnedID = source.pinnedBundleID {
-            guard let slots = reorderSlots(on:panel,pinned:true) else { return nil }
-            guard let destination = TaskbarReorder.destination(source: item,x: x,slots: slots,groupByApp: true) else { return nil }
             let targetApp = destination.target.app
             if targetApp != pinnedID {
-                source.showGroupReorderPreview(true)
-                let dragOffset = source.reorderPreviewOffset()
-                guard let fromIndex = settings.pinnedTaskbarApps.firstIndex(of: pinnedID) else { return nil }
+                guard let fromIndex = settings.pinnedTaskbarApps.firstIndex(of: pinnedID) else { return false }
                 var updated = settings.pinnedTaskbarApps
                 updated.remove(at: fromIndex)
                 let insertAt: Int
@@ -2036,62 +2031,29 @@ import TaskbarCore
                     insertAt = updated.count
                 }
                 updated.insert(pinnedID,at: min(max(0,insertAt),updated.count))
-                guard updated != settings.pinnedTaskbarApps else { return nil }
-                if commit {
-                    commitReorder(on:panel, offset:dragOffset, moving:{ $0.pinnedBundleID == pinnedID }) {
-                        settings.pinnedTaskbarApps = updated
-                    }
-                }
-            } else {
-                guard !item.windows.isEmpty else { return nil }
-                source.showGroupReorderPreview(false)
-                let dragOffset = source.reorderPreviewOffset()
-                var updated = windowOrder
-                guard updated.move(item,to: destination.target,groupByApp: settings.groupItemsByApp) else { return nil }
-                let appItems = slots.filter { $0.item.app == pinnedID }.map(\.item)
-                let beforeTokens = appItems.flatMap(\.windows)
-                let afterTokens = updated.arranged(appItems,groupByApp: settings.groupItemsByApp).flatMap(\.windows)
-                guard afterTokens != beforeTokens else { return nil }
-                if commit {
-                    commitReorder(on:panel, offset:dragOffset, moving:{ button in
-                        button.reorderItem?.windows.contains(where:item.windows.contains) == true
-                    }) {
-                        windowOrder = updated; persistWindowOrder()
-                    }
-                }
+                guard updated != settings.pinnedTaskbarApps else { return false }
+                commitReorder(on:panel) { settings.pinnedTaskbarApps = updated }
+                return true
             }
-            return destination.markerX
+            guard !item.windows.isEmpty else { return false }
         }
-        return reorder(item,on:panel,at:x,commit:commit) { group in
-            source.showGroupReorderPreview(group)
-            return source.reorderPreviewOffset()
-        }
-    }
-    /// UI adapters authenticate their native drag source before entering this
-    /// shared ordering transaction. Preview cannot mutate or save the order.
-    func reorder(_ item: LayoutItem, on panel: BarPanel, at x: CGFloat, commit: Bool,
-                 updateDragPreview: (Bool) -> NSPoint?) -> CGFloat? {
-        guard let slots = reorderSlots(on:panel,pinned:false) else { return nil }
-        guard let destination = TaskbarReorder.destination(source: item,x: x,slots: slots,groupByApp: settings.groupItemsByApp) else { return nil }
-        let movingApp = settings.groupItemsByApp && destination.target.app != item.app
-        let dragOffset = updateDragPreview(movingApp)
         var updated = windowOrder
-        guard updated.move(item,to: destination.target,groupByApp: settings.groupItemsByApp) else { return nil }
-        if commit {
-            commitReorder(on:panel, offset:dragOffset, moving:{ button in
-                guard let member = button.reorderItem, member.app == item.app else { return false }
-                return movingApp || member.windows.contains(where:item.windows.contains)
-            }) {
-                windowOrder = updated; persistWindowOrder()
-            }
+        guard updated.move(item,to:destination.target,groupByApp:settings.groupItemsByApp) else { return false }
+        if pinned {
+            let appItems = slots.filter { $0.item.app == item.app }.map(\.item)
+            let after = updated.arranged(appItems,groupByApp:settings.groupItemsByApp)
+            guard after.flatMap(\.windows) != appItems.flatMap(\.windows) else { return false }
         }
-        return destination.markerX
+        commitReorder(on:panel) {
+            windowOrder = updated; persistWindowOrder()
+        }
+        return true
     }
     func makePanel(display: DisplayState) -> BarPanel {
         let p = BarPanel(display: display,separateSpaces: separateSpaces)
         p.background.contextMenuProvider = { [weak self] in self?.taskbarContextMenu() }
         p.background.reorderDestination = { [weak self,weak p] source,x,commit in
-            guard let self, let p else { return nil }
+            guard let self, let p else { return false }
             return self.reorder(source,on: p,at: x,commit: commit)
         }
         p.presentationSettled = { [weak self] in
@@ -2558,7 +2520,10 @@ import TaskbarCore
             button.reorderEnded = { [weak self] in
                 guard let self else { return }
                 self.reorderDisplayID = nil
-                self.panels.values.forEach { $0.background.clearReorderMarker() }
+                for bar in self.panels.values {
+                    let origins = bar.background.endReorderPreview()
+                    if !origins.isEmpty { bar.animateReorder(from:origins) }
+                }
                 self.updateMousePassthrough()
                 self.resumeDesktopPreparationIfNeeded()
             }
@@ -2806,6 +2771,21 @@ import TaskbarCore
             $0.applyStyle(style, animatedWidth: animateWidth && !fadeContent)
         }
         previous.filter { old in !panel.buttons.contains { $0 === old } }.forEach { $0.removeFromSuperview() }
+        if !preparing, reorderDisplayID == panel.displayID,
+           let source = panel.buttons.first(where: { $0.draggedItem != nil }),
+           let item = source.validDraggedItem,
+           previous.count != panel.buttons.count || panel.buttons.contains(where: {
+               previousPositions[$0.accessibilityIdentifier()]?.target != $0.frame
+           }) {
+            // Refresh the canvas and the insertion slot even when the pointer
+            // is stationary while a neighboring window opens or closes.
+            if source.prepareReorderPreviews(app:item.app) {
+                let point = panel.background.convert(panel.mouseLocationOutsideOfEventStream,from:nil)
+                _ = reorder(source,on:panel,at:point.x,commit:false)
+            } else {
+                _ = panel.background.endReorderPreview()
+            }
+        }
         if !nativeFullscreen { panel.desktopPresentationSpace = nextSpace }
         // Custom fullscreen lives in an ordinary desktop. Its own panel can be
         // revealed there without borrowing the native overlay's all-Spaces flags.

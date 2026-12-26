@@ -61,6 +61,59 @@ final class TaskButtonTrackingTests: XCTestCase {
         }
     }
 
+    @MainActor func testVistaReorderDropExcludesTransparentHeadroom() {
+        let style = TaskbarStyle(vistaMark:.petals)
+        let bar = TaskbarBackground(frame:NSRect(x:0,y:0,width:400,height:style.panelHeight))
+        bar.configure(style)
+        XCTAssertTrue(bar.containsReorderDrop(NSPoint(x:200,y:style.metrics.barHeight-1)))
+        XCTAssertFalse(bar.containsReorderDrop(NSPoint(x:200,y:style.metrics.barHeight+1)))
+    }
+
+    @MainActor func testReorderPreviewMovesNeighborsAndRestoresOriginalSlots() throws {
+        _ = NSApplication.shared
+        guard let display = DisplayState.read().first else { throw XCTSkip("Requires an active display") }
+        let panel = BarPanel(display:display)
+        defer { panel.stopPresentation() }
+        let bar = panel.background
+        bar.configure(TaskbarStyle())
+        let buttons = ["A","B","B","C"].enumerated().map { index,app in
+            let button = TaskButton()
+            button.frame = NSRect(x:index*90,y:2,width:index == 2 ? 60 : 80,height:32)
+            button.setAccessibilityIdentifier("item-\(index)")
+            button.reorderItem = LayoutItem(app:app,windows:["\(index)"])
+            bar.controls.addSubview(button)
+            button.applyStyle(TaskbarStyle())
+            return button
+        }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.contentView?.displayIfNeeded()
+        CATransaction.flush()
+        let frames = buttons.map(\.frame)
+        panel.buttons = buttons
+        let source = buttons[1]
+        XCTAssertTrue(source.prepareReorderPreviews(app:"B"))
+        let originalLayers = Set(bar.controls.layer!.sublayers!)
+        source.previewReorder(at:0,boundary:0,group:true)
+        XCTAssertGreaterThan(try XCTUnwrap(buttons[0].layer).transform.m41,0)
+        XCTAssertEqual(buttons[1].layer?.opacity,0)
+        XCTAssertEqual(buttons[2].layer?.opacity,0)
+        source.previewReorder(at:160,boundary:240,group:false)
+        XCTAssertEqual(buttons[0].layer?.transform.m41,0)
+        XCTAssertLessThan(try XCTUnwrap(buttons[2].layer).transform.m41,0)
+        XCTAssertEqual(buttons[2].layer?.opacity,1)
+        XCTAssertEqual(buttons.map(\.frame),frames)
+        buttons[0].removeFromSuperview()
+        panel.buttons.removeFirst()
+        for button in panel.buttons { button.frame.origin.x -= 90 }
+        XCTAssertTrue(source.prepareReorderPreviews(app:"B"))
+        source.previewReorder(at:160,boundary:260,group:false)
+        let preview = try XCTUnwrap(bar.controls.layer?.sublayers?.first { !originalLayers.contains($0) })
+        XCTAssertEqual(preview.frame.minX,160)
+        let origins = bar.endReorderPreview()
+        XCTAssertEqual(origins["item-1"]?.origin,NSPoint(x:160,y:2))
+        XCTAssertTrue(buttons.allSatisfy { $0.layer?.opacity == 1 && $0.layer?.transform.m41 == 0 })
+    }
+
     @MainActor func testTargetTokensChangeCancelsPendingPress() {
         withButton { panel,button in
             var activations = 0
