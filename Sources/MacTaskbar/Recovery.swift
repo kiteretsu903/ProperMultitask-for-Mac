@@ -293,6 +293,10 @@ final class Settings {
         get { FullscreenReveal.boundedDelay(defaults.object(forKey: "fullscreenRevealDelay") as? Double ?? FullscreenReveal.defaultDelay) }
         set { defaults.set(newValue,forKey: "fullscreenRevealDelay"); changed?() }
     }
+    var dismissedPreviewPermissionHint: Bool {
+        get { defaults.bool(forKey: "dismissedPreviewPermissionHint") }
+        set { defaults.set(newValue, forKey: "dismissedPreviewPermissionHint") }
+    }
     var previews: Bool { get { defaults.object(forKey: "previews") as? Bool ?? true } set { defaults.set(newValue, forKey: "previews"); changed?() } }
     var pointerLight: Bool { get { defaults.object(forKey: "pointerLight") as? Bool ?? true } set { defaults.set(newValue, forKey: "pointerLight"); changed?() } }
     var groupItemsByApp: Bool { get { defaults.object(forKey: "groupItemsByApp") as? Bool ?? true } set { defaults.set(newValue,forKey: "groupItemsByApp"); changed?() } }

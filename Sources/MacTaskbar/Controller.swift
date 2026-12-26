@@ -3145,19 +3145,28 @@ import TaskbarCore
               !isPreviewHoverSuppressed(button: button,displayID: display.geometry.id,at: point) else { return }
         let identities = windows.map(\.identity)
         guard previewHoverButton !== button || hoverDisplayID != display.geometry.id || previewHoverWindows != identities else { return }
+        let permitted = snapshots.permitted
         let hasHandoffSource = activeHoverPopoverPose(on: display.geometry.id, excluding: .preview) != nil
-        if !hasHandoffSource {
+        if !hasHandoffSource || (!permitted && windows.count == 1) {
             if stickies.mode == .hover { stickies.hide() }
             if runningApps.mode == .hover { runningApps.hide() }
         }
         cancelPreviewHover()
-        previewHoverButton = button; previewHoverWindows = identities
+        previewHoverButton = button; previewHoverWindows = identities; hoverDisplayID = display.geometry.id
+        if !permitted {
+            guard windows.count > 1 else { preview.hide(); return }
+            // A mouse move over a clicked group must not replace its permission hint.
+            if previewAnchorButton === button, preview.cards.first?.list != nil,
+               preview.cards.map(\.identity) == identities { return }
+        }
         snapshots.beginPreviewSession()
         syncPreviewCacheActivity()
         let revision = previewHoverRevision
         let snapshotService = snapshots, height = settings.previewHeight
-        previewWarmup = Task {
-            await PreviewController.prefetch(windows,screen:display.screen,snapshots:snapshotService,height:height)
+        if permitted {
+            previewWarmup = Task {
+                await PreviewController.prefetch(windows,screen:display.screen,snapshots:snapshotService,height:height)
+            }
         }
         let work = DispatchWorkItem { [weak self,weak button] in
             guard let self else { return }
@@ -3172,7 +3181,7 @@ import TaskbarCore
             }
             self.showPreview(windows,button: button,display: display,fromHover: true)
         }
-        hover = work; hoverDisplayID = display.geometry.id
+        hover = work
         let delay = (preview.panel != nil || hasHandoffSource) ? 0 : settings.previewShowDelay / 1000
         if delay == 0 {
             DispatchQueue.main.async(execute: work)
@@ -3250,7 +3259,7 @@ import TaskbarCore
             }
         }
         preview.show(windows: windows,anchor: screenRect(button),screen: display.screen,snapshots: snapshots,style: settings.style,previewHeight: settings.previewHeight,
-                     sessionAlreadyStarted:fromHover,
+                     sessionAlreadyStarted:fromHover, appIcons:appIcons, clickSettings:fromHover ? nil : settings,
                      consumeHandoff: consumeHandoff,
                      isStillValid: { [weak self,weak button] in
                          guard let self, let button, button.window?.isVisible == true,

@@ -28,6 +28,64 @@ import XCTest
                      screen:screen,snapshots:snapshots,style:TaskbarStyle(layout:.floating),previewHeight:180,
                      isStillValid:{ true },canCreateWindow:{ _ in false },choose:{ _ in },perform:{ _,_ in })
     }
+    func testDeniedScreenRecordingShowsSelectableListAndRemembersDismissal() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let suite = "preview-list." + UUID().uuidString
+        let settings = Settings(suite:suite)
+        let preview = PreviewController()
+        defer { preview.hide(animated:false); settings.defaults.removePersistentDomain(forName:suite) }
+        var permitted = false
+        let image = NSImage(size:NSSize(width:480,height:320))
+        let snapshots = SnapshotService(captureImage:{ _,_ in
+            XCTAssertTrue(permitted)
+            return image
+        },permission:{ permitted },stageManagerEnabled:{ false })
+        let items = [window(1),window(2),window(3)]
+        var selected: WindowIdentity?
+        var live = items
+        func click(_ settings: Settings) {
+            let group = live
+            preview.show(windows:group,anchor:NSRect(x:screen.frame.midX,y:screen.frame.minY+40,width:100,height:30),
+                         screen:screen,snapshots:snapshots,style:TaskbarStyle(layout:.floating),previewHeight:180,
+                         appIcons:[TaskbarAppIdentity(items[0].identity):image],clickSettings:settings,
+                         isStillValid:{ live == group },canCreateWindow:{ _ in false },choose:{ selected = $0.identity },perform:{ _,_ in })
+        }
+        try show(preview,items,snapshots)
+        XCTAssertNotNil(preview.cards.first?.list)
+        XCTAssertNil(preview.cards.first?.list?.hint)
+        click(settings)
+        let hint = try XCTUnwrap(preview.cards.first?.list?.hint)
+        for _ in 0..<60 where preview.isPresenting || preview.isSwitching {
+            try await Task.sleep(for:.milliseconds(20))
+        }
+        let panel = try XCTUnwrap(preview.panel)
+        panel.layoutIfNeeded()
+        let first = try XCTUnwrap(preview.cards.first)
+        XCTAssertTrue(first.icon === image)
+        let rect = try XCTUnwrap(first.imageScreenRect)
+        let next = try XCTUnwrap(preview.cards[1].imageScreenRect)
+        XCTAssertGreaterThanOrEqual(rect.minY,next.maxY-0.5)
+        XCTAssertTrue(first.selectionContains(CGPoint(x:rect.midX,y:rect.midY)))
+        first.setCardHovered(true)
+        XCTAssertFalse(first.selectionContains(CGPoint(x:rect.maxX-20,y:rect.midY)))
+        live.remove(at:1)
+        preview.syncWindows(live)
+        hint.dismiss()
+        XCTAssertEqual(preview.cards.map(\.displayName),["Window 1","Window 3"])
+        XCTAssertNil(preview.cards.first?.list?.hint)
+        preview.hide(animated:false)
+        click(Settings(suite:suite))
+        XCTAssertNil(preview.cards.first?.list?.hint)
+        preview.cards.last?.activate()
+        XCTAssertEqual(selected,items[2].identity)
+        permitted = true
+        click(settings)
+        await settle()
+        XCTAssertTrue(preview.cards.first?.thumbnail === image)
+        XCTAssertNil(preview.cards.first?.list)
+    }
+
     func testColdPreviewWaitsForUsableFirstFrameAcrossWindowStates() async throws {
         for state in ["ordinary","minimized","hidden"] {
             let source = Captures(), preview = PreviewController()
@@ -644,6 +702,8 @@ import XCTest
         let controller = TaskbarController(stateDirectory: directory, e2e: false, settingsSuite: suite,
                                            readActiveSpaces: { [:] }, snapshotService: snapshots)
         controller.settings.previewHideDelay = 60
+        // Keep action-triggered system scans from replacing the synthetic inventory.
+        controller.stopInventoryRefresh()
         let liveMouse = NSEvent.mouseLocation
         let buttonX = liveMouse.x < display.screen.frame.midX ? (display.screen.frame.maxX - 240) : (display.screen.frame.minX + 120)
         let hostWindow = NSWindow(contentRect: NSRect(x: buttonX, y: display.screen.frame.minY + 40, width: 120, height: 32),

@@ -3,6 +3,21 @@ import QuartzCore
 import SwiftUI
 import TaskbarCore
 
+struct PreviewPermissionHint {
+    let openSettings: () -> Void
+    let dismiss: () -> Void
+}
+
+final class PreviewWindowList {
+    let width: CGFloat
+    var hint: PreviewPermissionHint?
+    var footerHeight: CGFloat { hint == nil ? 0 : 78 }
+    init(width: CGFloat, hint: PreviewPermissionHint?) {
+        self.width = width
+        self.hint = hint
+    }
+}
+
 struct PreviewCardGeometry {
     static let capsuleHeight: CGFloat = 28
     static let capsuleRadius: CGFloat = capsuleHeight / 2
@@ -16,8 +31,16 @@ struct PreviewCardGeometry {
     let title: CGRect
     let quitAction: CGRect
 
-    init(size: CGSize, imageHeight: CGFloat) {
+    var rowClose: CGRect { CGRect(x:size.width-34,y:4,width:28,height:28) }
+
+    init(size: CGSize, imageHeight: CGFloat?) {
         self.size = size
+        guard let imageHeight else {
+            image = CGRect(origin:.zero,size:size)
+            title = .zero
+            quitAction = .zero
+            return
+        }
         let inset = CGFloat(PreviewLayout.cardInset)
         image = CGRect(x:inset,y:inset,width:size.width-2*inset,height:imageHeight)
         title = CGRect(x:inset,y:image.maxY+inset,width:image.width,height:32)
@@ -44,6 +67,8 @@ struct PreviewCardGeometry {
 @MainActor final class PreviewCard: ObservableObject {
     let identity: WindowIdentity
     let geometry: PreviewCardGeometry
+    let list: PreviewWindowList?
+    let icon: NSImage?
     var frame: CGRect
     @Published var thumbnail: NSImage?
     @Published var placeholder: String
@@ -83,7 +108,7 @@ struct PreviewCardGeometry {
         return window.convertToScreen(view.convert(view.bounds,to:nil))
     }
     var leftActionsScreenRect: CGRect? {
-        screenRect(for: geometry.leftActions(showsNewWindow: newWindowAvailable))
+        list == nil ? screenRect(for: geometry.leftActions(showsNewWindow: newWindowAvailable)) : nil
     }
     var quitActionScreenRect: CGRect? {
         screenRect(for: geometry.quitAction)
@@ -94,6 +119,7 @@ struct PreviewCardGeometry {
     }
     func actionButtonContains(screenPoint: CGPoint) -> Bool {
         guard active, actionsPresented else { return false }
+        if list != nil { return screenRect(for:geometry.rowClose)?.contains(screenPoint) == true }
         return (leftActionsScreenRect?.contains(screenPoint) ?? false) || (quitActionScreenRect?.contains(screenPoint) ?? false)
     }
     func trafficLightCapsuleContains(screenPoint: CGPoint) -> Bool {
@@ -128,6 +154,7 @@ struct PreviewCardGeometry {
     }
     func excludesSelection(_ imageLocal: CGPoint) -> Bool {
         guard actionsPresented else { return false }
+        if list != nil { return geometry.rowClose.contains(imageLocal) }
         let cardPoint = CGPoint(x:imageLocal.x+geometry.image.minX,y:imageLocal.y+geometry.image.minY)
         return geometry.leftActions(showsNewWindow: newWindowAvailable).contains(cardPoint) || geometry.quitAction.contains(cardPoint)
     }
@@ -201,7 +228,10 @@ struct PreviewCardGeometry {
         windowState = window
     }
     func applyStyle(_ value: TaskbarStyle) { if style != value { style = value } }
-    init(window: TrackedWindow, status: String, style: TaskbarStyle, size: CGSize, imageHeight: CGFloat) {
+    init(window: TrackedWindow, status: String, style: TaskbarStyle, size: CGSize, imageHeight: CGFloat?,
+         list: PreviewWindowList?, icon: NSImage?) {
+        self.list = list
+        self.icon = icon
         identity = window.identity; windowState = window; placeholder = status; self.style = style
         geometry = PreviewCardGeometry(size:size,imageHeight:imageHeight); frame = CGRect(origin:.zero,size:size)
     }
@@ -556,6 +586,44 @@ private struct TrafficLightGlyph: View {
     }
 }
 
+@MainActor private struct PreviewListRow: View {
+    @ObservedObject var card: PreviewCard
+    var body: some View {
+        Button { card.activate() } label: {
+            HStack(spacing:8) {
+                Image(nsImage:card.icon ?? TaskbarIconCache.fallbackApplicationIcon)
+                    .resizable().frame(width:24,height:24)
+                Text(card.displayName).font(.system(size:13)).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength:0)
+            }
+            .padding(.leading,10).padding(.trailing,38)
+            .frame(width:card.frame.width,height:card.frame.height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(PreviewSelectionBridge(card:card).accessibilityHidden(true))
+        .accessibilityLabel(card.selectionLabel)
+        .accessibilityIdentifier("preview-select-\(card.identity.token)")
+        .help(card.displayName)
+        .overlay(alignment:.trailing) {
+            if card.actionsPresented {
+                Button { card.performAction(.closeWindow) } label: {
+                    Image(systemName:"xmark").font(.system(size:10,weight:.semibold))
+                        .frame(width:20,height:20).background(.primary.opacity(0.14),in:Circle())
+                        .frame(width:card.geometry.rowClose.width,height:card.geometry.rowClose.height)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(card.actionLabel(.closeWindow))
+                .padding(.trailing,card.frame.width-card.geometry.rowClose.maxX)
+            }
+        }
+        .background(.primary.opacity(card.actionsPresented ? 0.13 : 0),in:RoundedRectangle(cornerRadius:14))
+        .disabled(!card.active).allowsHitTesting(card.active).accessibilityHidden(!card.active)
+        .onHover { card.setCardHovered($0) }
+    }
+}
+
 @MainActor private struct PreviewCardContent: View {
     @ObservedObject var card: PreviewCard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -642,20 +710,40 @@ private struct TrafficLightGlyph: View {
 @MainActor private struct PreviewScene: View {
     @ObservedObject var state: PreviewSceneState
     var body: some View {
+        VStack(spacing:0) {
+            rows
+            if let list = state.cards.first?.list, let hint = list.hint {
+                VStack(alignment:.leading,spacing:7) {
+                    Divider()
+                    Text(L10n.tr("Enable Screen Recording to see window thumbnails."))
+                        .font(.system(size:12)).fixedSize(horizontal:false,vertical:true)
+                    HStack {
+                        Button(L10n.tr("Open Settings"),action:hint.openSettings).buttonStyle(.borderedProminent)
+                        Spacer()
+                        Button(L10n.tr("Don’t Show Again"),action:hint.dismiss).buttonStyle(.plain)
+                    }.controlSize(.small)
+                }.padding(.horizontal,12).frame(height:list.footerHeight)
+            }
+        }
+        .padding(CGFloat(PreviewLayout.chromeInset))
+        .frame(maxWidth:.infinity,maxHeight:.infinity)
+    }
+    private var rows: some View {
         ScrollView(.vertical) {
             VStack(alignment:.leading,spacing:0) {
                 ForEach(Array(state.rows.enumerated()),id:\.offset) { rowIndex,row in
                     HStack(alignment:.top,spacing:0) {
                         ForEach(Array(row.enumerated()),id:\.element.identity) { index,card in
-                            PreviewCardContent(card:card).id(card.identity)
+                            Group {
+                                if card.list != nil { PreviewListRow(card:card) }
+                                else { PreviewCardContent(card:card) }
+                            }.id(card.identity)
                                 .padding(.leading,card.frame.minX-(index == 0 ? 0 : row[index-1].frame.maxX))
                         }
                     }.padding(.top,rowIndex == 0 ? state.documentSize.height-row[0].frame.maxY : state.rows[rowIndex-1][0].frame.minY-row[0].frame.maxY)
                 }
             }.frame(width:state.documentSize.width,height:state.documentSize.height,alignment:.topLeading)
         }.scrollIndicators(.automatic)
-            .padding(CGFloat(PreviewLayout.chromeInset))
-            .frame(maxWidth:.infinity,maxHeight:.infinity)
     }
 }
 
@@ -670,7 +758,13 @@ private struct TrafficLightGlyph: View {
     var onScrollReconcile: (() -> Void)?
     var viewportScreenRect: CGRect? {
         guard let window, window.isVisible else { return nil }
-        return window.convertToScreen(convert(bounds.insetBy(dx:Self.shadowInset+CGFloat(PreviewLayout.chromeInset),dy:Self.shadowInset+CGFloat(PreviewLayout.chromeInset)),to:nil))
+        let inset = Self.shadowInset + CGFloat(PreviewLayout.chromeInset)
+        var viewport = bounds.insetBy(dx:inset,dy:inset)
+        if let list = state.cards.first?.list {
+            viewport.origin.y += list.footerHeight
+            viewport.size.height -= list.footerHeight
+        }
+        return window.convertToScreen(convert(viewport,to:nil))
     }
     init(frame:CGRect,style:TaskbarStyle,cards:[PreviewCard],documentSize:CGSize) {
         state = PreviewSceneState(cards:cards,documentSize:documentSize,style:style)

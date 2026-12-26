@@ -59,7 +59,8 @@ enum PreviewAction: CaseIterable, Hashable {
         var previous: TrackedWindow
     }
     private struct ComputedPreviewLayout {
-        let layout: TaskbarCore.PreviewLayout
+        let frames: [CGRect]
+        let imageHeight: CGFloat?
         let plateFrame: NSRect
         let finalFrame: NSRect
         let documentSize: CGSize
@@ -251,15 +252,25 @@ enum PreviewAction: CaseIterable, Hashable {
         return presentationScreen ?? panel?.screen ?? NSScreen.main
     }
 
-    private func computeLayout(windowSizes: [CGSize], anchor: NSRect, screen: NSScreen, height: CGFloat) -> ComputedPreviewLayout {
-        let layout = PreviewLayout(
-            windowSizes: windowSizes,
-            height: height,
-            availableWidth: screen.visibleFrame.width - 16,
-            availableHeight: screen.visibleFrame.height - 80
-        )
-        let width = layout.size.width
-        let clampedHeight = min(layout.size.height, screen.visibleFrame.height - 80)
+    private func computeLayout(windowSizes: [CGSize], list: PreviewWindowList?, anchor: NSRect, screen: NSScreen, height: CGFloat) -> ComputedPreviewLayout {
+        let frames: [CGRect], imageHeight: CGFloat?, size: CGSize
+        if let list {
+            let rowHeight: CGFloat = 36
+            let inset = PreviewLayout.chromeInset
+            frames = windowSizes.indices.map {
+                CGRect(x:0,y:CGFloat(windowSizes.count-1-$0)*rowHeight,width:list.width-2*inset,height:rowHeight)
+            }
+            imageHeight = nil
+            size = CGSize(width:list.width,height:CGFloat(windowSizes.count)*rowHeight+2*inset)
+        } else {
+            let layout = PreviewLayout(windowSizes:windowSizes,height:height,
+                                       availableWidth:screen.visibleFrame.width-16,availableHeight:screen.visibleFrame.height-80)
+            frames = layout.frames
+            imageHeight = layout.imageHeight
+            size = layout.size
+        }
+        let width = size.width
+        let clampedHeight = min(size.height + (list?.footerHeight ?? 0), screen.visibleFrame.height - 80)
         // PanelMotion integralizes the destination. Align the origin first so
         // odd preview widths cannot gain an extra point of right-hand padding.
         let plateFrame = NSRect(
@@ -271,9 +282,9 @@ enum PreviewAction: CaseIterable, Hashable {
         let finalFrame = plateFrame.insetBy(dx: -PreviewChrome.shadowInset, dy: -PreviewChrome.shadowInset)
         let documentSize = CGSize(
             width: width - 2 * CGFloat(PreviewLayout.chromeInset),
-            height: layout.size.height - 2 * CGFloat(PreviewLayout.chromeInset)
+            height: size.height - 2 * CGFloat(PreviewLayout.chromeInset)
         )
-        return ComputedPreviewLayout(layout: layout, plateFrame: plateFrame, finalFrame: finalFrame, documentSize: documentSize)
+        return ComputedPreviewLayout(frames: frames, imageHeight: imageHeight, plateFrame: plateFrame, finalFrame: finalFrame, documentSize: documentSize)
     }
 
     private func reconcileHoverAfterReflow() {
@@ -286,7 +297,7 @@ enum PreviewAction: CaseIterable, Hashable {
         }
         activeChrome = chrome
         if updateCards {
-            for (card, frame) in zip(cards, computed.layout.frames) {
+            for (card, frame) in zip(cards, computed.frames) {
                 card.frame = frame
             }
         }
@@ -371,7 +382,7 @@ enum PreviewAction: CaseIterable, Hashable {
         anchorRect = anchor
         guard !previousAnchor.equalTo(anchor), let screen = resolvedScreen(for: display) else { return }
         let computed = computeLayout(
-            windowSizes: cards.map { CGSize(width: $0.geometry.image.width, height: $0.geometry.image.height) },
+            windowSizes: cards.map { CGSize(width: $0.geometry.image.width, height: $0.geometry.image.height) }, list: cards.first?.list,
             anchor: anchor,
             screen: screen,
             height: presentationHeight
@@ -486,7 +497,7 @@ enum PreviewAction: CaseIterable, Hashable {
         pendingQuitPIDs.formIntersection(remainingPIDs)
         scheduleOptimisticMinimizeExpiry()
         cards = remaining
-        observedSnapshots?.displayedThumbnails = Set(remaining.map(\.identity))
+        observedSnapshots?.displayedThumbnails = remaining.first?.list == nil ? Set(remaining.map(\.identity)) : []
         if remaining.isEmpty {
             hide(animated: true)
             return
@@ -494,9 +505,12 @@ enum PreviewAction: CaseIterable, Hashable {
         if triggeredByPreviewAction {
             recordInteractiveAction()
         }
+        reflowCards()
+    }
+    private func reflowCards() {
         guard let p = panel, let screen = resolvedScreen(for: displayID) else { return }
         let computed = computeLayout(
-            windowSizes: remaining.map { CGSize(width: $0.geometry.image.width, height: $0.geometry.image.height) },
+            windowSizes: cards.map { $0.geometry.image.size }, list: cards.first?.list,
             anchor: anchorRect,
             screen: screen,
             height: presentationHeight
@@ -701,6 +715,7 @@ enum PreviewAction: CaseIterable, Hashable {
     func show(windows: [TrackedWindow], anchor: NSRect, screen: NSScreen, snapshots: SnapshotService,
               style: TaskbarStyle, previewHeight: CGFloat,
               sessionAlreadyStarted: Bool = false,
+              appIcons: [TaskbarAppIdentity:NSImage] = [:], clickSettings: Settings? = nil,
               consumeHandoff: (() -> HoverPopoverPose?)? = nil,
               isStillValid: @escaping () -> Bool = { true },
               canCreateWindow: @escaping (TrackedWindow) async -> Bool,
@@ -710,8 +725,7 @@ enum PreviewAction: CaseIterable, Hashable {
         cancelPreparation()
         guard !windows.isEmpty else { hide(); return }
         observeProtection(snapshots)
-        // This explicit show owns the replacement; only external policy changes
-        // need to replay the last request.
+        // This explicit show replaces the request replayed on policy changes.
         replayShow=nil
         if !sessionAlreadyStarted { snapshots.beginPreviewSession() }
         presentationStyle=style
@@ -728,23 +742,24 @@ enum PreviewAction: CaseIterable, Hashable {
             guard !replayWindows.isEmpty else { self.hide(animated:false); return }
             let replayAnchor = self.anchorRect.isEmpty ? anchor : self.anchorRect
             self.show(windows:replayWindows,anchor:replayAnchor,screen:screen,snapshots:snapshots,
-                      style:self.presentationStyle,previewHeight:previewHeight,sessionAlreadyStarted:true,isStillValid:isStillValid,
+                      style:self.presentationStyle,previewHeight:previewHeight,sessionAlreadyStarted:true,
+                      appIcons:appIcons,clickSettings:clickSettings,isStillValid:isStillValid,
                       canCreateWindow:canCreateWindow,choose:choose,perform:perform)
         }
-        let missing = Self.firstViewport(windows,screen:screen,snapshots:snapshots,height:previewHeight).filter {
+        let missing = snapshots.permitted ? Self.firstViewport(windows,screen:screen,snapshots:snapshots,height:previewHeight).filter {
             snapshots.cached($0.identity) == nil
-        }
-        guard snapshots.permitted && !missing.isEmpty else {
+        } : []
+        guard !missing.isEmpty else {
             guard isStillValid() else { return }
             present(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,style:style,
-                    previewHeight:previewHeight,consumeHandoff:consumeHandoff,
+                    previewHeight:previewHeight,appIcons:appIcons,clickSettings:clickSettings,consumeHandoff:consumeHandoff,
                     canCreateWindow:canCreateWindow,choose:choose,perform:perform)
             return
         }
         let requestID = preparationID
         preparationDisplay = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
         let pendingComputed = computeLayout(
-            windowSizes: windows.map { snapshots.cached($0.identity)?.size ?? $0.frame.size },
+            windowSizes: windows.map { snapshots.cached($0.identity)?.size ?? $0.frame.size }, list: nil,
             anchor: anchor,
             screen: screen,
             height: previewHeight
@@ -767,13 +782,14 @@ enum PreviewAction: CaseIterable, Hashable {
             self.onActivityChanged?()
             guard stillValid else { return }
             self.present(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,style:style,
-                         previewHeight:previewHeight,initialImages:images,prepared:Set(missing.map(\.identity)),
+                         previewHeight:previewHeight,appIcons:appIcons,clickSettings:clickSettings,initialImages:images,prepared:Set(missing.map(\.identity)),
                          consumeHandoff:consumeHandoff,
                          canCreateWindow:canCreateWindow,choose:choose,perform:perform)
         }
     }
     private func present(windows: [TrackedWindow], anchor: NSRect, screen: NSScreen, snapshots: SnapshotService,
               style: TaskbarStyle, previewHeight: CGFloat,
+              appIcons: [TaskbarAppIdentity:NSImage], clickSettings: Settings?,
               initialImages: [WindowIdentity:NSImage] = [:], prepared: Set<WindowIdentity> = [],
               consumeHandoff: (() -> HoverPopoverPose?)? = nil,
               canCreateWindow: @escaping (TrackedWindow) async -> Bool,
@@ -783,21 +799,47 @@ enum PreviewAction: CaseIterable, Hashable {
         let destinationID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
         let currentWindows = latestWindows.map { latest in windows.map { latest[$0.identity] ?? $0 } } ?? windows
         let initialClosed = latestWindows.map { latest in Set(windows.map(\.identity).filter { latest[$0] == nil }) } ?? []
-        if panel != nil && displayID == destinationID && cards.map(\.identity) == currentWindows.map(\.identity) {
+        let list: PreviewWindowList?
+        if snapshots.permitted {
+            list = nil
+        } else {
+            let titles = currentWindows.map { $0.title.isEmpty ? $0.appName : $0.title }
+            let longest = titles.map { ($0 as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:13)]).width }.max() ?? 0
+            var hint: PreviewPermissionHint?
+            if let clickSettings, !clickSettings.dismissedPreviewPermissionHint {
+                hint = PreviewPermissionHint(openSettings: { [weak self] in
+                    self?.hide()
+                    Task {
+                        await snapshots.requestPermission()
+                        SettingsWindow.openScreenCaptureSettings()
+                    }
+                }, dismiss: { [weak self] in
+                    clickSettings.dismissedPreviewPermissionHint = true
+                    self?.cards.first?.list?.hint = nil
+                    self?.reflowCards()
+                })
+            }
+            let width = min(screen.visibleFrame.width-16, min(360,max(hint == nil ? 240 : 306,ceil(longest)+88)))
+            list = PreviewWindowList(width:width,hint:hint)
+        }
+        if panel != nil && displayID == destinationID &&
+            cards.first?.list?.footerHeight == list?.footerHeight && cards.first?.list?.width == list?.width &&
+            cards.map(\.identity) == currentWindows.map(\.identity) {
             anchorRect = anchor
             presentationScreen = screen
             presentationHeight = previewHeight
-            snapshots.displayedThumbnails = Set(currentWindows.map(\.identity))
+            snapshots.displayedThumbnails = list == nil ? Set(currentWindows.map(\.identity)) : []
             closedIdentities = initialClosed
             if style != presentationStyle { applyStyle(style) }
             cancelRefreshTasks()
             for (window,card) in zip(currentWindows,cards) {
                 card.updateWindowState(resolvedWindowState(for: window))
+                if list != nil { continue }
                 if let image=initialImages[window.identity] ?? snapshots.cached(window.identity) { card.thumbnail=image }
                 card.placeholder=snapshots.placeholder(window.identity)
                 refresh(card:card,window:window,snapshots:snapshots,prepared:prepared,canCreateWindow:canCreateWindow)
             }
-            startLiveRefresh(snapshots:snapshots)
+            if list == nil { startLiveRefresh(snapshots:snapshots) }
             return
         }
         fullSize.reset()
@@ -817,16 +859,15 @@ enum PreviewAction: CaseIterable, Hashable {
             teardownPanels(animated: false)
             existingPlatePose = nil
         }
-        snapshots.displayedThumbnails = Set(currentWindows.map(\.identity))
+        snapshots.displayedThumbnails = list == nil ? Set(currentWindows.map(\.identity)) : []
         closedIdentities = initialClosed
         let token = generation
         let computed = computeLayout(
-            windowSizes: currentWindows.map { snapshots.cached($0.identity)?.size ?? $0.frame.size },
+            windowSizes: currentWindows.map { list == nil ? snapshots.cached($0.identity)?.size ?? $0.frame.size : $0.frame.size }, list: list,
             anchor: anchor,
             screen: screen,
             height: previewHeight
         )
-        let layout = computed.layout
         let plateFrame = computed.plateFrame
         let finalFrame = computed.finalFrame
         let documentSize = computed.documentSize
@@ -837,10 +878,12 @@ enum PreviewAction: CaseIterable, Hashable {
         p.appearance = style.appearance; p.animationBehavior = .none
         p.hasShadow = false; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces,.transient,.ignoresCycle]
         for (i,window) in currentWindows.enumerated() {
-            let card = PreviewCard(window: window,status: snapshots.placeholder(window.identity),style: style,size: layout.frames[i].size,imageHeight: layout.imageHeight)
-            card.frame.origin = layout.frames[i].origin
+            let card = PreviewCard(window:window,status:list == nil ? snapshots.placeholder(window.identity) : "",
+                                   style:style,size:computed.frames[i].size,imageHeight:computed.imageHeight,
+                                   list:list,icon:appIcons[TaskbarAppIdentity(window.identity)])
+            card.frame.origin = computed.frames[i].origin
             card.hoverChanged = { [weak self,weak card] entered in
-                guard let self, let card else { return }
+                guard let self, let card, card.list == nil else { return }
                 let current = card.windowState
                 if entered {
                     guard card.active, !card.actionPressSuppressed else {
@@ -889,6 +932,7 @@ enum PreviewAction: CaseIterable, Hashable {
                 }
             }
             cards.append(card)
+            if list != nil { continue }
             card.thumbnail = initialImages[window.identity] ?? snapshots.cached(window.identity)
             refresh(card:card,window:window,snapshots:snapshots,prepared:prepared,canCreateWindow:canCreateWindow)
         }
@@ -907,7 +951,7 @@ enum PreviewAction: CaseIterable, Hashable {
         let wasNil = panel == nil
         panel = p; activeChrome = chrome; displayID = destinationID; presentationScreen = screen; presentationHeight = previewHeight; anchorRect = anchor
         if wasNil { onActivityChanged?() }
-        startLiveRefresh(snapshots:snapshots)
+        if list == nil { startLiveRefresh(snapshots:snapshots) }
         p.ignoresMouseEvents = !plateFrame.contains(NSEvent.mouseLocation)
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             chrome.clearCrossHandoffContentFade()
