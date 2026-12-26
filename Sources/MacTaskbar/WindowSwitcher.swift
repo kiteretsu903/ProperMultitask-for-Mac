@@ -77,6 +77,7 @@ import TaskbarCore
         let inventory = Dictionary(grouping:controller.windows,by: { $0.identity.pid })
         let displays = controller.displays
         let geometry = displays.map(\.geometry)
+        let permitted = controller.snapshots.permitted
         var candidates: [SwitcherItem] = []
         for app in workspace.runningApplications where app.activationPolicy == .regular && app.processIdentifier != getpid() {
             if app.isHidden && !settings.switcherHidden { continue }
@@ -85,7 +86,7 @@ import TaskbarCore
             let name = app.localizedName ?? bundle
             guard let windows = inventory[pid] else {
                 candidates.append(.init(id:.application(app),bundle:bundle,appName:name,title:name,
-                    size:CGSize(width:1.2,height:1),status:app.isHidden ? L10n.tr("Hidden") : nil))
+                    size:CGSize(width:1,height:1),statuses:app.isHidden ? [L10n.tr("Hidden")] : [],canPreview:false))
                 continue
             }
             for window in windows {
@@ -100,7 +101,8 @@ import TaskbarCore
                 if window.appHidden { badges.append(L10n.tr("Hidden")) }
                 candidates.append(.init(id:.window(window.identity),bundle:window.bundleID,appName:window.appName,
                     title:window.title.isEmpty ? window.appName : window.title,size:window.frame.size,
-                    status:badges.isEmpty ? nil : badges.joined(separator:" · ")))
+                    statuses:badges,
+                    canPreview:permitted && controller.snapshots.canPreview(window.identity)))
             }
         }
         let ranks = Dictionary(uniqueKeysWithValues:recent.enumerated().map { ($1,$0) })

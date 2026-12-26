@@ -1401,6 +1401,13 @@ final class WindowService {
         for changed in Array(protectionObservers.values) { changed() }
     }
     private var rejectedWindows: Set<WindowIdentity> = []
+    private var missingThumbnails: Set<WindowIdentity> = []
+    func canPreview(_ id: WindowIdentity) -> Bool {
+        !missingThumbnails.contains(id) || cachedThumbnail(id) != nil
+    }
+    func cachedThumbnail(_ id: WindowIdentity) -> NSImage? {
+        fallback(Key(id:id,quality:smallQuality,fullSize:false,size:nil))
+    }
     private var focusedWindows: Set<WindowIdentity> = []
     private var focusRevisions: [WindowIdentity:UInt64] = [:]
     private var focusRefreshTask: Task<Void,Never>?
@@ -1575,6 +1582,7 @@ final class WindowService {
     }
     func clearCachedImages() {
         focusRefreshTask?.cancel(); focusRefreshTask=nil
+        missingThumbnails.removeAll()
         cancelIdleClear()
         cache.removeAll(); reclaimOnRelease.removeAll()
         content = nil; contentDate = .distantPast
@@ -1731,6 +1739,10 @@ final class WindowService {
                     request.deadline?.cancel(); request.deadline = nil
                     if rejected { rejectedWindows.insert(request.id) }
                     if image != nil { rejectedWindows.remove(request.id) }
+                    if !request.key.fullSize {
+                        if image == nil { missingThumbnails.insert(request.id) }
+                        else { missingThumbnails.remove(request.id) }
+                    }
                     // Submitted captures cannot be recalled. Keep their result for
                     // a quick return hover even if its original waiter moved away.
                     // retain() removes retired requests, so closed windows cannot
@@ -1813,6 +1825,7 @@ final class WindowService {
     }
     func retain(_ ids: Set<WindowIdentity>) {
         minimizedWindows.formIntersection(ids); nativeFullscreenWindows.formIntersection(ids)
+        missingThumbnails.formIntersection(ids)
         windowSizes = windowSizes.filter { ids.contains($0.key) }
         rejectedWindows.formIntersection(ids); focusedWindows.formIntersection(ids)
         displayedThumbnails.formIntersection(ids)

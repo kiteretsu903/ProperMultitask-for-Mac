@@ -1,9 +1,137 @@
 import AppKit
 import SwiftUI
+import AVFoundation
 import TaskbarCore
 
 private final class SwitcherDocument: NSView {
     override var isFlipped: Bool { true }
+}
+
+private final class SwitcherThumbnail: NSView {
+    private let outline = NSView()
+    private let image = NSImageView()
+    private var messageCenter: CGFloat
+
+    init(frame: CGRect, size: CGSize, dark: Bool, cached: NSImage?, statuses: [String]) {
+        messageCenter = frame.height/2
+        super.init(frame:frame)
+        wantsLayer = true
+        outline.frame = bounds
+        image.frame = AVMakeRect(aspectRatio:size,insideRect:bounds)
+        for view in [outline,image] {
+            view.wantsLayer = true
+            view.layer!.cornerRadius = SwitcherLayout.thumbnailRadius
+            view.layer!.cornerCurve = .continuous
+            view.layer!.masksToBounds = true
+            addSubview(view)
+        }
+        let shell = outline.layer!
+        let ink = dark ? NSColor.white : .black
+        shell.backgroundColor = NSColor(white:dark ? 0.22 : 0.83,alpha:dark ? 0.24 : 0.18).cgColor
+        shell.borderWidth = 0.5
+        shell.borderColor = ink.withAlphaComponent(0.09).cgColor
+        let bar = CALayer()
+        let height = min(16,round(bounds.height*0.13))
+        bar.frame = CGRect(x:0,y:bounds.height-height,width:bounds.width,height:height)
+        bar.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
+        shell.addSublayer(bar)
+        for x in [7,13,19] {
+            let dot = CALayer()
+            dot.frame = CGRect(x:CGFloat(x),y:(height-3)/2,width:3,height:3)
+            dot.cornerRadius = 1.5
+            dot.backgroundColor = ink.withAlphaComponent(0.16).cgColor
+            bar.addSublayer(dot)
+        }
+        image.imageScaling = .scaleProportionallyUpOrDown
+        image.image = cached
+        outline.alphaValue = cached == nil ? 1 : 0
+        image.alphaValue = cached == nil ? 0 : 1
+        if !statuses.isEmpty {
+            let maxWidth = bounds.width-8, gap: CGFloat = 3
+            var rows: [[NSTextField]] = [[]]
+            var widths: [CGFloat] = [0]
+            for status in statuses {
+                let badge = NSTextField(labelWithString:status)
+                badge.font = .systemFont(ofSize:11)
+                badge.textColor = .white
+                badge.alignment = .center
+                if badge.intrinsicContentSize.width+10 > maxWidth {
+                    badge.font = .systemFont(ofSize:10)
+                }
+                badge.sizeToFit()
+                let width = min(maxWidth,badge.frame.width+10)
+                if widths.last! > 0 && widths.last!+gap+width > maxWidth {
+                    rows.append([])
+                    widths.append(0)
+                }
+                let row = rows.count-1
+                widths[row] += (rows[row].isEmpty ? 0 : gap)+width
+                badge.frame.size.width = width
+                rows[row].append(badge)
+            }
+            // Reserve one text line between the title bar and the top row.
+            let count = CGFloat(rows.count)
+            let height = min(18,floor((bar.frame.minY-6-16-gap*(count-1))/count))
+            var y: CGFloat = 6
+            for row in rows.indices.reversed() {
+                var x = bounds.midX-widths[row]/2
+                for badge in rows[row] {
+                    let capsule = NSView(frame:CGRect(x:x,y:y,width:badge.frame.width,height:height))
+                    capsule.wantsLayer = true
+                    capsule.layer!.cornerRadius = height/2
+                    capsule.layer!.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
+                    badge.frame.origin = CGPoint(x:0,y:(height-badge.frame.height)/2)
+                    capsule.addSubview(badge)
+                    addSubview(capsule)
+                    x = capsule.frame.maxX+gap
+                }
+                y += height+gap
+            }
+            messageCenter = (y-gap+bar.frame.minY)/2
+        }
+        layer!.shadowOpacity = dark ? 0.14 : 0.10
+        layer!.shadowRadius = 3
+        layer!.shadowOffset = CGSize(width:0,height:-2)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func showUnavailable() {
+        guard image.image == nil else { return }
+        let message = NSTextField(labelWithString:L10n.tr("No Preview"))
+        message.font = .systemFont(ofSize:11)
+        message.textColor = .secondaryLabelColor
+        message.alignment = .center
+        message.frame = CGRect(x:0,y:floor(messageCenter)-8,width:bounds.width,height:16)
+        outline.addSubview(message)
+    }
+
+    func show(_ snapshot: NSImage, animated: Bool, delay: TimeInterval) {
+        guard snapshot !== image.image else { return }
+        let cold = image.image == nil
+        image.image = snapshot
+        image.alphaValue = 1
+        outline.alphaValue = 0
+        guard animated else { return }
+        if cold {
+            let fade = CABasicAnimation(keyPath:"opacity")
+            fade.beginTime = CACurrentMediaTime()+delay
+            fade.fillMode = .backwards
+            fade.duration = 0.22
+            fade.timingFunction = CAMediaTimingFunction(name:.easeInEaseOut)
+            ShelfMotionRate.configure(fade)
+            fade.fromValue = 0
+            image.layer!.add(fade,forKey:"opacity")
+            fade.fromValue = 1
+            outline.layer!.add(fade,forKey:"opacity")
+        } else {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.16
+            ShelfMotionRate.configure(fade)
+            image.layer!.add(fade,forKey:"contents")
+        }
+    }
 }
 
 @MainActor final class SwitcherPanel {
@@ -17,7 +145,9 @@ private final class SwitcherDocument: NSView {
     private let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     private var highlight = NSView()
     private var selection: Int?
-    private var images: [Int:NSImageView] = [:]
+    private var titles: [Int:NSTextField] = [:]
+    private var images: [Int:SwitcherThumbnail] = [:]
+    private var nextReveal: CFTimeInterval = 0
     private var captures: [Int:Task<Void,Never>] = [:]
     private var observer: NSObjectProtocol?
     private var pointer = NSEvent.mouseLocation
@@ -29,7 +159,8 @@ private final class SwitcherDocument: NSView {
         layout = session.layout
         items = session.items
         let visible = screen.visibleFrame
-        let size = CGSize(width:layout.viewport.width+24,height:layout.viewport.height+24)
+        let margin = SwitcherLayout.margin + PreviewChrome.shadowInset
+        let size = CGSize(width:layout.viewport.width+2*margin,height:layout.viewport.height+2*margin)
         let frame = CGRect(x:floor(visible.midX-size.width/2),y:floor(visible.midY-size.height/2),
                            width:size.width,height:size.height)
         _ = TaskbarGlassAppearance.isPreviewInstalled
@@ -37,6 +168,7 @@ private final class SwitcherDocument: NSView {
         panel.title = L10n.tr("Window Switcher")
         panel.level = .popUpMenu
         panel.isOpaque = false
+        panel.hasShadow = false
         panel.backgroundColor = .clear
         panel.prefersActiveGlass = style.usesLiquidGlass
         panel.appearance = style.appearance
@@ -47,12 +179,19 @@ private final class SwitcherDocument: NSView {
         let content = NSView(frame:CGRect(origin:.zero,size:size))
         content.wantsLayer = true
         panel.contentView = content
-        let glass = NSHostingView(rootView: PreviewPlate(style:style,radius:28)
-            .overlay(RoundedRectangle(cornerRadius:28,style:.continuous)
-                .fill(Color.black.opacity(style.dark ? 0.22 : 0.18))))
+        let radius = SwitcherLayout.plateRadius+SwitcherLayout.margin
+        let glass = NSHostingView(rootView:PreviewPlate(style:style,radius:radius)
+            .overlay {
+                if !style.usesLiquidGlass {
+                    RoundedRectangle(cornerRadius:radius,style:.continuous)
+                        .fill(style.dark ? Color.black.opacity(0.32) : Color.gray.opacity(0.16))
+                }
+            }
+            .shadow(color:.black.opacity(style.dark ? 0.22 : 0.16),radius:12,y:3)
+            .padding(PreviewChrome.shadowInset))
         glass.frame = content.bounds
         content.addSubview(glass)
-        scroll.frame = content.bounds.insetBy(dx:12,dy:12)
+        scroll.frame = content.bounds.insetBy(dx:margin,dy:margin)
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
         scroll.hasVerticalScroller = layout.document.height > layout.viewport.height
@@ -66,9 +205,9 @@ private final class SwitcherDocument: NSView {
         for plate in layout.plates {
             let group = NSView(frame:plate.frame)
             group.wantsLayer = true
-            group.layer?.cornerRadius = 19
+            group.layer?.cornerRadius = SwitcherLayout.plateRadius
             group.layer?.cornerCurve = .continuous
-            group.layer?.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.115 : 0.31).cgColor
+            group.layer?.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.035 : 0.07).cgColor
             document.addSubview(group)
             let first = items[plate.range.lowerBound]
             let icon: NSImage?
@@ -77,49 +216,41 @@ private final class SwitcherDocument: NSView {
             case .application(let app): icon = app.icon
             }
             let image = icon ?? TaskbarIconCache.fallbackApplicationIcon
+            let inset = SwitcherLayout.iconInset
             let logo = NSImageView(image:image)
-            logo.frame = CGRect(x:plate.frame.minX+14,y:plate.frame.minY+8,width:23,height:23)
+            logo.frame = CGRect(x:plate.frame.minX+inset,y:plate.frame.minY+inset,
+                                width:SwitcherLayout.iconSize,height:SwitcherLayout.iconSize)
             logo.imageScaling = .scaleProportionallyUpOrDown
             document.addSubview(logo)
-            let header = label(first.appName,frame:CGRect(x:plate.frame.minX+43,y:plate.frame.minY+11,
-                                                          width:plate.frame.width-56,height:18))
-            header.font = .systemFont(ofSize:13,weight:.semibold)
+            let name = plate.kind == .application ? ([first.appName]+first.statuses).joined(separator:"\u{2002}") : first.appName
+            let header = label(name,frame:CGRect(x:logo.frame.maxX+7,y:logo.frame.midY-9,
+                                                 width:plate.frame.maxX-inset-logo.frame.maxX-7,height:18))
+            header.font = .systemFont(ofSize:13,weight:.medium)
+            if plate.kind == .application { continue }
             for i in plate.range {
                 let item = items[i], card = layout.frames[i]
-                let box = CGRect(x:card.minX+8,y:card.minY+8,width:card.width-16,height:card.height-44)
-                let thumbnail = NSImageView(frame:box.insetBy(dx:0,dy:box.height*0.14))
-                thumbnail.wantsLayer = true
-                thumbnail.layer?.cornerRadius = 10
-                thumbnail.layer?.cornerCurve = .continuous
-                thumbnail.layer?.masksToBounds = true
-                thumbnail.image = image
-                thumbnail.imageScaling = .scaleProportionallyUpOrDown
-                thumbnail.setAccessibilityLabel(item.title)
-                document.addSubview(thumbnail)
-                if case .window(let id) = item.id {
-                    images[i] = thumbnail
-                    if let cached = snapshots.cached(id) { showImage(cached,at:i) }
-                    let title = label(item.title,frame:CGRect(x:card.minX+8,y:box.maxY+8,width:card.width-16,height:18))
-                    title.alignment = .center
-                } else {
-                    thumbnail.frame = card.insetBy(dx:8,dy:card.height*0.18)
-                }
-                if let status = item.status {
-                    let badge = label(status,frame:.zero)
-                    badge.font = .systemFont(ofSize:11,weight:.medium)
-                    badge.maximumNumberOfLines = 2
-                    badge.textColor = .white
-                    badge.alignment = .center
-                    badge.wantsLayer = true
-                    badge.layer?.cornerRadius = 8
-                    badge.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
-                    let width = min(box.width-14,badge.intrinsicContentSize.width+14)
-                    if width < badge.intrinsicContentSize.width {
-                        badge.lineBreakMode = .byWordWrapping
-                        badge.preferredMaxLayoutWidth = width-6
+                if plate.kind == .grid {
+                    let top = floor(card.midY) - (item.statuses.isEmpty ? 8 : 15)
+                    let title = windowTitle(i,frame:CGRect(x:card.minX+6,y:top,width:card.width-12,height:16))
+                    if !item.statuses.isEmpty {
+                        let status = item.statuses.joined(separator:"\u{2002}")
+                        let detail = label(status,frame:title.frame.insetBy(dx:-2,dy:0).offsetBy(dx:0,dy:15))
+                        detail.alignment = .center
+                        detail.alphaValue = dark ? 0.87 : 0.8
+                        detail.toolTip = status
                     }
-                    let height = max(18,badge.intrinsicContentSize.height+2)
-                    badge.frame = CGRect(x:box.minX+7,y:box.maxY-height-7,width:width,height:height)
+                    continue
+                }
+                let pad = SwitcherLayout.imageInset
+                let box = CGRect(x:card.minX+pad,y:card.minY+pad,width:card.width-2*pad,
+                                 height:card.height-pad-SwitcherLayout.titleHeight)
+                windowTitle(i,frame:CGRect(x:box.minX,y:box.maxY+6,width:box.width,height:18))
+                if case .window(let id) = item.id {
+                    let thumbnail = SwitcherThumbnail(frame:box,size:item.size,dark:dark,
+                                                      cached:snapshots.cachedThumbnail(id),statuses:item.statuses)
+                    thumbnail.setAccessibilityLabel(item.title)
+                    document.addSubview(thumbnail)
+                    images[i] = thumbnail
                 }
             }
         }
@@ -128,6 +259,7 @@ private final class SwitcherDocument: NSView {
             object:scroll.contentView,queue:.main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.loadVisible() }
             }
+        nextReveal = CACurrentMediaTime()+0.06
         loadVisible()
         if !reduceMotion {
             ScaleFadeMotion.animate(content.layer!,key:"switcher",duration:0.14,timing:CAMediaTimingFunction(name:.easeOut),
@@ -147,38 +279,64 @@ private final class SwitcherDocument: NSView {
 
     private func label(_ text: String, frame: CGRect) -> NSTextField {
         let field = NSTextField(labelWithString:text)
-        field.font = .systemFont(ofSize:12,weight:.medium)
-        field.lineBreakMode = .byTruncatingMiddle
+        field.font = .systemFont(ofSize:11)
+        field.lineBreakMode = .byTruncatingTail
         field.textColor = dark ? .white : .black
         field.frame = frame
         document.addSubview(field)
         return field
     }
 
-    private func showImage(_ image: NSImage, at index: Int) {
-        let card = layout.frames[index]
-        let view = images[index]!
-        view.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.07).cgColor
-        view.image = image
-        view.frame = CGRect(x:card.minX+8,y:card.minY+8,width:card.width-16,height:card.height-44)
+    @discardableResult private func windowTitle(_ index: Int, frame: CGRect) -> NSTextField {
+        let title = label(items[index].title,frame:frame)
+        title.font = .systemFont(ofSize:12)
+        title.alphaValue = dark ? 0.87 : 0.8
+        title.alignment = .center
+        title.toolTip = items[index].title
+        titles[index] = title
+        return title
     }
 
     private func loadVisible() {
-        for (i,view) in images where captures[i] == nil && document.visibleRect.intersects(view.frame) {
+        guard snapshots.permitted else { return }
+        let visible = document.visibleRect
+        let indices = layout.frames.indices.filter { captures[$0] == nil && visible.intersects(layout.frames[$0]) }
+        // Retry grid entries after the tiles so they can recover on the next invocation.
+        let ordered = indices.sorted { a,b in
+            if (images[a] == nil) != (images[b] == nil) { return images[a] != nil }
+            return a == selection && b != selection
+        }
+        for i in ordered {
             guard case .window(let id) = items[i].id else { continue }
             captures[i] = Task { [weak self,snapshots] in
-                if let image = await snapshots.capture(id), !Task.isCancelled { self?.showImage(image,at:i) }
+                let image = await snapshots.capture(id)
+                guard !Task.isCancelled, let self, let thumbnail = self.images[i] else { return }
+                guard let image else {
+                    thumbnail.showUnavailable()
+                    return
+                }
+                let now = CACurrentMediaTime()
+                let delay = i == self.selection ? 0 : min(0.14,max(0,self.nextReveal-now))
+                self.nextReveal = max(self.nextReveal,now + delay + 0.018)
+                thumbnail.show(image,animated:!self.reduceMotion,delay:delay)
             }
         }
     }
 
     func select(_ index: Int) {
         let frame = layout.frames[index]
-        document.scrollToVisible(layout.plate(for:index))
         guard selection != index else { return }
         let sameGroup = selection.map { items[$0].bundle == items[index].bundle } ?? false
         let animated = selection != nil && !reduceMotion
+        if let selection, let previous = titles[selection] {
+            previous.font = .systemFont(ofSize:12)
+            previous.alphaValue = dark ? 0.87 : 0.8
+        }
+        titles[index]?.font = .systemFont(ofSize:12,weight:.semibold)
+        titles[index]?.alphaValue = 1
         selection = index
+        let plate = layout.plate(for:index)
+        document.scrollToVisible(plate.height <= layout.viewport.height ? plate : frame)
         if sameGroup {
             let layer = highlight.layer!
             let start = layer.presentation() ?? layer
@@ -194,15 +352,11 @@ private final class SwitcherDocument: NSView {
         highlight = NSView(frame:frame)
         highlight.wantsLayer = true
         let layer = highlight.layer!
-        layer.cornerRadius = 14
+        layer.cornerRadius = SwitcherLayout.selectionRadius
         layer.cornerCurve = .continuous
-        layer.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.29 : 0.77).cgColor
-        layer.borderColor = NSColor.white.withAlphaComponent(dark ? 0.6 : 0.98).cgColor
-        layer.borderWidth = 1.2
-        layer.shadowColor = NSColor.black.cgColor
-        layer.shadowOpacity = dark ? 0.12 : 0.26
-        layer.shadowRadius = 4
-        layer.shadowOffset = .zero
+        layer.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.28 : 0.76).cgColor
+        layer.borderColor = NSColor.white.withAlphaComponent(dark ? 0.18 : 0.38).cgColor
+        layer.borderWidth = 0.5
         document.addSubview(highlight,positioned:.below,relativeTo:nil)
         if animated {
             CATransaction.begin()

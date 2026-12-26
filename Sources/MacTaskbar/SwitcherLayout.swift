@@ -12,14 +12,28 @@ struct SwitcherItem {
     let appName: String
     let title: String
     let size: CGSize
-    let status: String?
+    let statuses: [String]
+    let canPreview: Bool
 }
 
 /// Frames are in flipped document coordinates. Row segments share one plate.
 struct SwitcherLayout {
+    static let margin: CGFloat = 16
+    static let iconSize: CGFloat = 22
+    static let iconInset: CGFloat = 12
+    static let cardInset: CGFloat = 7
+    static let imageInset = iconInset - cardInset
+    static let plateRadius = iconInset + 8
+    static let selectionRadius = plateRadius - cardInset
+    static let thumbnailRadius = selectionRadius - imageInset
+    static let titleHeight: CGFloat = 29
+
     struct Plate {
-        let frame: CGRect
+        var frame: CGRect
         let range: Range<Int>
+        let columns: Int
+        enum Kind { case tiles, grid, application }
+        let kind: Kind
     }
     let plates: [Plate]
     let frames: [CGRect]
@@ -27,73 +41,126 @@ struct SwitcherLayout {
     let viewport: CGSize
 
     init(items: [SwitcherItem], screen: CGSize) {
-        let width = floor(screen.width * 0.9) - 24
-        let height = floor(screen.height * 0.8) - 24
-        var groups: [Range<Int>] = []
+        let width = floor(screen.width * 0.9) - 2 * Self.margin
+        let height = floor(screen.height * 0.8) - 2 * Self.margin
+        let inset = Self.cardInset, gap: CGFloat = 14
+        let header = Self.iconInset + Self.iconSize + Self.imageInset, line: CGFloat = 36
+        let rowGap: CGFloat = 2, columnGap: CGFloat = 4
+        var groups: [(range: Range<Int>, kind: Plate.Kind)] = []
         var start = 0
         while start < items.count {
             let end = items[start...].firstIndex { $0.bundle != items[start].bundle } ?? items.count
-            groups.append(start..<end)
+            let range = start..<end
+            if range.count == 1, case .application = items[start].id {
+                groups.append((range,.application))
+            } else {
+                groups.append((range,items[range].contains(where: \.canPreview) ? .tiles : .grid))
+            }
             start = end
         }
         var cards: [CGRect] = [], panels: [Plate] = []
-        var usedWidth: CGFloat = 0, usedHeight: CGFloat = 0, plateHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0, usedHeight: CGFloat = 0, visible: CGFloat = 0
+        var bestRows = Int.max
+        var minimumHeight: CGFloat = 90
         for h in stride(from: CGFloat(180), through: 90, by: -10) {
+            if h < minimumHeight { break }
             let widths = items.map { item in
                 let ratio = item.size.width / item.size.height
-                return min(width - 16, max(158, floor(h * min(ratio,2)) + 16))
+                let imageWidth = max(92, floor(h * min(ratio,2.8)))
+                return min(width - 2*inset, imageWidth + 2*Self.imageInset)
             }
-            let rowHeight = h + 90
-            var rows: [[Range<Int>]] = [[]]
+            let tileHeight = h + Self.imageInset + Self.titleHeight
+            let maxLines = max(4,Int((tileHeight+rowGap)/(line+rowGap)))
+            var rows: [[Plate]] = [[]]
             var rowWidths: [CGFloat] = [0]
-            for group in groups {
+            var heights: [CGFloat] = [0]
+            for (group,kind) in groups {
                 var first = group.lowerBound
                 while first < group.upperBound {
-                    var last = first, span: CGFloat = 16
-                    while last < group.upperBound {
-                        let next = span + widths[last] + (last == first ? 0 : 5)
-                        if next > width { break }
-                        span = next
-                        last += 1
+                    var last = first, span = 2*inset, columns = 1
+                    var contentHeight = tileHeight
+                    switch kind {
+                    case .application:
+                        last = group.upperBound
+                        span = min(width,220)
+                        contentHeight = 0
+                    case .grid:
+                        columns = min(2,group.count)
+                        last = min(group.upperBound,first+columns*maxLines)
+                        span = min(width,CGFloat(columns)*156)
+                        let lines = (last - first + columns - 1) / columns
+                        contentHeight = CGFloat(lines)*(line+rowGap)-rowGap
+                    case .tiles:
+                        while last < group.upperBound && span + widths[last] <= width {
+                            span += widths[last]
+                            last += 1
+                        }
                     }
-                    let row = rows.count - 1
-                    if rowWidths[row] > 0 && rowWidths[row] + 12 + span > width {
-                        rows.append([first..<last])
-                        rowWidths.append(span)
-                    } else {
-                        rows[row].append(first..<last)
-                        rowWidths[row] += span + (rowWidths[row] == 0 ? 0 : 12)
+                    if first > group.lowerBound || (rowWidths.last! > 0 && rowWidths.last! + gap + span > width) {
+                        rows.append([])
+                        rowWidths.append(0)
+                        heights.append(0)
                     }
+                    let row = rows.count-1
+                    let x = rowWidths[row] + (rows[row].isEmpty ? 0 : gap)
+                    let frame = CGRect(x:x,y:0,width:span,height:header+contentHeight+inset)
+                    rows[row].append(Plate(frame:frame,range:first..<last,columns:columns,kind:kind))
+                    rowWidths[row] = frame.maxX
+                    heights[row] = max(heights[row],frame.height)
                     first = last
                 }
             }
-            usedHeight = CGFloat(rows.count) * (rowHeight + 12) - 12
-            if h > 90 && (usedHeight > height || (items.count <= 4 && rows.count > 1)) { continue }
-            plateHeight = rowHeight
+            let totalHeight = heights.reduce(0,+) + CGFloat(rows.count-1)*gap
+            if h > 90 && (totalHeight > height || (items.count <= 4 && rows.count > 1)) { continue }
+            // Try up to two smaller sizes, keeping the largest previews that save a row.
+            if rows.count >= bestRows { continue }
+            if cards.isEmpty { minimumHeight = h - 20 }
+            bestRows = rows.count
+            cards.removeAll(keepingCapacity:true)
+            panels.removeAll(keepingCapacity:true)
+            usedHeight = totalHeight
             usedWidth = rowWidths.max()!
-            for (index,row) in rows.enumerated() {
-                var x = floor((usedWidth - rowWidths[index])/2)
-                let y = CGFloat(index) * (rowHeight + 12)
-                for segment in row {
-                    let left = x
-                    x += 8
-                    for i in segment {
-                        cards.append(CGRect(x:x,y:y+38,width:widths[i],height:rowHeight-46))
-                        x += widths[i]+5
+            visible = min(height,heights.max()!)
+            var y: CGFloat = 0
+            for (r,row) in rows.enumerated() {
+                let offset = floor((usedWidth-rowWidths[r])/2)
+                for var plate in row {
+                    var frame = plate.frame.offsetBy(dx:offset,dy:y)
+                    var x = frame.minX + inset
+                    switch plate.kind {
+                    case .application:
+                        cards.append(frame.insetBy(dx:inset,dy:inset))
+                    case .grid:
+                        frame.size.height = heights[r]
+                        let lines = CGFloat((plate.range.count + plate.columns - 1) / plate.columns)
+                        let area = frame.height-header-inset+rowGap
+                        let step = min(56,floor(area/lines))
+                        let top = frame.minY + header + floor((area-step*lines)/2)
+                        let column = (frame.width-2*inset+columnGap)/CGFloat(plate.columns)
+                        for i in 0..<plate.range.count {
+                            let (row,col) = i.quotientAndRemainder(dividingBy:plate.columns)
+                            cards.append(CGRect(x:x+CGFloat(col)*column,y:top+CGFloat(row)*step,
+                                                width:column-columnGap,height:step-rowGap))
+                        }
+                    case .tiles:
+                        for i in plate.range {
+                            cards.append(CGRect(x:x,y:y+header,width:widths[i],height:tileHeight))
+                            x += widths[i]
+                        }
                     }
-                    x += 3
-                    panels.append(Plate(frame:CGRect(x:left,y:y,width:x-left,height:rowHeight),range:segment))
-                    x += 12
+                    plate.frame = frame
+                    panels.append(plate)
                 }
+                y += heights[r]
+                if y <= height { visible = max(visible,y) }
+                y += gap
             }
-            break
+            if rows.count == 1 { break }
         }
         plates = panels
         frames = cards
         document = CGSize(width:usedWidth,height:usedHeight)
-        let visibleRows = floor((height+12)/(plateHeight+12))
-        let completeRows = visibleRows > 0 ? visibleRows*(plateHeight+12)-12 : height
-        viewport = CGSize(width:usedWidth,height:min(completeRows,usedHeight))
+        viewport = CGSize(width:usedWidth,height:visible)
     }
 
     func plate(for index: Int) -> CGRect {
@@ -102,15 +169,24 @@ struct SwitcherLayout {
 
     func neighbor(of index: Int, dx: Int, dy: Int) -> Int {
         let origin = frames[index]
-        let candidates = frames.indices.filter { i in
-            let f = frames[i]
-            return dy == 0 ? f.midY == origin.midY && (f.midX-origin.midX)*CGFloat(dx)>0
-                : (f.midY-origin.midY)*CGFloat(dy)>0
+        let current = plates.first { $0.range.contains(index) }!
+        if dy != 0, current.kind == .grid {
+            let next = index + dy*current.columns
+            if current.range.contains(next) { return next }
+            if dy > 0, index+1 < current.range.upperBound, frames[index+1].midY > origin.midY { return index+1 }
+        }
+        let rows = plates.map { $0.frame.minY }
+        let y = current.frame.minY
+        let target = dy == 0 ? y : dy > 0 ? rows.first { $0 > y } : rows.last { $0 < y }
+        let candidates = plates.filter { $0.frame.minY == target }.flatMap(\.range).filter {
+            if current.range.contains($0), frames[$0].midY != origin.midY { return false }
+            return dx == 0 || (frames[$0].midX-origin.midX)*CGFloat(dx)>0
         }
         return candidates.min { a,b in
             let l = frames[a], r = frames[b]
-            if l.midY != r.midY { return abs(l.midY-origin.midY) < abs(r.midY-origin.midY) }
-            return abs(l.midX-origin.midX) < abs(r.midX-origin.midX)
+            let x1 = abs(l.midX-origin.midX), x2 = abs(r.midX-origin.midX)
+            if x1 != x2 { return x1 < x2 }
+            return abs(l.midY-origin.midY) < abs(r.midY-origin.midY)
         } ?? index
     }
 }

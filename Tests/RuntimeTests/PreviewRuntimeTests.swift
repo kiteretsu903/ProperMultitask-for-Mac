@@ -203,6 +203,81 @@ import XCTest
         service.retain([]); XCTAssertEqual(service.protectedPreviewCount, 0)
     }
 
+    func testSwitcherDistinguishesPendingMissingAndProtectedImagesAndCancelsQueuedCaptures() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let source = Captures()
+        let image = try solidImage()
+        var seeding = true
+        let snapshots = SnapshotService(captureImage:{ id,quality in
+            if seeding { return image }
+            return await source.capture(id,quality)
+        },permission:{ true },serverSize:{ _ in CGSize(width:480,height:320) },stageManagerEnabled:{ true })
+        let suite = "app.mactaskbar.switcher." + UUID().uuidString
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let controller = TaskbarController(stateDirectory:dir,settingsSuite:suite,readActiveSpaces:{ [:] },snapshotService:snapshots)
+        defer {
+            source.finishAll()
+            controller.stopInventoryRefresh()
+            controller.settings.defaults.removePersistentDomain(forName:suite)
+        }
+        let windows = (1...5).map { makeWindow(UInt32($0)) }
+        snapshots.stageManagerProtection = true
+        snapshots.maximumCacheBytes = 0
+        snapshots.updateWindowStates(windows)
+        _ = await snapshots.capture(windows[0].identity)
+        seeding = false
+        XCTAssertNil(snapshots.cached(windows[0].identity))
+        let statuses = ["Other desktop","Minimized","Hidden"]
+        let items = windows.map { SwitcherItem(id:.window($0.identity),bundle:$0.bundleID,appName:$0.appName,
+                                               title:$0.title,size:$0.frame.size,
+                                               statuses:$0.identity == windows.last!.identity ? statuses : [],canPreview:true) }
+        let session = try XCTUnwrap(SwitcherSession(recent:items,current:items[0].id,direction:-1,screen:screen.visibleFrame.size))
+        let overlay = SwitcherPanel(session:session,screen:screen,controller:controller)
+        let panel = try XCTUnwrap(NSApp.windows.first { $0 is PreviewPanel && $0.isVisible && !$0.ignoresMouseEvents })
+        let scroll = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? NSScrollView }.first)
+        let document = try XCTUnwrap(scroll.documentView)
+        let images = document.subviews.flatMap(\.subviews).compactMap { $0 as? NSImageView }
+        func missingLabels() -> [NSTextField] {
+            document.subviews.flatMap(\.subviews).flatMap(\.subviews).compactMap { $0 as? NSTextField }
+                .filter { $0.stringValue == L10n.tr("No Preview") }
+        }
+        XCTAssertTrue(images.contains { $0.image === image && $0.alphaValue == 1 })
+        await settle()
+        XCTAssertTrue(missingLabels().isEmpty)
+        XCTAssertTrue(source.started.contains(windows.last!.identity))
+        source.finish(windows.last!.identity,nil)
+        source.finish(windows[0].identity,nil)
+        await settle()
+        let missing = try XCTUnwrap(missingLabels().first)
+        XCTAssertEqual(missingLabels().count,1)
+        let card = session.layout.frames.last!
+        let message = missing.convert(missing.bounds,to:document)
+        XCTAssertTrue(card.contains(message))
+        let capsules = try statuses.map { status in
+            let view = try XCTUnwrap(document.subviews.flatMap(\.subviews).first { view in
+                view.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue == status }
+            })
+            return view.convert(view.bounds,to:document)
+        }
+        for (i,frame) in capsules.enumerated() {
+            XCTAssertTrue(card.contains(frame))
+            XCTAssertFalse(frame.intersects(message))
+            XCTAssertFalse(capsules[..<i].contains { $0.intersects(frame) })
+        }
+        for row in Dictionary(grouping:capsules,by:\.midY).values {
+            XCTAssertEqual(row.reduce(CGRect.null) { $0.union($1) }.midX,card.midX,accuracy:0.5)
+        }
+        XCTAssertTrue(images.contains { $0.image === image && $0.alphaValue == 1 })
+        XCTAssertGreaterThan(snapshots.waitingCaptureCount,0)
+        overlay.dismiss()
+        await settle()
+        XCTAssertEqual(snapshots.waitingCaptureCount,0)
+        source.finishAll()
+        await settle()
+        XCTAssertEqual(snapshots.activeCaptureCount,0)
+    }
+
     func testColdReadinessCancellationTimeoutAndControllerGrace() async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)

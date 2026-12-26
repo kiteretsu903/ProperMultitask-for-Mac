@@ -48,9 +48,9 @@ final class WindowSwitcherTests: XCTestCase {
         XCTAssertNil(modifiers([]))
     }
 
-    private func item(_ id: UInt32, _ app: String) -> SwitcherItem {
+    private func item(_ id: UInt32, _ app: String, canPreview: Bool = true) -> SwitcherItem {
         SwitcherItem(id:.window(.init(pid:1,launched:1,windowID:id)),bundle:app,appName:app,
-                     title:String(id),size:CGSize(width:1280,height:800),status:nil)
+                     title:String(id),size:CGSize(width:1280,height:800),statuses:[],canPreview:canPreview)
     }
 
     func testFirstTargetPrecedesGroupingAndSubsequentTraversalUsesVisualOrder() throws {
@@ -89,5 +89,102 @@ final class WindowSwitcherTests: XCTestCase {
         XCTAssertGreaterThan(layout.frames[session.selected].minY,layout.frames[0].minY)
         session.navigate(.arrow(dx:0,dy:-1))
         XCTAssertEqual(session.selected,0)
+    }
+
+    @MainActor func testMissingThumbnailsChangeOnlyWholeGroupsOnTheNextOpen() async throws {
+        let ids = (1...6).map { WindowIdentity(pid:1,launched:1,windowID:UInt32($0)) }
+        var unavailable: Set<WindowIdentity> = [ids[1],ids[3],ids[4],ids[5]]
+        let snapshots = SnapshotService(captureImage:{ id,_ in
+            unavailable.contains(id) ? nil : NSImage(size:CGSize(width:80,height:60))
+        },permission:{true})
+        func openSession() throws -> SwitcherSession {
+            let items = ids.enumerated().map { i,id in
+                let app = i < 3 ? "Browser" : "Terminal"
+                let width: CGFloat = [800,400,2050,900,1000,800][i]
+                return SwitcherItem(id:.window(id),bundle:app,appName:app,title:String(i),
+                                    size:CGSize(width:width,height:800),statuses:[],canPreview:snapshots.canPreview(id))
+            }
+            return try XCTUnwrap(SwitcherSession(recent:items,current:nil,direction:1,screen:CGSize(width:1600,height:900)))
+        }
+        let cold = try openSession()
+        for id in ids { _ = await snapshots.capture(id) }
+        XCTAssertTrue(cold.layout.plates.allSatisfy { $0.kind == .tiles })
+        var next = try openSession()
+        XCTAssertEqual(next.layout.plates.map(\.kind),[.tiles,.grid])
+        let frames = next.layout.frames
+        XCTAssertEqual(frames[0].height,frames[1].height)
+        XCTAssertLessThan(frames[1].width,frames[0].width)
+        XCTAssertGreaterThan(frames[2].width,frames[0].width)
+        next.navigate(.group(1))
+        XCTAssertEqual(next.selected,3)
+        next.navigate(.arrow(dx:0,dy:1))
+        XCTAssertEqual(next.selected,5)
+        next.navigate(.arrow(dx:-1,dy:0))
+        XCTAssertEqual(next.selected,2)
+        next.navigate(.arrow(dx:1,dy:0))
+        XCTAssertEqual(next.selected,3)
+        unavailable.remove(ids[4])
+        _ = await snapshots.capture(ids[4])
+        XCTAssertEqual(next.layout.plates.last?.kind,.grid)
+        XCTAssertTrue(try openSession().layout.plates.allSatisfy { $0.kind == .tiles })
+    }
+
+    func testTextGridFollowsVisualOrderAndSkipsEmptyCell() throws {
+        let items = (1...7).map { item(UInt32($0),"Editor",canPreview:false) }
+        let screen = CGSize(width:1440,height:900)
+        var session = try XCTUnwrap(SwitcherSession(recent:items,current:nil,direction:1,screen:screen))
+        let layout = session.layout
+        XCTAssertEqual(layout.plates.map(\.range),[items.indices])
+        let frames = layout.frames
+        for i in items.indices {
+            XCTAssertEqual(session.selected,i)
+            XCTAssertEqual(frames[i].midX,frames[i % 2].midX)
+            if i.isMultiple(of:2), i > 0 { XCTAssertGreaterThan(frames[i].minY,frames[i-1].minY) }
+            else if i > 0 { XCTAssertEqual(frames[i].minY,frames[i-1].minY) }
+            session.navigate(.step(1))
+        }
+        XCTAssertEqual(session.selected,0)
+        session.navigate(.arrow(dx:1,dy:0))
+        XCTAssertEqual(session.selected,1)
+        session.navigate(.arrow(dx:0,dy:1))
+        XCTAssertEqual(session.selected,3)
+        session.navigate(.step(-1))
+        XCTAssertEqual(session.selected,2)
+        XCTAssertEqual(layout.neighbor(of:5,dx:0,dy:1),6)
+        XCTAssertEqual(layout.neighbor(of:6,dx:0,dy:-1),4)
+        XCTAssertEqual(layout.neighbor(of:6,dx:1,dy:0),6)
+        let single = SwitcherLayout(items:[items[0]],screen:screen)
+        XCTAssertEqual(single.frames[0].midX,single.plate(for:0).midX)
+        let mixed = SwitcherLayout(items:[item(8,"Browser")]+items,screen:screen)
+        XCTAssertEqual(mixed.plate(for:1).width,layout.plate(for:0).width)
+    }
+
+    func testSmallPreviewReductionKeepsTextGridOnTheSameRow() {
+        let browser = (1...4).map { item(UInt32($0),"Browser") }
+        let terminal = (5...11).map { item(UInt32($0),"Terminal",canPreview:false) }
+        let layout = SwitcherLayout(items:browser+terminal,screen:CGSize(width:1620,height:900))
+        XCTAssertEqual(layout.plates.map(\.kind),[.tiles,.grid])
+        XCTAssertEqual(layout.plate(for:0).minY,layout.plate(for:4).minY)
+        XCTAssertLessThan(layout.plate(for:0).maxX,layout.plate(for:4).minX)
+    }
+
+    func testShortScreenFitsTallSelectionAfterCompactRow() {
+        let items = [item(1,"A",canPreview:false),item(2,"A",canPreview:false),
+                     item(3,"B",canPreview:false),item(4,"B",canPreview:false),item(5,"C")]
+        let layout = SwitcherLayout(items:items,screen:CGSize(width:640,height:360))
+        XCTAssertGreaterThan(layout.document.height,layout.viewport.height)
+        XCTAssertLessThanOrEqual(layout.plate(for:4).height,layout.viewport.height)
+    }
+
+    func testUnavailableGroupsWrapAndRetainEveryTarget() {
+        let items = (1...33).map { item(UInt32($0),"Editor",canPreview:false) }
+        let layout = SwitcherLayout(items:items,screen:CGSize(width:800,height:600))
+        XCTAssertGreaterThan(layout.document.height,layout.viewport.height)
+        XCTAssertEqual(layout.plates.flatMap(\.range),Array(items.indices))
+        XCTAssertEqual(Set(layout.plates.map { $0.frame.minY }).count,layout.plates.count)
+        for i in items.indices {
+            XCTAssertTrue(layout.plate(for:i).contains(layout.frames[i]))
+            XCTAssertFalse(layout.frames[..<i].contains { $0.intersects(layout.frames[i]) })
+        }
     }
 }

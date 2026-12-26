@@ -8,11 +8,66 @@ Only actual mouse movement changes hover selection. A stationary pointer cannot 
 
 ## Appearance and scope
 
-Use the taskbar material and tint. Place each application on its own translucent light plate with a shared icon and name. Show titled thumbnails, preserve image aspect ratios and distinguish minimized and off-desktop windows. Give the selection a stronger translucent white fill and fine light edge, without an accent stroke or thumbnail scaling. Move the highlight within a group and crossfade between groups over 90 ms. Open from 96% scale over 140 ms. Commit immediately on release and fade out over 100 ms. Respect Reduce Motion. Never open a full-size preview.
+The approved design (A) keeps the app icon, app name and every window title visible. Use one native Regular Liquid Glass surface with the taskbar's configured tint and no additional color wash or gradient. Keep the Normal material available. Give each application a faint white plate per row. Only the selected window gets a translucent white highlight and a semibold title. Keep the other titles secondary and the previews at their original saturation. Never change the group fill on selection.
 
-Fit groups into about 90% of screen width and 80% of height. Keep a group together when it fits a row. Show complete rows and scroll overflow to reveal the keyboard selection. Show cached previews first and refresh asynchronously. Represent running foreground applications with no windows by their icons. Keep takeover off by default for new installations. Default to all desktops with independent Shortcuts settings for current desktop only, minimized windows and hidden apps.
+Use 16 pt around the groups, 14 pt between groups and 12 pt from each group edge to its content. Align the 22 pt icon with the leading thumbnail. Leave 10 pt between adjacent previews and 6 pt above the title. Derive continuous corner radii from the nested insets, including the outer glass, group, white selection and thumbnail. Keep the selection free of accent outlines and scaling. Slide within a group and crossfade between groups over 90 ms. Open from 96% scale over 140 ms. Commit immediately on release and fade out over 100 ms. Respect Reduce Motion. Never open a full-size preview.
 
-## Implementation and acceptance
+Arrange windows at a common preview height with widths derived from their real aspect ratios. Fit extreme shapes without stretching or cropping. Keep titles under the previews and retain minimized, hidden and other-desktop indicators. Give each status its own capsule along the bottom of a preview. Center the text within each capsule and center each row independently. Wrap whole capsules in reading order. Use 11 pt text, dropping to 10 pt only if a single status is too wide. Truncate long window titles at the end and show the full title on hover. Fit groups into about 90% of screen width and 80% of height. Keep a group together when it fits a row. Scroll overflow to reveal the keyboard selection.
+
+Show cached images immediately, including the last verified Stage Manager thumbnail when the regular cache is empty. While waiting for a first image, leave the inside of the placeholder blank. Use a neutral mist gray at 18% opacity in light mode and graphite at 24% in dark mode, with a faint title bar and three dots. Keep the window title below the preview throughout. Fade in the image in place, prioritizing the selection. If capture finishes without a usable image, center the localized “No Preview” message in 11 pt regular secondary text inside the placeholder. When status capsules are present, center the message between the title bar and the top row of capsules. A failed refresh must leave a usable image visible.
+
+Only an entirely unavailable application uses the compact text grid (C). Center the titles in two columns under one app header, reading left to right and then down. A single window uses one cell. Place status text below the title and separate status labels with whitespace. Highlight only the selected cell. Omit per-window icons, outlines and empty targets. Center each row of groups without stretching the grid into spare space. Decide the presentation before splitting a group into rows. Failures discovered while open affect the group layout on the next invocation, with recovery on successful capture. Keep geometry fixed throughout each session. Represent an app without windows once by its icon and name.
+
+Keep takeover off by default for new installations. Default to all desktops with independent Shortcuts settings for current desktop only, minimized windows and hidden apps.
+
+## Refined switcher checklist (A)
+
+- [x] Inspect native light and dark glass, Normal appearance, nested corners, group spacing and title contrast.
+- [x] Verify blank loading placeholders, localized unavailability, cached refresh failure and recovery without moving the title or obscuring status.
+- [x] Check separate status capsules in one, two and three centered rows, including a tile without an image.
+- [x] Move selection within and between groups, including mixed availability and a text-only grid. Verify stable titles, hover targets and overflow.
+- [x] Check live capture and cached reopening. Inspect cold preview frames in both appearances for a staggered fade with stable geometry and test cancellation.
+- [x] Run serial XCTest, script tests, lint, signed build and an independent diff review.
+
+### Refined switcher verification
+
+Inspected the native panel on one 1440 x 932 display in English and Simplified Chinese. Checked groups of 4, 8 and 16 windows, including a missing preview with three status capsules. Checked one, two and three rows. Each row and each label was centered within 0.5 pt. At the minimum 92 x 90 pt size, all three English and Chinese labels fit separately and cleared the missing-preview message. Reducing the common preview height by one step kept the 16-window example on two rows. Checked scrolling through 33 text targets and switching between rows in a simulated 640 x 360 work area.
+
+Production capture returned all eight local AppKit windows. Separately, released eight sample images together after the placeholders appeared. The selected tile was over 99% opaque at the 219 ms light sample and the 221 ms dark sample. All eight were fully opaque by the 367 ms and 362 ms samples respectively. These are sampled animation times after release, excluding capture latency. The missing sibling alone displayed the localized message. The next warm open showed all eight cached images immediately.
+
+The final serial run with the same compiled binaries passed 65 XCTest cases and skipped one Tahoe-only button glass test. App Panel drag, search, category and reduced-motion tests failed intermittently in earlier runs and passed both in the standalone runtime suite and in the final full run. All 12 script tests passed. Repository lint, release signing and both localization checks passed. Independent reviews found two P3 test limitations. The capture queue test assumes all five tiles are visible on the host display, which may fail at 800 x 480. The permanent capsule regression checks row positions and overlap. Minimum-size rendering and text centering were checked separately in the native panel. Global shortcut and Spaces checks remain from the original implementation.
+
+## Compact text grid checklist
+
+- [x] Match the seven-window mock in light and dark Liquid Glass. Check standard material and long titles with status text.
+- [x] Verify row-major Tab order, spatial arrows, the unpaired last cell and pointer hit testing.
+- [x] Check single windows, mixed availability, recovery, overflow and the short-screen case.
+- [x] Run serial XCTest, script tests, lint, signed build and independent review.
+
+On one display, the native panel with sample previews showed all three Chinese status labels below an end-truncated title. The title retained its full tooltip. A later Normal appearance check showed that the third status may truncate in the compact grid. The complete status line is available on hover. The empty eighth position ignored clicks, and scrolling reached all 33 windows in the overflow case.
+
+## Adaptive preview checklist
+
+- [x] Fit landscape, portrait and very wide windows and preserve order on overflow.
+- [x] Use concentric corners, lighter plates and equal icon insets.
+- [x] Keep mixed groups tiled and use selectable text grids for wholly unavailable groups.
+- [x] Verify cold fades, warm cache hits, failure recovery and dismissal during loading.
+- [x] Check native appearance in light and dark modes and review animation frames.
+- [x] Run the serial suite, script tests, lint, signed build and independent review.
+
+### Adaptive preview verification
+
+The production capture service returned previews for all eight local AppKit test windows. A separate test released eight sample images together to inspect the native panel under a burst of completions. The selected preview finished fading by the 227 ms sample and the last by 359 ms. The panel kept its frames and title positions throughout. These times measure the reveal after image delivery, excluding screen capture latency.
+
+Checked light and dark Liquid Glass, standard material, a missing sibling, selection without previews and hit testing for every target. After the follow-up fixes, the serial run passed 64 XCTest cases and skipped one unavailable Tahoe button glass test. All 12 script tests passed. This pass exercised the panel on one display. Global keyboard and Spaces checks below refer to the original implementation.
+
+### Adaptive preview follow-up
+
+- [x] Verify that seven unavailable windows share one header across two columns. Check directional navigation between columns and overflow with 33 windows.
+- [x] In a native panel sized for a 640 × 360 work area, switch repeatedly between two compact groups and a taller tile and verify that the selected plate is fully visible.
+- [x] With simulated Stage Manager geometry and regular caching disabled, verify that the panel shows the protected thumbnail before the refresh starts.
+
+## Original implementation and acceptance (6c1ac92)
 
 - [x] Connect shortcut takeover and automatic release to app lifecycle and permissions.
 - [x] Integrate window inventory, recency, grouping, desktop filtering and activation.
@@ -26,9 +81,9 @@ Fit groups into about 90% of screen width and 80% of height. Keep a group togeth
 - [ ] Verify placement on a second physical display.
 - [x] Back up daily state, install with the existing identity, verify and commit locally.
 
-## Verification notes
+## Original verification notes
 
-Live checks used synthetic keyboard and pointer events with separate AppKit applications on one built-in display. They covered rapid switching, a manual focus change between presses, cancellation, spatial and group navigation, stationary and moving pointers, release over a card, clicking, minimized and hidden windows, and cooperative close and quit. The desktop test used a native fullscreen Space. The switcher was inspected in light and dark appearances, including the last row of a scrolling grid. Cold thumbnails can show the app icon until capture finishes.
+Live checks used synthetic keyboard and pointer events with separate AppKit applications on one built-in display. They covered rapid switching, a manual focus change between presses, cancellation, spatial and group navigation, stationary and moving pointers, release over a card, clicking, minimized and hidden windows, and cooperative close and quit. The desktop test used a native fullscreen Space. The switcher was inspected in light and dark appearances, including the last row of a scrolling grid.
 
 The final serial test run passed 59 XCTest cases and skipped one unavailable Tahoe button glass test. All 12 script tests passed. The signed release bundle passed repository and build metadata checks.
 
