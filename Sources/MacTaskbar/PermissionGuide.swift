@@ -5,7 +5,7 @@ import TaskbarCore
 struct SourceCodeLink: View {
     var body: some View {
         Link(destination: URL(string: "https://github.com/kiteretsu903/ProperTaskbar-for-Mac")!) {
-            Label(L10n.tr("View source on GitHub"), systemImage: "arrow.up.right.square")
+            Label(L10n.tr("Source code on GitHub (private repository)"), systemImage: "arrow.up.right.square")
         }
     }
 }
@@ -62,7 +62,8 @@ enum SetupPermission {
     }
     var pane: String {
         if self == .windows { return WindowControlPermission.name }
-        return L10n.tr("Screen & System Audio Recording")
+        if #available(macOS 15, *) { return L10n.tr("Screen & System Audio Recording") }
+        return L10n.tr("Screen Recording")
     }
     var broad: Bool {
         if #available(macOS 27.3, *) { return self == .windows }
@@ -103,17 +104,22 @@ private struct GuideCard: View {
                                 .overlay(alignment: .leading) { Circle().fill(.white).padding(2) }
                         }.padding(10).background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
                             .accessibilityHidden(true)
-                        Text(L10n.tr("Find ProperTaskbar and turn on its switch. If it’s missing, use + to add the app."))
+                        Text(L10n.tr("Turn on ProperTaskbar. If it’s missing, click + to add it."))
                         if permission == .previews {
+                            Text(L10n.tr("If asked, click Later to keep setting up ProperTaskbar.")).bold()
                             if #available(macOS 15, *) {
-                                Text(L10n.tr("macOS may ask to bypass the window picker so previews can appear automatically."))
+                                Text(L10n.tr("macOS may ask to skip the window picker for automatic previews."))
                             }
-                            Text(L10n.tr("If macOS asks you to reopen ProperTaskbar, setup will resume."))
+                            if guide.controller.onboarding != nil {
+                                Text(L10n.tr("If ProperTaskbar quits, open it again to continue here.")).foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 3)
             }
-            Button(L10n.tr("Back")) { guide.end() }.keyboardShortcut(.cancelAction)
+            Button(permission == .previews ? L10n.tr("Done") : L10n.tr("Back")) {
+                guide.end()
+            }.keyboardShortcut(.cancelAction)
         }.padding(20)
     }
 }
@@ -121,11 +127,12 @@ private struct GuideCard: View {
 @MainActor final class PermissionGuide: NSObject, NSWindowDelegate {
     unowned let controller: TaskbarController
     private var requestedAccessibility = false
-    private var requestedPreviews = false
     private var review: NSWindow?
     private var hud: NSPanel?
     private weak var host: NSWindow?
     private var session: Task<Void, Never>?
+    private var previewSettingsPID: pid_t?
+    private var previewCheck: Task<Void, Never>?
 
     init(controller: TaskbarController) { self.controller = controller }
 
@@ -189,17 +196,18 @@ private struct GuideCard: View {
                     requestedAccessibility = true
                     WindowControlPermission.check(prompt: true)
                 }
-            } else if requestedPreviews {
+            } else if controller.settings.requestedPreviews {
                 SettingsWindow.openScreenCaptureSettings()
             } else {
-                requestedPreviews = true
+                controller.settings.requestedPreviews = true
                 CGRequestScreenCaptureAccess()
             }
             if permission.granted(controller) { end(); return }
             if workspace.frontmostApplication?.bundleIdentifier != "com.apple.systempreferences" {
                 for await _ in activations {
                     if workspace.frontmostApplication?.bundleIdentifier == "com.apple.systempreferences" { break }
-                    if workspace.frontmostApplication?.activationPolicy == .regular {
+                    if let front = workspace.frontmostApplication, front.activationPolicy == .regular,
+                       front.processIdentifier != getpid(), front.bundleIdentifier != "com.apple.finder" {
                         host = nil
                         end()
                         return
@@ -207,10 +215,26 @@ private struct GuideCard: View {
                 }
             }
             var anchor: CGRect?
+            // Authentication can briefly uncover Settings before macOS
+            // presents Quit & Reopen. Wait for the bare pane to settle.
+            var previousSheet: Bool?
+            var needsPreviewCheck = true
             while !Task.isCancelled {
-                if permission.granted(controller) { end(); return }
                 if let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == "com.apple.systempreferences",
-                   let rect = settingsFrame(pid: front.processIdentifier) {
+                   let (rect, hasSheet) = settingsFrame(pid: front.processIdentifier) {
+                    if permission == .previews {
+                        previewSettingsPID = front.processIdentifier
+                        if hasSheet {
+                            needsPreviewCheck = true
+                        } else if previousSheet == false {
+                            if permission.granted(controller) { end(); return }
+                            if needsPreviewCheck {
+                                needsPreviewCheck = false
+                                checkPreviews(front.processIdentifier)
+                            }
+                        }
+                        previousSheet = hasSheet
+                    } else if permission.granted(controller) { end(); return }
                     if anchor != rect {
                         place(panel, beside: rect, permission: permission)
                         anchor = rect
@@ -219,32 +243,34 @@ private struct GuideCard: View {
                         host?.orderOut(nil)
                         panel.orderFrontRegardless()
                     }
-                } else if panel.isVisible {
+                } else if anchor != nil {
                     if let front = workspace.frontmostApplication, front.activationPolicy == .regular || NSApp.isActive {
                         host?.orderFront(nil)
                         host = nil
                         end()
                         return
                     }
-                    panel.orderOut(nil)
+                    if panel.isVisible { panel.orderOut(nil) }
                 }
                 do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
             }
         }
     }
 
-    private func settingsFrame(pid: pid_t) -> CGRect? {
+    private func settingsFrame(pid: pid_t) -> (CGRect, Bool)? {
         guard let top = NSScreen.screens.first?.frame.maxY,
               let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
         var largest: CGRect?
+        var count = 0
         for item in list where item[kCGWindowOwnerPID as String] as? pid_t == pid && item[kCGWindowLayer as String] as? Int == 0 {
             if let bounds = item[kCGWindowBounds as String] as? NSDictionary,
                var rect = CGRect(dictionaryRepresentation: bounds), !rect.isEmpty {
+                count += 1
                 rect.origin.y = top - rect.maxY
                 if rect.width * rect.height > (largest.map { $0.width * $0.height } ?? 0) { largest = rect }
             }
         }
-        return largest
+        return largest.map { ($0, count > 1) }
     }
 
     private func place(_ panel: NSPanel, beside rect: CGRect?, permission: SetupPermission) {
@@ -254,7 +280,7 @@ private struct GuideCard: View {
         }} ?? NSScreen.main
         guard let visible = screen?.visibleFrame else { return }
         let width = min(320, visible.width)
-        let height = min(permission.broad || permission == .previews ? 405 : 296, visible.height)
+        let height = min(permission == .previews ? 426 : permission.broad ? 398 : 288, visible.height)
         let target = rect ?? visible
         let left = target.minX - visible.minX
         let right = visible.maxX - target.maxX
@@ -265,8 +291,22 @@ private struct GuideCard: View {
                               width: width, height: height), display: true)
     }
 
+    private func checkPreviews(_ pid: pid_t) {
+        previewCheck?.cancel()
+        previewCheck = Task { [weak self, snapshots = controller.snapshots] in
+            await snapshots.checkPreviewAccess(settingsPID: pid)
+            guard !Task.isCancelled, snapshots.permitted, let self else { return }
+            controller.refreshSetupAlerts()
+            controller.onboarding?.objectWillChange.send()
+        }
+    }
+
     func end() {
         guard review != nil || hud != nil else { return }
+        // Done or switching apps can beat the first poll after Later. Finish
+        // checking outside the HUD task, without holding the window open.
+        if let pid = previewSettingsPID, !controller.snapshots.permitted { checkPreviews(pid) }
+        previewSettingsPID = nil
         session?.cancel()
         session = nil
         hud?.orderOut(nil)

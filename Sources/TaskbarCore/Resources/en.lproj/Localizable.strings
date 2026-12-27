@@ -316,7 +316,7 @@
 "Filter apps" = "Filter apps";
 "Filter stickies…" = "Filter stickies…";
 "Finance" = "Finance";
-"Find ProperTaskbar and turn on its switch. If it’s missing, use + to add the app." = "Find ProperTaskbar and turn on its switch. If it’s missing, use + to add the app.";
+"Turn on ProperTaskbar. If it’s missing, click + to add it." = "Turn on ProperTaskbar. If it’s missing, click + to add it.";
 "Finder" = "Finder";
 "Finder is never quit by Quit Windowless." = "Finder is never quit by Quit Windowless.";
 "Fingers" = "Fingers";
@@ -398,7 +398,7 @@
 "How we use this permission" = "How we use this permission";
 "Icon Only" = "Icon Only";
 "Icons fill capsule height" = "Icons fill capsule height";
-"If macOS asks you to reopen ProperTaskbar, setup will resume." = "If macOS asks you to reopen ProperTaskbar, setup will resume.";
+"If ProperTaskbar quits, open it again to continue here." = "If ProperTaskbar quits, open it again to continue here.";
 "Ignore" = "Ignore";
 "Ignore %@" = "Ignore %@";
 "Ignore All" = "Ignore All";
@@ -459,7 +459,7 @@
 "Lower Middle Left Sixteenth" = "Lower Middle Left Sixteenth";
 "Lower Middle Right Sixteenth" = "Lower Middle Right Sixteenth";
 "macOS Dock" = "macOS Dock";
-"macOS may ask to bypass the window picker so previews can appear automatically." = "macOS may ask to bypass the window picker so previews can appear automatically.";
+"macOS may ask to skip the window picker for automatic previews." = "macOS may ask to skip the window picker for automatic previews.";
 "Main display" = "Main display";
 "Make It Yours" = "Make It Yours";
 "Make Larger" = "Make Larger";
@@ -593,7 +593,7 @@
 "Open Trackpad Settings" = "Open Trackpad Settings";
 "Open on" = "Open on";
 "Optional" = "Optional";
-"Optional. See live window previews in your taskbar and Window Switcher." = "Optional. See live window previews in your taskbar and Window Switcher.";
+"Optional. Preview windows in the taskbar and Window Switcher." = "Optional. Preview windows in the taskbar and Window Switcher.";
 "Options" = "Options";
 "Organize" = "Organize";
 "Organize Apps with Apple Intelligence" = "Organize Apps with Apple Intelligence";
@@ -709,7 +709,7 @@
 "Replace All" = "Replace All";
 "Replaced stickies with %lld imported stickies." = "Replaced stickies with %lld imported stickies.";
 "Replaced stickies with 1 imported sticky." = "Replaced stickies with 1 imported sticky.";
-"Required to switch and manage windows, read Dock badges and use global shortcuts and gestures." = "Required to switch and manage windows, read Dock badges and use global shortcuts and gestures.";
+"Switch and arrange windows, show Dock badges and use shortcuts and gestures." = "Switch and arrange windows, show Dock badges and use shortcuts and gestures.";
 "Required" = "Required";
 "Required for shortcuts, gestures, and badges." = "Required for shortcuts, gestures, and badges.";
 "Required for windows, shortcuts, and gestures." = "Required for windows, shortcuts, and gestures.";
@@ -996,7 +996,7 @@
 "Using macOS Window Tiling." = "Using macOS Window Tiling.";
 "Utilities" = "Utilities";
 "Video" = "Video";
-"View source on GitHub" = "View source on GitHub";
+"Source code on GitHub (private repository)" = "Source code on GitHub (private repository)";
 "Wait for the installed application scan to finish." = "Wait for the installed application scan to finish.";
 "Waiting for desktop state" = "Waiting for desktop state";
 "We don’t need your photos, messages, or browsing history. We will never collect them." = "We don’t need your photos, messages, or browsing history. We will never collect them.";
@@ -1053,3 +1053,4 @@
 "Hover to try the show and hide delays." = "Hover to try the show and hide delays.";
 "Weekend trip" = "Weekend trip";
 "Weekend trip\n\n09:30  Coffee at the station\n10:15  Train to the coast\n\nPack a jacket and the camera." = "Weekend trip\n\n09:30  Coffee at the station\n10:15  Train to the coast\n\nPack a jacket and the camera.";
+"If asked, click Later to keep setting up ProperTaskbar." = "If asked, click Later to keep setting up ProperTaskbar.";

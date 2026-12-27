@@ -71,7 +71,7 @@ import SwiftUI
 }
 
 @MainActor final class StatusMenuBarVisibility: ObservableObject {
-    @Published private(set) var isInserted = true
+    @Published private(set) var isInserted = false
     func setInserted(_ value: Bool) {
         if isInserted != value { isInserted = value }
     }

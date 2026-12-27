@@ -316,7 +316,7 @@
 "Filter apps" = "筛选应用";
 "Filter stickies…" = "筛选便签…";
 "Finance" = "财务";
-"Find ProperTaskbar and turn on its switch. If it’s missing, use + to add the app." = "找到ProperTaskbar并打开开关。如果列表中没有它，请点按“+”添加。";
+"Turn on ProperTaskbar. If it’s missing, click + to add it." = "打开ProperTaskbar旁的开关。如果列表中没有它，点按“+”添加。";
 "Finder" = "访达";
 "Finder is never quit by Quit Windowless." = "“退出无窗口应用”不会退出访达。";
 "Fingers" = "手指数";
@@ -398,7 +398,7 @@
 "How we use this permission" = "我们如何使用此权限";
 "Icon Only" = "仅显示图标";
 "Icons fill capsule height" = "图标填满胶囊高度";
-"If macOS asks you to reopen ProperTaskbar, setup will resume." = "如果macOS提示你重新打开ProperTaskbar，重开后可继续设置。";
+"If ProperTaskbar quits, open it again to continue here." = "如果ProperTaskbar退出，重新打开即可从这里继续。";
 "Ignore" = "忽略";
 "Ignore %@" = "忽略 %@";
 "Ignore All" = "全部忽略";
@@ -459,7 +459,7 @@
 "Lower Middle Left Sixteenth" = "偏下左侧 1/16 屏";
 "Lower Middle Right Sixteenth" = "偏下右侧 1/16 屏";
 "macOS Dock" = "macOS程序坞";
-"macOS may ask to bypass the window picker so previews can appear automatically." = "为了自动显示预览，macOS可能会询问是否允许绕过窗口选择器。";
+"macOS may ask to skip the window picker for automatic previews." = "为了自动显示预览，macOS可能会询问是否允许跳过窗口选择器。";
 "Main display" = "主显示器";
 "Make It Yours" = "按你的习惯设置";
 "Make Larger" = "放大窗口";
@@ -593,7 +593,7 @@
 "Open Trackpad Settings" = "打开“触控板”设置";
 "Open on" = "打开位置";
 "Optional" = "可选";
-"Optional. See live window previews in your taskbar and Window Switcher." = "可选。在任务栏和窗口切换器中查看实时窗口预览。";
+"Optional. Preview windows in the taskbar and Window Switcher." = "可选。在任务栏和窗口切换器中预览窗口。";
 "Options" = "选项";
 "Organize" = "开始整理";
 "Organize Apps with Apple Intelligence" = "使用 Apple 智能整理应用";
@@ -709,7 +709,7 @@
 "Replace All" = "全部替换";
 "Replaced stickies with %lld imported stickies." = "已替换为导入的 %lld 条便签。";
 "Replaced stickies with 1 imported sticky." = "已替换为导入的 1 条便签。";
-"Required to switch and manage windows, read Dock badges and use global shortcuts and gestures." = "切换和管理窗口、读取程序坞角标、使用全局快捷键和手势需要此权限。";
+"Switch and arrange windows, show Dock badges and use shortcuts and gestures." = "切换和排列窗口、显示程序坞角标、使用快捷键和手势。";
 "Required" = "必需";
 "Required for shortcuts, gestures, and badges." = "用于快捷键、手势和通知角标。";
 "Required for windows, shortcuts, and gestures." = "用于窗口管理、快捷键和手势。";
@@ -996,7 +996,7 @@
 "Using macOS Window Tiling." = "正在使用 macOS 窗口拼贴。";
 "Utilities" = "工具";
 "Video" = "视频";
-"View source on GitHub" = "在GitHub上查看源代码";
+"Source code on GitHub (private repository)" = "在GitHub上查看源代码（私有仓库）";
 "Wait for the installed application scan to finish." = "请等待已安装应用的扫描完成。";
 "Waiting for desktop state" = "正在等待桌面状态";
 "We don’t need your photos, messages, or browsing history. We will never collect them." = "我们不需要你的照片、信息或浏览历史，也永远不会收集这些数据。";
@@ -1053,3 +1053,4 @@
 "Hover to try the show and hide delays." = "悬停试试显示和隐藏延迟。";
 "Weekend trip" = "周末出游";
 "Weekend trip\n\n09:30  Coffee at the station\n10:15  Train to the coast\n\nPack a jacket and the camera." = "周末出游\n\n09:30  在车站喝咖啡\n10:15  坐火车去海边\n\n记得带外套和相机。";
+"If asked, click Later to keep setting up ProperTaskbar." = "如果出现提示，点按“稍后”即可继续设置ProperTaskbar。";

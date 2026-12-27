@@ -38,13 +38,14 @@ import TaskbarCore
         if !window.isVisible { model.controller.permissionGuide.end() }
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        if model.settings.resumePermissions { window.orderFrontRegardless() }
     }
 
     func move(to next: Page) {
         let wasHidden = hidesTaskbar
         if page == .permissions { model.controller.permissionGuide.end() }
         page = next
-        if next == .permissions { model.settings.resumePermissions = true }
+        if next == .permissions || next == .welcome { model.settings.resumePermissions = next == .permissions }
         if next == .configuration {
             var dismissed = model.settings.dismissedSetupAlerts
             for (permission, id) in [(SetupPermission.windows, SetupAlertID.accessibility), (.previews, .screenRecording)] {
@@ -85,9 +86,9 @@ private struct SetupPages: View {
     var body: some View {
         GeometryReader { proxy in
             let split = setup.page == .configuration && proxy.size.width >= 680
-            HStack(spacing: 0) {
-                if split { SetupArtwork(model: model, scene: .dock).frame(width: proxy.size.width * 0.41) }
-                VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    if split { SetupArtwork(model: model, scene: .dock).frame(width: proxy.size.width * 0.41) }
                     ScrollView {
                         VStack(spacing: 14) {
                             switch setup.page {
@@ -116,11 +117,12 @@ private struct SetupPages: View {
                             }
                         }.frame(maxWidth: .infinity).padding(.bottom, 8)
                     }.scrollBounceBehavior(.basedOnSize)
-                    footer
+                        .id(setup.page)
                 }
+                footer
             }.ignoresSafeArea()
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: setup.page)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: setup.page)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.controller.loginLaunch.refresh()
             model.refresh()
@@ -134,8 +136,8 @@ private struct SetupPages: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(permission.title).font(.headline)
                 Text(permission == .windows
-                     ? L10n.tr("Required to switch and manage windows, read Dock badges and use global shortcuts and gestures.")
-                     : L10n.tr("Optional. See live window previews in your taskbar and Window Switcher."))
+                     ? L10n.tr("Switch and arrange windows, show Dock badges and use shortcuts and gestures.")
+                     : L10n.tr("Optional. Preview windows in the taskbar and Window Switcher."))
                     .fixedSize(horizontal: false, vertical: true)
                 if permission == .previews {
                     Text(L10n.tr("No recordings are saved. No audio is captured.")).bold()
@@ -180,17 +182,17 @@ private struct SetupPages: View {
                 Button(L10n.tr("Back")) { setup.move(to: previous) }
             }
             Spacer()
+            Button(setup.page == .highlights ? L10n.tr("Get Started") : L10n.tr("Continue")) {
+                if let next = Onboarding.Page(rawValue: setup.page.rawValue + 1) { setup.move(to: next) }
+                else { setup.finish() }
+            }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+        }.overlay {
             HStack(spacing: 6) {
                 ForEach(Onboarding.Page.allCases, id: \.self) { item in
                     Circle().fill(.primary.opacity(item == setup.page ? 0.8 : 0.16)).frame(width: 6, height: 6)
                 }
             }.accessibilityElement(children: .ignore)
                 .accessibilityLabel(L10n.fmt("Step %lld of %lld", setup.page.rawValue + 1, Onboarding.Page.allCases.count))
-            Spacer()
-            Button(setup.page == .highlights ? L10n.tr("Get Started") : L10n.tr("Continue")) {
-                if let next = Onboarding.Page(rawValue: setup.page.rawValue + 1) { setup.move(to: next) }
-                else { setup.finish() }
-            }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
         }.controlSize(.large).padding(.horizontal, 24).padding(.vertical, 18)
     }
 }

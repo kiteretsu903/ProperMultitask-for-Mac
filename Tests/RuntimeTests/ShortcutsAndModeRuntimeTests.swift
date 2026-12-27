@@ -18,13 +18,22 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         settings.theme = "black"
         settings.shelfAppearance = .dark
         settings.shortcutSettings.replaceCommandTab = false
-        settings.onboardingComplete = true
+        settings.resumePermissions = true
+        settings.requestedPreviews = true
+        let resumed = Settings(suite: suite)
+        XCTAssertTrue(resumed.resumePermissions)
+        XCTAssertTrue(resumed.requestedPreviews)
+        XCTAssertFalse(resumed.onboardingComplete)
+        resumed.resumePermissions = false
+        resumed.onboardingComplete = true
 
         let reopened = Settings(suite: suite)
         XCTAssertEqual(reopened.theme, "black")
         XCTAssertEqual(reopened.shelfAppearance, .dark)
         XCTAssertFalse(reopened.shortcutSettings.replaceCommandTab)
         XCTAssertTrue(reopened.onboardingComplete)
+        XCTAssertFalse(reopened.resumePermissions)
+        XCTAssertTrue(reopened.requestedPreviews)
     }
 
     private final class StubHotKeyControl: ShelfSystemHotKeyControlling {

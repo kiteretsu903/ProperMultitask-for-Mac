@@ -1708,7 +1708,31 @@ final class WindowService {
         memoryPressure = pressure; pressure.resume()
     }
     deinit { preparation?.cancel(); memoryPressure?.cancel(); focusRefreshTask?.cancel(); idleClearWork?.cancel() }
-    var permitted: Bool { permission() }
+    // After Later, Core Graphics can report denial for the lifetime of this
+    // process even when ScreenCaptureKit has started delivering real frames.
+    private var liveCaptureVerified = false
+    var permitted: Bool { permission() || liveCaptureVerified }
+
+    func checkPreviewAccess(settingsPID: pid_t) async {
+        do {
+            // Done can bring setup over Settings while its confirmation
+            // sheet is disappearing. Use the pane, not the transient sheet.
+            let list = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            let panes = list.windows.filter { $0.owningApplication?.processID == settingsPID && $0.windowLayer == 0 }
+            guard !Task.isCancelled, let window = panes.max(by: {
+                $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height
+            }) else { return }
+            let config = SCStreamConfiguration()
+            config.width = 64
+            config.height = 48
+            config.showsCursor = false
+            config.ignoreShadowsSingleWindow = true
+            let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config)
+            if !Task.isCancelled { liveCaptureVerified = PreviewImageValidation.hasUsableImage(image) }
+        } catch {
+            RefreshDiagnostics.shared.record("snapshot.permission-check-failed", fields: ["error": error.localizedDescription])
+        }
+    }
     func setPreviewActive(_ active: Bool) {
         guard previewSessionActive != active else { return }
         previewSessionActive = active
@@ -1997,7 +2021,7 @@ final class WindowService {
         let logicalSize = size ?? windowSizes[id]
         let backend = WindowSnapshotBackend.select(majorVersion:ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
                                                     nativeFullscreen:nativeFullscreenWindows.contains(id))
-        if backend == .skyLight {
+        if backend == .skyLight && !liveCaptureVerified {
             guard let cg = await WindowSnapshotProvider.shared.capture(id,quality:quality), !Task.isCancelled else { return nil }
             return NSImage(cgImage:cg,size:logicalSize ?? CGSize(width:cg.width,height:cg.height))
         }
@@ -2018,6 +2042,10 @@ final class WindowService {
                     switch result {
                     case .success(let value): content = value; contentDate = now(); updateIdleClear()
                     case .failure(let error):
+                        if let error = error as? SCStreamError, error.code == .userDeclined {
+                            liveCaptureVerified = false
+                            clearCachedImages()
+                        }
                         RefreshDiagnostics.shared.record("snapshot.shareable-content-failed",fields:["error":error.localizedDescription])
                     }
                 }
@@ -2050,7 +2078,22 @@ final class WindowService {
         let pixels = quality.pixels(for: captureLogical, scale: screen?.backingScaleFactor ?? 1)
         config.width = Int(pixels.width); config.height = Int(pixels.height)
         config.showsCursor = false; config.ignoreShadowsSingleWindow = true
-        guard let cg = await WindowSnapshotCapture.capture(window:window,configuration:config,backend:backend), permitted, !Task.isCancelled else { return nil }
+        let cg: CGImage
+        if liveCaptureVerified && backend != .sampleBuffer {
+            do {
+                cg = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config)
+                guard !Task.isCancelled, PreviewImageValidation.hasUsableImage(cg) else { return nil }
+            } catch {
+                if let error = error as? SCStreamError, error.code == .userDeclined {
+                    liveCaptureVerified = false
+                    clearCachedImages()
+                }
+                return nil
+            }
+        } else {
+            guard let image = await WindowSnapshotCapture.capture(window:window,configuration:config,backend:backend), permitted, !Task.isCancelled else { return nil }
+            cg = image
+        }
         updateIdleClear()
         return NSImage(cgImage:cg,size:baseLogical)
     }

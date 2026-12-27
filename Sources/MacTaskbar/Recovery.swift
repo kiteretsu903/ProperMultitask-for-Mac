@@ -123,6 +123,10 @@ final class Settings {
         get { defaults.bool(forKey: "onboardingComplete") }
         set { defaults.set(newValue, forKey: "onboardingComplete") }
     }
+    var requestedPreviews: Bool {
+        get { defaults.bool(forKey: "requestedPreviews") }
+        set { defaults.set(newValue, forKey: "requestedPreviews") }
+    }
     var resumePermissions: Bool {
         get { defaults.bool(forKey: "resumePermissions") }
         set { defaults.set(newValue, forKey: "resumePermissions") }
