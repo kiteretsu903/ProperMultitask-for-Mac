@@ -25,6 +25,7 @@ import TaskbarCore
         window.title = "ProperTaskbar"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        window.collectionBehavior = .moveToActiveSpace
         window.isMovableByWindowBackground = true
         window.delegate = self
         let host = NSHostingController(rootView: SetupPages(setup: self, model: model).frame(width: size.width, height: size.height))

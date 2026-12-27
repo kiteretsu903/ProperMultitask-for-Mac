@@ -173,6 +173,8 @@ private struct GuideCard: View {
         panel.isFloatingPanel = true
         panel.isMovableByWindowBackground = true
         panel.hidesOnDeactivate = false
+        // Opening System Settings can switch Spaces after the HUD appears.
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.level = .floating
         panel.backgroundColor = .clear
         panel.isOpaque = false
@@ -189,6 +191,9 @@ private struct GuideCard: View {
         hud = panel
         session = Task {
             let workspace = NSWorkspace.shared
+            // The system prompt can briefly reactivate the previous app
+            // before Settings opens, especially for a menu bar app.
+            let previousApp = workspace.frontmostApplication
             let activations = workspace.notificationCenter.notifications(named: NSWorkspace.didActivateApplicationNotification)
             if permission == .windows {
                 if requestedAccessibility || permission.broad { SettingsWindow.openWindowControlSettings() }
@@ -206,7 +211,7 @@ private struct GuideCard: View {
             if workspace.frontmostApplication?.bundleIdentifier != "com.apple.systempreferences" {
                 for await _ in activations {
                     if workspace.frontmostApplication?.bundleIdentifier == "com.apple.systempreferences" { break }
-                    if let front = workspace.frontmostApplication, front.activationPolicy == .regular,
+                    if let front = workspace.frontmostApplication, front != previousApp, front.activationPolicy == .regular,
                        front.processIdentifier != getpid(), front.bundleIdentifier != "com.apple.finder" {
                         host = nil
                         end()
