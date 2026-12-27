@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import SwiftUI
 import XCTest
 @testable import MacTaskbar
 import TaskbarCore
@@ -177,6 +178,18 @@ final class WindowSwitcherTests: XCTestCase {
         XCTAssertEqual(session.selected,4)
         session.navigate(.group(1))
         XCTAssertEqual(session.selected,0)
+    }
+
+    @MainActor func testSettingsSamplesTrackPreviewHeightPointForPoint() {
+        let style = TaskbarStyle()
+        func switcher(_ height: CGFloat) -> CGFloat {
+            NSHostingView(rootView: SwitcherSizeSample(height: height, style: style)).fittingSize.height
+        }
+        func hover(_ height: CGFloat) -> CGFloat {
+            NSHostingView(rootView: HoverSample(height: height, style: style, showDelay: 100, hideDelay: 100)).fittingSize.height
+        }
+        XCTAssertEqual(switcher(270) - switcher(170), 100, accuracy: 0.5)
+        XCTAssertEqual(hover(320) - hover(120), 200, accuracy: 0.5)
     }
 
     func testShowDelayPersistsIndependentlyOfHoverAndSize() {

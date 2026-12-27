@@ -285,7 +285,7 @@ struct ShelfCategoryManagerData {
             "\(s.shortcutSettings.fingerprint)|\(controller.windowSwitcher.failed)|\(controller.globalShortcut.statusFingerprint)|\(controller.canRetryShortcuts)",
             "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.globalGesture.needsAttention)|\(controller.canRetryOpeningGesture)",
             "\(s.windowGestureSettings)|\(controller.windowGesture.status)|\(controller.windowGesture.engineSummary)|\(controller.windowGesture.registered)|\(controller.windowGesture.needsAttention)|\(controller.windowGesture.systemConflict)|\(controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted().map(String.init).joined(separator: ","))",
-            "\(s.stickiesEnabled)|\(s.stickiesOpenTrigger.rawValue)|\(s.stickiesCardSize.rawValue)|\(controller.stickies.noteCount)|\(controller.stickies.loadError ?? "")|\(controller.stickies.saveError ?? "")|\(controller.stickies.statusMessage)",
+            "\(s.stickiesEnabled)|\(s.stickiesOpenTrigger.rawValue)|\(s.stickiesCardSize.rawValue)|\(String(describing:s.stickiesCardHeight))|\(controller.stickies.noteCount)|\(controller.stickies.loadError ?? "")|\(controller.stickies.saveError ?? "")|\(controller.stickies.statusMessage)",
             "\(s.runningAppsEnabled)|\(s.runningAppsOpenTrigger.rawValue)|\(s.runningAppsShowCountBadge)|\(s.stopBackgroundOnQuit)|\(s.excludedQuitAllApps.joined(separator: "|"))",
         ]
         let next = values.joined(separator: "\n")
@@ -769,6 +769,7 @@ struct ShelfCategoryManagerData {
 
             Group {
                 Section {
+                    BarSample(model: model, grouping: false)
                     if settings.vistaAero {
                         Picker(L10n.tr("Style"), selection: model.binding(\Settings.vistaEdition)) {
                             ForEach(VistaEdition.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -905,6 +906,7 @@ struct ShelfCategoryManagerData {
                 }
 
                 Section {
+                    BarSample(model: model, grouping: true)
                     Toggle(L10n.tr("Group windows by app"), isOn: model.groupItemsByApp)
                         .toggleStyle(.switch)
                         .accessibilityIdentifier("group-items")
@@ -952,6 +954,15 @@ struct ShelfCategoryManagerData {
                     toggle(L10n.tr("Show previews on hover"), \Settings.previews, id: "preview-enabled")
                     slider(L10n.tr("Preview height"), model.binding(\Settings.previewHeight), range: PreviewLayout.heightRange, step: 10, id: "preview-height")
                         .disabled(!settings.previews)
+                    if settings.previews {
+                        HoverSample(height: settings.previewHeight, style: settings.style,
+                                    showDelay: settings.previewShowDelay, hideDelay: settings.previewHideDelay)
+                    }
+                    Group {
+                        slider(L10n.tr("Show delay"), model.binding(\Settings.previewShowDelay), range: 0...1500, step: 10, unit: "ms", id: "preview-show-delay")
+                        slider(L10n.tr("Hide delay"), model.binding(\Settings.previewHideDelay), range: 0...1500, step: 10, unit: "ms", id: "preview-hide-delay")
+                    }
+                    .disabled(settings.appPanelOnlyMode || !settings.previews)
                     if settings.previews && !model.screenRecordingGranted {
                         VStack(alignment: .leading, spacing: 6) {
                             note(L10n.tr("Window previews need Screen Recording permission."))
@@ -1071,8 +1082,6 @@ struct ShelfCategoryManagerData {
 
             Section {
                 toggle(L10n.tr("Smooth preview-to-window transition"), \Settings.previewSmoothTransition, id: "preview-smooth-transition")
-                slider(L10n.tr("Show delay"), model.binding(\Settings.previewShowDelay), range: 0...1500, step: 10, unit: "ms", id: "preview-show-delay")
-                slider(L10n.tr("Hide delay"), model.binding(\Settings.previewHideDelay), range: 0...1500, step: 10, unit: "ms", id: "preview-hide-delay")
             } header: {
                 sectionTitle(L10n.tr("Preview Behavior"))
             }
@@ -1083,6 +1092,7 @@ struct ShelfCategoryManagerData {
     private var launchpad: some View {
         Group {
             Section {
+                PanelSample(configuration: settings.shelfConfiguration, appearance: settings.shelfAppearance, motion: settings.shelfAnimation, style: settings.style)
                 Picker(L10n.tr("Appearance"), selection: model.binding(\Settings.shelfAppearance)) {
                     ForEach(ShelfAppearance.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
@@ -1120,6 +1130,25 @@ struct ShelfCategoryManagerData {
                     sectionTitle(L10n.tr("Appearance"))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Section {
+                Picker(L10n.tr("Density"), selection: model.binding(\Settings.shelfConfiguration.density)) {
+                    ForEach(ShelfDensity.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("shelf-density")
+            } header: {
+                sectionTitle(L10n.tr("Grid"))
+            }
+
+            Section {
+                SettingsDisclosure(title: L10n.tr("Panel size"), symbol: "arrow.up.left.and.arrow.down.right") {
+                    slider(L10n.tr("Width"), model.binding(\Settings.shelfConfiguration.width), range: 760...1440, step: 10, id: "shelf-setting-2")
+                    slider(L10n.tr("Height"), model.binding(\Settings.shelfConfiguration.height), range: 570...1000, step: 10, id: "shelf-setting-3")
+                    Button(L10n.tr("Reset Size & Grid")) { model.resetGrid() }
+                        .accessibilityIdentifier("shelf-reset-grid")
+                }
             }
 
             Section {
@@ -1172,25 +1201,6 @@ struct ShelfCategoryManagerData {
                 }
             } header: {
                 sectionTitle(L10n.tr("Categories"))
-            }
-
-            Section {
-                Picker(L10n.tr("Density"), selection: model.binding(\Settings.shelfConfiguration.density)) {
-                    ForEach(ShelfDensity.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("shelf-density")
-            } header: {
-                sectionTitle(L10n.tr("Grid"))
-            }
-
-            Section {
-                SettingsDisclosure(title: L10n.tr("Panel size"), symbol: "arrow.up.left.and.arrow.down.right") {
-                    slider(L10n.tr("Width"), model.binding(\Settings.shelfConfiguration.width), range: 760...1440, step: 10, id: "shelf-setting-2")
-                    slider(L10n.tr("Height"), model.binding(\Settings.shelfConfiguration.height), range: 570...1000, step: 10, id: "shelf-setting-3")
-                    Button(L10n.tr("Reset Size & Grid")) { model.resetGrid() }
-                        .accessibilityIdentifier("shelf-reset-grid")
-                }
             }
         }
     }
@@ -1374,6 +1384,7 @@ struct ShelfCategoryManagerData {
                     }
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("stickies-card-size")
+                    StickySample(size: settings.stickiesCardSize, height: settings.stickiesCardHeight, dark: settings.style.dark)
                 } header: {
                     sectionTitle(L10n.tr("Appearance"))
                 }

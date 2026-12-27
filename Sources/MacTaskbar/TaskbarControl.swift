@@ -216,7 +216,7 @@ struct TaskbarPlateShape: Shape {
     }
 }
 
-@MainActor private struct TaskbarControlPlate: View {
+@MainActor struct TaskbarControlPlate: View {
     let value: TaskbarControlPresentation
     var width: CGFloat?
     @Environment(\.colorScheme) private var colorScheme
@@ -717,23 +717,30 @@ struct TaskbarPlateShape: Shape {
 }
 @MainActor private struct TaskbarBackdropView: View {
     @ObservedObject var state: TaskbarBackdropState
+    var body: some View {
+        TaskbarBackdropMaterial(style: state.style)
+            .frame(width: state.size.width, height: state.size.height)
+    }
+}
+@MainActor struct TaskbarBackdropMaterial: View {
+    let style: TaskbarStyle
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var body: some View {
         ZStack(alignment:.topLeading) {
-            if state.style.isVista, #available(macOS 26, *) {
-                VistaBackdrop(style:state.style)
-                    .frame(height:state.style.metrics.barHeight)
+            if style.isVista, #available(macOS 26, *) {
+                VistaBackdrop(style:style)
+                    .frame(height:style.metrics.barHeight)
                     .frame(maxHeight:.infinity,alignment:.bottom)
-            } else if !state.style.layout.isFloating {
-                if state.style.usesLiquidGlass, #available(macOS 26,*) {
+            } else if !style.layout.isFloating {
+                if style.usesLiquidGlass, #available(macOS 26,*) {
                     Color.clear.glassEffect(.regular,in:Rectangle())
                         .id(colorScheme)
                 } else if reduceTransparency { Color(nsColor:.windowBackgroundColor) }
                 else { Rectangle().fill(.thinMaterial) }
-                Rectangle().fill(Color(nsColor:state.style.tintColor))
+                Rectangle().fill(Color(nsColor:style.tintColor))
             }
-        }.frame(width:state.size.width,height:state.size.height).environment(\.appearsActive,true)
+        }.environment(\.appearsActive,true)
     }
 }
 @MainActor final class TaskbarBackdrop: NSView {

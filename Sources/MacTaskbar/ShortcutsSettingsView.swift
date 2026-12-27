@@ -512,10 +512,10 @@ import TaskbarCore
                 .font(.caption).foregroundStyle(.secondary)
         }
         Section {
-            SwitcherSizeSample(height: settings.switcherPreviewHeight, style: settings.style)
             slider(L10n.tr("Preview height"),key:\Settings.switcherPreviewHeight,
                    range:Settings.switcherHeightRange,initial:Settings.defaultSwitcherHeight,unit:"pt",
                    reset:L10n.tr("Reset preview height"),id:"switcher-preview-height",resetID:"switcher-height-reset")
+            SwitcherSizeSample(height: settings.switcherPreviewHeight, style: settings.style)
         } header: {
             Text(L10n.tr("Appearance")).font(.headline)
         }
@@ -539,87 +539,5 @@ import TaskbarCore
                 }
             }
         }
-    }
-}
-
-private struct SwitcherSizeSample: View {
-    let height: CGFloat
-    let style: TaskbarStyle
-    private static let finder = NSWorkspace.shared.icon(forFile: "/System/Library/CoreServices/Finder.app")
-
-    var body: some View {
-        let h = height * 0.36
-        HStack(spacing: 2) {
-            sampleWindow(height: h, folders: true)
-                .background {
-                    if style.usesLiquidGlass, #available(macOS 26, *) {
-                        let glass = style.dark ? Glass.regular : .clear
-                        let shape = RoundedRectangle(cornerRadius: 9)
-                        shape.fill(.white.opacity(style.dark ? 0.23 : 0.70))
-                            .overlay {
-                                Color.clear.glassEffect(glass.tint(.white.opacity(style.dark ? 0.18 : 0.48)), in: shape)
-                                    .mask(shape.strokeBorder(lineWidth: 1))
-                            }
-                    } else {
-                        RoundedRectangle(cornerRadius: 9).fill(.white.opacity(style.dark ? 0.28 : 0.76))
-                    }
-                }
-            sampleWindow(height: h, folders: false)
-        }
-        .padding(9)
-        .background(PreviewPlate(style: style, radius: 18))
-        .shadow(color: .black.opacity(0.09), radius: 5, y: 2)
-        .environment(\.colorScheme, style.dark ? .dark : .light)
-        .frame(maxWidth: .infinity).frame(height: 184)
-        .accessibilityHidden(true)
-    }
-
-    private func sampleWindow(height: CGFloat, folders: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 2) {
-                Image(nsImage: Self.finder).resizable().frame(width: 13, height: 13)
-                Text(folders ? L10n.tr("Documents") : L10n.tr("Downloads"))
-                    .font(.system(size: 10, weight: folders ? .semibold : .medium))
-            }
-            .lineLimit(1)
-            .padding(.horizontal, 5).frame(height: 22)
-            VStack(spacing: 0) {
-                HStack(spacing: 2) {
-                    ForEach([Color.red, .yellow, .green], id: \.self) { color in
-                        Circle().fill(color).frame(width: 4, height: 4)
-                    }
-                    Spacer()
-                }
-                .padding(.horizontal, 6).frame(height: height * 0.19)
-                .background(.primary.opacity(0.06))
-                HStack(spacing: 0) {
-                    Rectangle().fill(.primary.opacity(0.035)).frame(width: height * 0.3)
-                    Grid(horizontalSpacing: height * 0.08, verticalSpacing: height * 0.06) {
-                        ForEach(0..<2) { _ in
-                            GridRow {
-                                ForEach(0..<3) { _ in
-                                    Image(systemName: folders ? "folder.fill" : "doc.text.fill")
-                                        .foregroundStyle(folders ? Color.cyan : .secondary)
-                                        .font(.system(size: height * 0.21))
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-            }
-            .frame(width: height * (folders ? 1.6 : 1.35), height: height)
-            .background(Color(nsColor: .windowBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 4))
-            .shadow(color: .black.opacity(style.usesLiquidGlass ? 0.15 : 0), radius: 1.5, y: 1)
-            .padding([.horizontal, .bottom], 3)
-        }
-        .frame(width: height * (folders ? 1.6 : 1.35) + 6)
-        .background {
-            if !style.usesLiquidGlass {
-                RoundedRectangle(cornerRadius: 7).fill(.white.opacity(style.dark ? 0.11 : 0.42))
-            }
-        }
-        .padding(4)
     }
 }
