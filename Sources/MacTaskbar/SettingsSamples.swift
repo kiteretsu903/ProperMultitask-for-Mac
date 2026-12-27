@@ -1,4 +1,5 @@
 import AppKit
+import GenieWarpMesh
 import SwiftUI
 import TaskbarCore
 
@@ -318,21 +319,275 @@ struct PanelSample: View {
         Color.clear
             .frame(width: configuration.width * scale, height: configuration.height * scale)
             .overlay {
-                PanelCanvasSample(configuration: configuration, appearance: appearance, style: style, motion: motion)
+                PanelRevealSample(configuration: configuration, appearance: appearance,
+                                  style: style, motion: motion, reduceMotion: reduceMotion)
                     .frame(width: configuration.width, height: configuration.height)
                     .scaleEffect(scale)
             }
-        .keyframeAnimator(initialValue: 1.0, trigger: motion) { content, progress in
-            content.scaleEffect(x: motion.usesGenie ? progress * progress : progress, y: progress, anchor: .bottom)
-                .blur(radius: motion.usesSoftFocus ? 8 * (1 - progress) : 0)
-                .opacity(progress)
-        } keyframes: { _ in
-            MoveKeyframe(reduceMotion ? 1.0 : (motion.usesSoftFocus ? 0.72 : 0.13))
-            CubicKeyframe(1.0, duration: 0.38 / motion.playbackRate)
+            .frame(maxWidth: .infinity).frame(height: 298)
+            .background(SampleDesktop()).clipShape(RoundedRectangle(cornerRadius: 10))
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct PanelRevealSample: NSViewRepresentable {
+    let configuration: ShelfConfiguration
+    let appearance: ShelfAppearance
+    let style: TaskbarStyle
+    let motion: ShelfAnimation
+    let reduceMotion: Bool
+
+    func makeNSView(context: Context) -> PanelRevealPreviewView {
+        PanelRevealPreviewView(configuration: configuration, appearance: appearance,
+                               style: style, motion: motion, reduceMotion: reduceMotion)
+    }
+
+    func updateNSView(_ view: PanelRevealPreviewView, context: Context) {
+        view.update(configuration: configuration, appearance: appearance,
+                    style: style, motion: motion, reduceMotion: reduceMotion)
+    }
+
+    static func dismantleNSView(_ view: PanelRevealPreviewView, coordinator: ()) {
+        view.cancelAnimation()
+    }
+}
+
+@MainActor final class PanelRevealPreviewView: NSView {
+    let canvas: ShelfCanvas
+    let revealHost: ShelfRevealHost
+    private let layerGenie = GenieLayerEffect()
+    private var genieSurface: ShelfGenieSurface?
+    private var configuration: ShelfConfiguration
+    private var shelfAppearance: ShelfAppearance
+    private var style: TaskbarStyle
+    private var motion: ShelfAnimation
+    private var reduceMotion: Bool
+    private var animationEpoch: UInt64 = 0
+    private var pendingUpdate: DispatchWorkItem?
+
+    override var isFlipped: Bool { true }
+
+    init(configuration: ShelfConfiguration, appearance: ShelfAppearance,
+         style: TaskbarStyle, motion: ShelfAnimation, reduceMotion: Bool) {
+        self.configuration = configuration
+        self.shelfAppearance = appearance
+        self.style = style
+        self.motion = motion
+        self.reduceMotion = reduceMotion
+        let panelSize = CGSize(width: configuration.width, height: configuration.height)
+        canvas = ShelfCanvas(frame: CGRect(origin: .zero, size: panelSize))
+        revealHost = ShelfRevealHost(canvas: canvas, shadowInset: ShelfReveal.shadowInset)
+        super.init(frame: CGRect(origin: .zero, size: panelSize))
+        wantsLayer = true
+        clipsToBounds = false
+        placeRevealHost()
+        revealHost.present(CGRect(origin: .zero, size: panelSize))
+        scheduleSync(playOpening: false)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil { cancelAnimation() }
+    }
+
+    func update(configuration: ShelfConfiguration, appearance: ShelfAppearance,
+                style: TaskbarStyle, motion: ShelfAnimation, reduceMotion: Bool) {
+        let motionChanged = self.motion != motion
+        let sizeChanged = self.configuration.width != configuration.width || self.configuration.height != configuration.height
+        let contentChanged = self.configuration != configuration || self.shelfAppearance != appearance || self.style != style || motionChanged
+        self.configuration = configuration
+        self.shelfAppearance = appearance
+        self.style = style
+        self.motion = motion
+        self.reduceMotion = reduceMotion
+
+        if sizeChanged {
+            cancelAnimation()
+            let panelSize = CGSize(width: configuration.width, height: configuration.height)
+            revealHost.logicalSize = panelSize
+            placeRevealHost()
+            revealHost.present(CGRect(origin: .zero, size: panelSize))
         }
-        .frame(maxWidth: .infinity).frame(height: 298)
-        .background(SampleDesktop()).clipShape(RoundedRectangle(cornerRadius: 10))
-        .allowsHitTesting(false).accessibilityHidden(true)
+        if motionChanged {
+            cancelAnimation()
+            scheduleSync(playOpening: true)
+        } else if contentChanged {
+            if genieSurface != nil || revealHost.isRevealing || revealHost.keepsFlatSurface { cancelAnimation() }
+            scheduleSync(playOpening: false)
+        }
+    }
+
+    func cancelAnimation() {
+        animationEpoch &+= 1
+        pendingUpdate?.cancel()
+        pendingUpdate = nil
+        layerGenie.cancel()
+        revealHost.windowWarpActive = false
+        unwrapGenieSurface()
+        revealHost.cancelReveal()
+        revealHost.present(CGRect(origin: .zero, size: CGSize(width: configuration.width, height: configuration.height)))
+    }
+
+    private func scheduleSync(playOpening: Bool) {
+        pendingUpdate?.cancel()
+        let epoch = animationEpoch
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.animationEpoch == epoch else { return }
+            self.pendingUpdate = nil
+            self.applyCanvasContent()
+            if playOpening { self.playOpening(epoch: epoch) }
+        }
+        pendingUpdate = work
+        DispatchQueue.main.async(execute: work)
+    }
+
+    private func applyCanvasContent() {
+        canvas.configuration = configuration
+        canvas.style(style, appearance: shelfAppearance, calibratedControls: motion.usesGenie)
+        if canvas.items.isEmpty {
+            canvas.project(PanelCanvasSample.items, scope: nil, title: "", searching: false, selection: nil)
+        }
+        canvas.layoutSubtreeIfNeeded()
+    }
+
+    private func previewGeometry() -> (destination: NSRect, opener: NSRect, envelope: NSRect) {
+        let panelSize = CGSize(width: configuration.width, height: configuration.height)
+        let launcherHeight = max(24, style.launcherHeight)
+        let launcherWidth = max(launcherHeight, style.launcherWidth(showLabel: true))
+        let launcherGap: CGFloat = 20
+        let destination = NSRect(x: 0, y: launcherHeight + launcherGap, width: panelSize.width, height: panelSize.height)
+        let opener = NSRect(x: destination.midX - launcherWidth / 2, y: 0, width: launcherWidth, height: launcherHeight)
+        let envelope = ShelfReveal.envelope(anchor: opener, destination: destination)
+        return (destination, opener, envelope)
+    }
+
+    private func placeRevealHost() {
+        let (destination, _, envelope) = previewGeometry()
+        if revealHost.superview !== self {
+            revealHost.removeFromSuperview()
+            addSubview(revealHost)
+        }
+        revealHost.autoresizingMask = []
+        revealHost.frame = NSRect(
+            x: -(destination.minX - envelope.minX),
+            y: -(envelope.maxY - destination.maxY),
+            width: envelope.width,
+            height: envelope.height
+        )
+        revealHost.setBoundsOrigin(NSPoint(x: -ShelfReveal.shadowInset, y: -ShelfReveal.shadowInset))
+    }
+
+    private func unwrapGenieSurface() {
+        guard let surface = genieSurface else { return }
+        surface.detach()
+        surface.removeFromSuperview()
+        genieSurface = nil
+        placeRevealHost()
+    }
+
+    private func playOpening(epoch: UInt64) {
+        let reduced = reduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if !reduced && motion.usesGenie && GenieLayerEffect.isAvailable {
+            if playGenie(epoch: epoch) { return }
+        }
+        playRevealHost(reduced: reduced, epoch: epoch)
+    }
+
+    private func playRevealHost(reduced: Bool, epoch: UInt64) {
+        unwrapGenieSurface()
+        placeRevealHost()
+        let (destination, opener, envelope) = previewGeometry()
+        let origin = NSRect(
+            x: opener.minX - envelope.minX - ShelfReveal.shadowInset,
+            y: envelope.maxY - opener.maxY - ShelfReveal.shadowInset,
+            width: opener.width,
+            height: opener.height
+        )
+        let final = NSRect(
+            x: destination.minX - envelope.minX - ShelfReveal.shadowInset,
+            y: envelope.maxY - destination.maxY - ShelfReveal.shadowInset,
+            width: destination.width,
+            height: destination.height
+        )
+        let revealMotion = ShelfRevealMotion(animation: motion, closing: false, reduced: reduced, from: 0, previous: nil)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.animationEpoch == epoch else { return }
+                self.settleRevealHost(reduced: reduced)
+            }
+        }
+        revealHost.animate(revealMotion, origin: origin, destination: final, softFocus: !reduced && motion.usesSoftFocus)
+        revealMotion.start = CACurrentMediaTime()
+        CATransaction.commit()
+    }
+
+    private func settleRevealHost(reduced: Bool) {
+        if !reduced && revealHost.settleFlatReveal() { return }
+        revealHost.present(CGRect(origin: .zero, size: CGSize(width: configuration.width, height: configuration.height)))
+    }
+
+    private func playGenie(epoch: UInt64) -> Bool {
+        let (destination, opener, _) = previewGeometry()
+        let backingScale = window?.backingScaleFactor ?? 2
+        let source = destination.insetBy(dx: -ShelfReveal.shadowInset, dy: -ShelfReveal.shadowInset)
+        let direction = ShelfPortal.genieDirection(anchor: opener, panel: destination)
+        let target = ShelfPortal.genieTarget(anchor: opener, direction: direction, backingScale: backingScale)
+        let corrected = GenieEffect().computeCorrectedFrame(sourceFrame: source, targetFrame: target, direction: direction) ?? source
+        let viewport = source.union(corrected).union(target).insetBy(dx: -2, dy: -2).integral
+
+        let surface = ShelfGenieSurface(frame: CGRect(origin: .zero, size: viewport.size))
+        genieSurface = surface
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        addSubview(surface)
+        surface.prepare(host: revealHost, source: source, viewport: viewport, scale: backingScale)
+        surface.frame = NSRect(
+            x: -(destination.minX - viewport.minX),
+            y: -(viewport.maxY - destination.maxY),
+            width: viewport.width,
+            height: viewport.height
+        )
+        surface.layoutSubtreeIfNeeded()
+        revealHost.windowWarpActive = true
+        let activeMotion = motion
+        layerGenie.failureHandler = { [weak self] in
+            guard let self, self.animationEpoch == epoch else { return }
+            self.revealHost.windowWarpActive = false
+            self.unwrapGenieSurface()
+            self.playRevealHost(reduced: false, epoch: epoch)
+        }
+        let ok = layerGenie.play(
+            layer: surface.motionLayer,
+            source: source,
+            viewport: viewport,
+            target: target,
+            direction: direction,
+            opening: true,
+            duration: 0.50 / activeMotion.playbackRate,
+            timing: activeMotion == .genieFast ? .gentleFast : .standard,
+            backingScale: backingScale,
+            backdropMask: surface.usesNativeMaterial ? nil : surface.backdropMask,
+            materialInset: ShelfReveal.shadowInset,
+            screen: window?.screen,
+            liveShadowLayer: surface.nativeShadowLayer,
+            liveMaterial: surface.usesNativeMaterial ? { [weak surface] map, visible in
+                surface?.presentNativeMaterials(map, visible: visible)
+            } : nil,
+            completion: { [weak self] in
+                guard let self, self.animationEpoch == epoch else { return }
+                self.revealHost.windowWarpActive = false
+                self.genieSurface?.settled()
+            }
+        )
+        CATransaction.commit()
+        if !ok {
+            revealHost.windowWarpActive = false
+            unwrapGenieSurface()
+        }
+        return ok
     }
 }
 
@@ -342,7 +597,7 @@ struct PanelCanvasSample: NSViewRepresentable {
     let style: TaskbarStyle
     let motion: ShelfAnimation
 
-    private static let items: [ShelfTileContent] = {
+    static let items: [ShelfTileContent] = {
         let apps = ["Messages", "Maps", "Photos", "Mail", "Music", "Books", "Notes", "Reminders",
                     "Calculator", "FaceTime", "Podcasts", "TV", "App Store", "Preview", "Shortcuts",
                     "Freeform", "System Settings", "Clock", "Home", "Stocks", "Contacts", "TextEdit",

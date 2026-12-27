@@ -343,7 +343,7 @@ final class Settings {
         set { defaults.set(newValue,forKey: "showMergedAppName"); changed?() }
     }
     var shelfNotificationBadges: Bool {
-        get { defaults.object(forKey: "shelfNotificationBadges") as? Bool ?? true }
+        get { defaults.object(forKey: "shelfNotificationBadges") as? Bool ?? false }
         set { defaults.set(newValue,forKey: "shelfNotificationBadges"); changed?() }
     }
     var shelfShowMostUsed: Bool {
@@ -351,7 +351,7 @@ final class Settings {
         set { defaults.set(newValue,forKey: "shelfShowMostUsed"); changed?() }
     }
     var taskbarNotificationBadges: Bool {
-        get { defaults.object(forKey: "taskbarNotificationBadges") as? Bool ?? true }
+        get { defaults.object(forKey: "taskbarNotificationBadges") as? Bool ?? false }
         set { defaults.set(newValue,forKey: "taskbarNotificationBadges"); changed?() }
     }
     var appPanelOnlyMode: Bool {

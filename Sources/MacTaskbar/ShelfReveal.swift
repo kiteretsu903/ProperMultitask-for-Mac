@@ -732,8 +732,10 @@ final class ShelfCenteredRevealMotion {
                 surface.setRevealCorners(next)
             }
             correctCorners(poses[0])
-            cornerPulse = ShelfDisplayPulse(window:window!,owner:self) { link in
-                correctCorners(motion.sample(at:link.targetTimestamp))
+            if let window {
+                cornerPulse = ShelfDisplayPulse(window:window,owner:self) { link in
+                    correctCorners(motion.sample(at:link.targetTimestamp))
+                }
             }
         }
         play(plate,plateTracks)

@@ -1,10 +1,41 @@
 import AppKit
+import GenieWarpMesh
 import SwiftUI
 import XCTest
 @testable import MacTaskbar
 import TaskbarCore
 
 @MainActor final class SettingsSampleTests: XCTestCase {
+    private func waitUntil(_ message: String, timeout: TimeInterval = 2.0, _ predicate: () -> Bool) async throws {
+        let deadline = CACurrentMediaTime() + timeout
+        while !predicate() && CACurrentMediaTime() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(predicate(), message)
+    }
+
+    private func firstView<T: NSView>(of type: T.Type, in view: NSView) -> T? {
+        if let match = view as? T { return match }
+        return view.subviews.lazy.compactMap { self.firstView(of: type, in: $0) }.first
+    }
+
+    private func makeWindow<V: View>(for rootView: V) -> (NSWindow, NSHostingView<V>) {
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: rootView)
+        let size = CGSize(width: 520, height: max(298, host.fittingSize.height))
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = NSWindow(
+            contentRect: NSRect(origin: NSPoint(x: -2000, y: -2000), size: size),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = host
+        window.orderBack(nil)
+        host.layoutSubtreeIfNeeded()
+        return (window, host)
+    }
+
     func testAppPanelUsesFullGridWithoutExpandingSettingsRow() throws {
         func panel(_ configuration: ShelfConfiguration) -> PanelSample {
             PanelSample(configuration: configuration, appearance: .system, motion: .scale, style: TaskbarStyle())
@@ -16,12 +47,124 @@ import TaskbarCore
         XCTAssertEqual(host.fittingSize.height, height, accuracy: 0.5)
         host.frame.size = CGSize(width: 500, height: height)
         host.layoutSubtreeIfNeeded()
-        func canvas(in view: NSView) -> ShelfCanvas? {
-            if let result = view as? ShelfCanvas { return result }
-            return view.subviews.lazy.compactMap(canvas).first
-        }
-        let sample = try XCTUnwrap(canvas(in: host))
+        let sample = try XCTUnwrap(firstView(of: ShelfCanvas.self, in: host))
         XCTAssertEqual(sample.bounds.size, CGSize(width: large.width, height: large.height))
         XCTAssertLessThan(sample.convert(sample.bounds, to: host).height, height)
+    }
+
+    func testAppPanelAnimationPreviewPlaysNativeOpeningForAllVariantsAndCancelsCleanly() async throws {
+        let normalStyle = TaskbarStyle()
+        func sample(_ motion: ShelfAnimation) -> PanelSample {
+            PanelSample(configuration: ShelfConfiguration(), appearance: .dark, motion: motion, style: normalStyle)
+        }
+        let (window, hosting) = makeWindow(for: sample(.scale))
+        defer { window.orderOut(nil) }
+
+        let revealHost = try XCTUnwrap(firstView(of: ShelfRevealHost.self, in: hosting))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(revealHost.isRevealing, "Initial preview mount should not auto-play an opening animation")
+
+        func setMotion(_ motion: ShelfAnimation) {
+            hosting.rootView = sample(motion)
+            hosting.layoutSubtreeIfNeeded()
+        }
+
+        // Soft Focus (Dark) uses production ShelfRevealHost + CIFilter blur track and spring duration.
+        setMotion(.softFocus)
+        try await waitUntil("Soft Focus opening start") {
+            revealHost.canvas.layer?.animation(forKey: "shelf-reveal") != nil
+        }
+        let softGroup = try XCTUnwrap(revealHost.canvas.layer?.animation(forKey: "shelf-reveal") as? CAAnimationGroup)
+        let softTracks = try XCTUnwrap(softGroup.animations as? [CAKeyframeAnimation])
+        XCTAssertTrue(softTracks.contains { $0.keyPath == ShelfRevealHost.focusPath })
+        XCTAssertEqual(softGroup.duration, ShelfSpring.duration(closing: false), accuracy: 0.02)
+
+        // Soft Focus Fast cancels the in-flight Soft Focus and uses real playbackRate timing.
+        setMotion(.softFocusFast)
+        try await waitUntil("Soft Focus Fast opening start") {
+            guard let group = revealHost.canvas.layer?.animation(forKey: "shelf-reveal") as? CAAnimationGroup else { return false }
+            return group.duration < softGroup.duration - 0.1
+        }
+        let softFastGroup = try XCTUnwrap(revealHost.canvas.layer?.animation(forKey: "shelf-reveal") as? CAAnimationGroup)
+        XCTAssertEqual(softFastGroup.duration, ShelfSpring.duration(closing: false) / ShelfAnimation.softFocusFast.playbackRate, accuracy: 0.02)
+
+        // Scale and Scale Fast use production ShelfRevealHost spatial scale (no soft-focus blur track).
+        setMotion(.scale)
+        try await waitUntil("Scale opening start") {
+            guard let group = revealHost.canvas.layer?.animation(forKey: "shelf-reveal") as? CAAnimationGroup,
+                  let tracks = group.animations as? [CAKeyframeAnimation] else { return false }
+            return !tracks.contains { $0.keyPath == ShelfRevealHost.focusPath }
+        }
+        let scaleGroup = try XCTUnwrap(revealHost.canvas.layer?.animation(forKey: "shelf-reveal") as? CAAnimationGroup)
+        XCTAssertEqual(scaleGroup.duration, ShelfSpring.duration(closing: false), accuracy: 0.02)
+
+        setMotion(.scaleFast)
+        try await waitUntil("Scale Fast opening start") {
+            guard let group = revealHost.canvas.layer?.animation(forKey: "shelf-reveal") as? CAAnimationGroup else { return false }
+            return group.duration < scaleGroup.duration - 0.1
+        }
+        let scaleFastGroup = try XCTUnwrap(revealHost.canvas.layer?.animation(forKey: "shelf-reveal") as? CAAnimationGroup)
+        XCTAssertEqual(scaleFastGroup.duration, ShelfSpring.duration(closing: false) / ShelfAnimation.scaleFast.playbackRate, accuracy: 0.02)
+
+        // Genie and Genie Fast use production GenieLayerEffect + ShelfGenieSurface when available.
+        if GenieLayerEffect.isAvailable {
+            setMotion(.genie)
+            try await waitUntil("Genie opening start") {
+                self.firstView(of: ShelfGenieSurface.self, in: hosting) != nil && revealHost.windowWarpActive
+            }
+            setMotion(.genieFast)
+            try await waitUntil("Genie Fast opening start") {
+                self.firstView(of: ShelfGenieSurface.self, in: hosting) != nil && revealHost.windowWarpActive
+            }
+            try await waitUntil("Genie Fast settle", timeout: 2.0) {
+                !revealHost.windowWarpActive
+            }
+        }
+
+        // Switching back from Genie to Soft Focus unwraps ShelfGenieSurface and settles cleanly.
+        setMotion(.softFocus)
+        try await waitUntil("Soft Focus after Genie start") {
+            self.firstView(of: ShelfGenieSurface.self, in: hosting) == nil && revealHost.isRevealing
+        }
+        try await waitUntil("Soft Focus settle", timeout: 2.0) {
+            !revealHost.isRevealing
+        }
+        XCTAssertEqual(revealHost.canvas.layer?.opacity ?? 0, 1, accuracy: 0.001)
+        XCTAssertNil(revealHost.canvas.layer?.filters?.first { ($0 as? CIFilter)?.name == "shelfRevealFocus" })
+    }
+
+    func testAppPanelAnimationPreviewRespectsReduceMotionAndCleansUpOnDetach() async throws {
+        let normalStyle = TaskbarStyle()
+        func sample(_ motion: ShelfAnimation, reduceMotion: Bool) -> PanelRevealSample {
+            PanelRevealSample(configuration: ShelfConfiguration(), appearance: .dark,
+                              style: normalStyle, motion: motion, reduceMotion: reduceMotion)
+        }
+        let (window, hosting) = makeWindow(for: sample(.softFocus, reduceMotion: true))
+        defer { window.orderOut(nil) }
+
+        let revealHost = try XCTUnwrap(firstView(of: ShelfRevealHost.self, in: hosting))
+        hosting.rootView = sample(.genie, reduceMotion: true)
+        hosting.layoutSubtreeIfNeeded()
+
+        try await waitUntil("Reduced motion fade start") {
+            revealHost.canvas.layer?.animation(forKey: "shelf-reveal") != nil
+        }
+        XCTAssertNil(firstView(of: ShelfGenieSurface.self, in: hosting))
+        XCTAssertFalse(revealHost.windowWarpActive)
+        let group = try XCTUnwrap(revealHost.canvas.layer?.animation(forKey: "shelf-reveal") as? CAAnimationGroup)
+        let tracks = try XCTUnwrap(group.animations as? [CAKeyframeAnimation])
+        XCTAssertEqual(group.duration, 0.10, accuracy: 0.01)
+        XCTAssertTrue(tracks.contains { $0.keyPath == "opacity" })
+        XCTAssertFalse(tracks.contains { $0.keyPath == ShelfRevealHost.focusPath })
+        try await waitUntil("Reduced motion fade settle") { !revealHost.isRevealing }
+
+        // Detaching mid-animation cancels immediately and leaves no active reveal or blur filter.
+        hosting.rootView = sample(.softFocus, reduceMotion: false)
+        hosting.layoutSubtreeIfNeeded()
+        try await waitUntil("Soft Focus start before detach") { revealHost.isRevealing }
+        window.contentView = nil
+        XCTAssertFalse(revealHost.isRevealing)
+        XCTAssertFalse(revealHost.windowWarpActive)
+        XCTAssertNil(revealHost.canvas.layer?.filters?.first { ($0 as? CIFilter)?.name == "shelfRevealFocus" })
     }
 }
