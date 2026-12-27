@@ -85,7 +85,7 @@ struct DockPreferenceRow: View {
             if error != nil {
                 Button(L10n.tr("Retry")) { refresh() }
             } else if hiddenOnSide {
-                Text(current?.orientation == .left ? L10n.tr("Hidden on the left.") : L10n.tr("Hidden on the right."))
+                Text(current?.orientation == .left ? L10n.tr("Hidden on the left") : L10n.tr("Hidden on the right"))
                     .foregroundStyle(.secondary)
                 if current == .recommended && previous != nil {
                     Button(L10n.tr("Undo")) { change() }
