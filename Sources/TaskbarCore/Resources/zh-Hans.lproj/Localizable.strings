@@ -459,7 +459,8 @@
 "Lower Middle Left Sixteenth" = "偏下左侧 1/16 屏";
 "Lower Middle Right Sixteenth" = "偏下右侧 1/16 屏";
 "macOS Dock" = "macOS程序坞";
-"macOS may ask to skip the window picker for automatic previews." = "为了自动显示预览，macOS可能会询问是否允许跳过窗口选择器。";
+"If macOS asks to bypass the window picker, click Allow." = "如果macOS询问是否允许跳过窗口选择器，请点按“允许”。";
+"This lets ProperTaskbar show window previews automatically." = "这样ProperTaskbar就能自动显示窗口预览。";
 "Main display" = "主显示器";
 "Make It Yours" = "按你的习惯设置";
 "Make Larger" = "放大窗口";
@@ -564,7 +565,7 @@
 "No matching stickies" = "没有匹配的便签";
 "No per-app overrides" = "没有单独设置显示样式的应用";
 "No pinned apps" = "没有已固定的应用";
-"No recordings are saved. No audio is captured." = "不保存录屏，不采集音频。";
+"We never capture audio or save screen recordings." = "我们绝不采集音频，也绝不保存录屏。";
 "No running apps" = "没有运行中的应用";
 "No screen recordings saved or uploaded." = "不保存或上传屏幕录像。";
 "No trackpad connected" = "未连接触控板";

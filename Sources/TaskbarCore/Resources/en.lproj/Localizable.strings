@@ -459,7 +459,8 @@
 "Lower Middle Left Sixteenth" = "Lower Middle Left Sixteenth";
 "Lower Middle Right Sixteenth" = "Lower Middle Right Sixteenth";
 "macOS Dock" = "macOS Dock";
-"macOS may ask to skip the window picker for automatic previews." = "macOS may ask to skip the window picker for automatic previews.";
+"If macOS asks to bypass the window picker, click Allow." = "If macOS asks to bypass the window picker, click Allow.";
+"This lets ProperTaskbar show window previews automatically." = "This lets ProperTaskbar show window previews automatically.";
 "Main display" = "Main display";
 "Make It Yours" = "Make It Yours";
 "Make Larger" = "Make Larger";
@@ -564,7 +565,7 @@
 "No matching stickies" = "No matching stickies";
 "No per-app overrides" = "No per-app overrides";
 "No pinned apps" = "No pinned apps";
-"No recordings are saved. No audio is captured." = "No recordings are saved. No audio is captured.";
+"We never capture audio or save screen recordings." = "We never capture audio or save screen recordings.";
 "No running apps" = "No running apps";
 "No screen recordings saved or uploaded." = "No screen recordings saved or uploaded.";
 "No trackpad connected" = "No trackpad connected";

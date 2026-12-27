@@ -74,6 +74,14 @@ enum SetupPermission {
     }
 }
 
+struct PreviewPickerGuidance: View {
+    var body: some View {
+        Text(L10n.tr("If macOS asks to bypass the window picker, click Allow.")).bold()
+        Text(L10n.tr("This lets ProperTaskbar show window previews automatically."))
+        Text(L10n.tr("We never capture audio or save screen recordings.")).bold()
+    }
+}
+
 private struct GuideCard: View {
     let guide: PermissionGuide
     let permission: SetupPermission
@@ -108,7 +116,7 @@ private struct GuideCard: View {
                         if permission == .previews {
                             Text(L10n.tr("If asked, click Later to keep setting up ProperTaskbar.")).bold()
                             if #available(macOS 15, *) {
-                                Text(L10n.tr("macOS may ask to skip the window picker for automatic previews."))
+                                PreviewPickerGuidance()
                             }
                             if guide.controller.onboarding != nil {
                                 Text(L10n.tr("If ProperTaskbar quits, open it again to continue here.")).foregroundStyle(.secondary)
@@ -249,7 +257,11 @@ private struct GuideCard: View {
                         panel.orderFrontRegardless()
                     }
                 } else if anchor != nil {
-                    if let front = workspace.frontmostApplication, front.activationPolicy == .regular || NSApp.isActive {
+                    // The picker prompt can arrive before Done. Show the explanation
+                    // behind it without taking focus from the system buttons.
+                    if permission == .previews, workspace.frontmostApplication?.bundleIdentifier == "com.apple.UserNotificationCenter" {
+                        if let host, !host.isVisible { host.orderFrontRegardless() }
+                    } else if let front = workspace.frontmostApplication, front.activationPolicy == .regular || NSApp.isActive {
                         host?.orderFront(nil)
                         host = nil
                         end()
@@ -285,7 +297,9 @@ private struct GuideCard: View {
         }} ?? NSScreen.main
         guard let visible = screen?.visibleFrame else { return }
         let width = min(320, visible.width)
-        let height = min(permission == .previews ? 426 : permission.broad ? 398 : 288, visible.height)
+        let previewHeight: CGFloat
+        if #available(macOS 15, *) { previewHeight = 522 } else { previewHeight = 426 }
+        let height = min(permission == .previews ? previewHeight : permission.broad ? 398 : 288, visible.height)
         let target = rect ?? visible
         let left = target.minX - visible.minX
         let right = visible.maxX - target.maxX

@@ -120,6 +120,15 @@ private struct SetupPages: View {
                     }.scrollBounceBehavior(.basedOnSize)
                         .id(setup.page)
                 }
+                if setup.page == .permissions {
+                    VStack(spacing: 4) {
+                        if #available(macOS 15, *) {
+                            PreviewPickerGuidance()
+                        } else {
+                            Text(L10n.tr("We never capture audio or save screen recordings.")).bold()
+                        }
+                    }.multilineTextAlignment(.center).padding(.horizontal, 24)
+                }
                 footer
             }.ignoresSafeArea()
         }
@@ -140,9 +149,6 @@ private struct SetupPages: View {
                      ? L10n.tr("Switch and arrange windows, show Dock badges and use shortcuts and gestures.")
                      : L10n.tr("Optional. Preview windows in the taskbar and Window Switcher."))
                     .fixedSize(horizontal: false, vertical: true)
-                if permission == .previews {
-                    Text(L10n.tr("No recordings are saved. No audio is captured.")).bold()
-                }
                 Text(permission.pane).font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
