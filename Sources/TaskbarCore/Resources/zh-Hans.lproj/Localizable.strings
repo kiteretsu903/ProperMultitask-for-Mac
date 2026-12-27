@@ -447,6 +447,7 @@
 "Manual" = "手动";
 "Mapped actions require Rectangle." = "已分配的操作需要 Rectangle。";
 "Mapped actions require Rectangle. Switch Snap with to Automatic or Rectangle." = "已分配的操作需要 Rectangle。请将“贴靠方式”切换为“自动”或 Rectangle。";
+"Maps" = "地图";
 "Match Rectangle's bottom gap" = "同步 Rectangle 的底部边距";
 "Match Taskbar Bottom Gap…" = "同步任务栏底部边距…";
 "Maximize (Fill)" = "最大化（填充）";

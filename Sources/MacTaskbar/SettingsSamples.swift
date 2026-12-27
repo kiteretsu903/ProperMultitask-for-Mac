@@ -250,7 +250,7 @@ struct BarSample: View {
             ForEach(buttons, id: \.0.windows.first) { item, logicalWidth in
                 let merged = layout.collapsedApps.contains(item.app)
                 let compact = layout.collapsedToIcons || (merged && !settings.showMergedAppName)
-                let text = merged ? item.app : item.windows[0]
+                let text = merged ? L10n.tr(item.app) : item.windows[0]
                 BarButtonSample(style: style, item: item, title: compact ? "" : text,
                                 width: logicalWidth * scale, selected: item.windows.contains(documents))
                     .frame(width: logicalWidth * scale, height: metrics.controlHeight)

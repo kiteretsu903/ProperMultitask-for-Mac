@@ -447,6 +447,7 @@
 "Manual" = "Manual";
 "Mapped actions require Rectangle." = "Mapped actions require Rectangle.";
 "Mapped actions require Rectangle. Switch Snap with to Automatic or Rectangle." = "Mapped actions require Rectangle. Switch Snap with to Automatic or Rectangle.";
+"Maps" = "Maps";
 "Match Rectangle's bottom gap" = "Match Rectangle's bottom gap";
 "Match Taskbar Bottom Gap…" = "Match Taskbar Bottom Gap…";
 "Maximize (Fill)" = "Maximize (Fill)";
