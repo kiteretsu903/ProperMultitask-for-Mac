@@ -58,7 +58,7 @@ struct SwitcherLayout {
     init(items: [SwitcherItem], screen: CGSize, previewHeight: CGFloat) {
         let width = floor(screen.width * 0.9) - 2 * Self.margin
         let height = floor(screen.height * 0.92) - 2 * Self.margin
-        let gap: CGFloat = 12, cardGap: CGFloat = 2, line: CGFloat = 38
+        let gap: CGFloat = 12, cardGap: CGFloat = 2, windowRowGap: CGFloat = 8, line: CGFloat = 38
         let rowGap: CGFloat = 2, columnGap: CGFloat = 4
         var groups: [(range: Range<Int>, kind: Plate.Kind)] = []
         var footer: [[Plate]] = []
@@ -134,7 +134,7 @@ struct SwitcherLayout {
             let heights = rows.map { $0.map(\.frame.height).max()! }
             var totalHeight: CGFloat = 0
             let origins = rows.indices.map { r in
-                if r > 0 { totalHeight += r < windowRows ? cardGap : gap }
+                if r > 0 { totalHeight += r < windowRows ? windowRowGap : gap }
                 let top = totalHeight
                 totalHeight += heights[r]
                 return top

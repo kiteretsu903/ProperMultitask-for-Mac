@@ -554,8 +554,12 @@ private struct SwitcherSizeSample: View {
                 .background {
                     if style.usesLiquidGlass, #available(macOS 26, *) {
                         let glass = style.dark ? Glass.regular : .clear
-                        Color.clear.glassEffect(glass.tint(.white.opacity(style.dark ? 0.18 : 0.48)),
-                                                in: RoundedRectangle(cornerRadius: 9))
+                        let shape = RoundedRectangle(cornerRadius: 9)
+                        shape.fill(.white.opacity(style.dark ? 0.23 : 0.70))
+                            .overlay {
+                                Color.clear.glassEffect(glass.tint(.white.opacity(style.dark ? 0.18 : 0.48)), in: shape)
+                                    .mask(shape.strokeBorder(lineWidth: 1))
+                            }
                     } else {
                         RoundedRectangle(cornerRadius: 9).fill(.white.opacity(style.dark ? 0.28 : 0.76))
                     }
@@ -607,13 +611,12 @@ private struct SwitcherSizeSample: View {
             .frame(width: height * (folders ? 1.6 : 1.35), height: height)
             .background(Color(nsColor: .windowBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 4))
+            .shadow(color: .black.opacity(style.usesLiquidGlass ? 0.15 : 0), radius: 1.5, y: 1)
             .padding([.horizontal, .bottom], 3)
         }
         .frame(width: height * (folders ? 1.6 : 1.35) + 6)
         .background {
-            if style.usesLiquidGlass, #available(macOS 26, *) {
-                Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 7))
-            } else {
+            if !style.usesLiquidGlass {
                 RoundedRectangle(cornerRadius: 7).fill(.white.opacity(style.dark ? 0.11 : 0.42))
             }
         }

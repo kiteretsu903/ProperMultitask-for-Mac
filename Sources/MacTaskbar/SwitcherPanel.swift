@@ -61,15 +61,7 @@ private final class SwitcherThumbnail: NSView {
                     let capsule = NSView(frame:CGRect(x:x,y:y,width:badge.frame.width,height:height))
                     capsule.wantsLayer = true
                     capsule.layer!.cornerRadius = height/2
-                    if style.usesLiquidGlass, #available(macOS 26, *) {
-                        let glass = NSGlassEffectView(frame:capsule.bounds)
-                        glass.style = .clear
-                        glass.cornerRadius = height/2
-                        glass.tintColor = NSColor.black.withAlphaComponent(0.68)
-                        capsule.addSubview(glass)
-                    } else {
-                        capsule.layer!.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
-                    }
+                    capsule.layer!.backgroundColor = NSColor.black.withAlphaComponent(style.usesLiquidGlass ? 0.65 : 0.72).cgColor
                     badge.frame.origin = CGPoint(x:0,y:(height-badge.frame.height)/2)
                     capsule.addSubview(badge)
                     addSubview(capsule)
@@ -266,11 +258,14 @@ private final class SwitcherThumbnail: NSView {
                     let contour = SwitcherLayout.cardContour
                     let surface = NSView(frame:card.insetBy(dx:pad,dy:pad))
                     surface.wantsLayer = true
-                    if style.usesLiquidGlass, #available(macOS 26, *) {
-                        let glass = NSGlassEffectView(frame:surface.bounds)
-                        glass.style = .regular
-                        glass.cornerRadius = contour.effectiveRadius
-                        surface.addSubview(glass)
+                    let box = CGRect(x:inset,y:inset,width:surface.bounds.width-2*inset,
+                                     height:surface.bounds.height-contour.span-inset)
+                    if style.usesLiquidGlass {
+                        let layer = surface.layer!
+                        layer.shadowPath = contour.inset(by:inset).path(in:box)
+                        layer.shadowOpacity = dark ? 0.20 : 0.13
+                        layer.shadowRadius = 3
+                        layer.shadowOffset = CGSize(width:0,height:-1)
                     } else {
                         let fill = CAShapeLayer()
                         fill.path = contour.path(in:surface.bounds)
@@ -279,8 +274,6 @@ private final class SwitcherThumbnail: NSView {
                     }
                     document.addSubview(surface)
                     windowTitle(i,icon:icon,midY:surface.frame.minY+contour.span/2,centered:false)
-                    let box = CGRect(x:inset,y:inset,width:surface.bounds.width-2*inset,
-                                     height:surface.bounds.height-contour.span-inset)
                     let thumbnail = SwitcherThumbnail(frame:box,size:item.size,style:style,
                                                       cached:item.canPreview ? snapshots.cachedThumbnail(id) : nil,statuses:item.statuses)
                     let mask = CAShapeLayer()
@@ -408,7 +401,15 @@ private final class SwitcherThumbnail: NSView {
         if case .application = items[index].id { contour = SwitcherLayout.capsuleContour }
         else { contour = SwitcherLayout.selectionContour }
         let bounds = CGRect(origin:.zero,size:frame.size)
-        let path = contour.inset(by:0.25).path(in:bounds.insetBy(dx:0.25,dy:0.25))
+        let path: CGPath
+        if style.usesLiquidGlass {
+            let ring = CGMutablePath()
+            ring.addPath(contour.path(in:bounds))
+            ring.addPath(contour.inset(by:2).path(in:bounds.insetBy(dx:2,dy:2)))
+            path = ring
+        } else {
+            path = contour.inset(by:0.25).path(in:bounds.insetBy(dx:0.25,dy:0.25))
+        }
         if sameGroup {
             let layer = highlight.layer!
             let start = layer.presentation() ?? layer
@@ -428,15 +429,21 @@ private final class SwitcherThumbnail: NSView {
         highlight.wantsLayer = true
         let layer = highlight.layer!
         if style.usesLiquidGlass, #available(macOS 26, *) {
+            layer.cornerCurve = .continuous
+            layer.cornerRadius = contour.effectiveRadius
+            layer.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.23 : 0.70).cgColor
             let glass = NSGlassEffectView(frame:highlight.bounds)
             glass.style = dark ? .regular : .clear
             glass.cornerRadius = contour.effectiveRadius
             glass.tintColor = NSColor.white.withAlphaComponent(dark ? 0.18 : 0.48)
             glass.autoresizingMask = [.width,.height]
+            let mask = CAShapeLayer()
+            mask.path = path
+            mask.fillRule = .evenOdd
+            highlightShape = mask
+            glass.wantsLayer = true
+            glass.layer!.mask = mask
             highlight.addSubview(glass)
-            layer.shadowOpacity = dark ? 0.20 : 0.12
-            layer.shadowRadius = 5
-            layer.shadowOffset = CGSize(width:0,height:-2)
         } else {
             let shape = CAShapeLayer()
             highlightShape = shape
