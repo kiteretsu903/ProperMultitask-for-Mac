@@ -2,12 +2,21 @@ import AppKit
 import SwiftUI
 import TaskbarCore
 
+extension View {
+    @ViewBuilder func setupButton(primary: Bool = false) -> some View {
+        if #available(macOS 26, *) {
+            if primary { buttonStyle(.glassProminent) } else { buttonStyle(.glass) }
+        } else if primary { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered) }
+    }
+}
+
 @MainActor final class Onboarding: NSObject, ObservableObject, NSWindowDelegate {
     enum Page: Int, CaseIterable { case welcome, permissions, configuration, highlights }
     unowned let delegate: ApplicationDelegate
     let model: SettingsPanelModel
     let window: NSWindow
     @Published private(set) var page: Page
+    @Published var showPickerHelp = false
     private var started = false
     var hidesTaskbar: Bool { page == .welcome || page == .permissions }
 
@@ -17,7 +26,7 @@ import TaskbarCore
         model = SettingsPanelModel(settings: controller.settings, controller: controller)
         page = controller.settings.resumePermissions ? .permissions : .welcome
         let visible = NSScreen.main!.visibleFrame
-        let size = NSSize(width: min(740, visible.width - 24), height: min(560, visible.height - 80))
+        let size = NSSize(width: min(740, visible.width - 24), height: min(516, visible.height - 80))
         window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                           styleMask: [.titled,.closable,.fullSizeContentView], backing: .buffered, defer: false)
         super.init()
@@ -44,7 +53,7 @@ import TaskbarCore
 
     func move(to next: Page) {
         let wasHidden = hidesTaskbar
-        if page == .permissions { model.controller.permissionGuide.end() }
+        if page == .permissions { model.controller.permissionGuide.end(); showPickerHelp = false }
         page = next
         if next == .permissions || next == .welcome { model.settings.resumePermissions = next == .permissions }
         if next == .configuration {
@@ -95,24 +104,26 @@ private struct SetupPages: View {
                             switch setup.page {
                             case .welcome:
                                 SetupArtwork(model: model, scene: .welcome)
-                                    .frame(height: min(318, proxy.size.height * 0.57))
+                                    .frame(height: min(340, proxy.size.height * 0.65))
                                     .overlay(alignment: .bottom) {
-                                        Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 86, height: 86).offset(y: 42)
-                                    }.padding(.bottom, 40)
+                                        Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72).offset(y: 34)
+                                    }.padding(.bottom, 37)
                                 Text(L10n.tr("Welcome to ProperTaskbar")).font(.largeTitle.bold())
                                 Text(L10n.tr("A proper desktop experience for your Mac.")).font(.title3).foregroundStyle(.secondary)
                             case .permissions:
-                                SetupArtwork(model: model, scene: .windows).frame(height: min(188, proxy.size.height * 0.33))
-                                Text(L10n.tr("Permissions")).font(.largeTitle.bold())
-                                VStack(spacing: 12) {
+                                SetupArtwork(model: model, scene: .windows).frame(height: min(setup.showPickerHelp ? 166 : 233, proxy.size.height * 0.45))
+                                Text(L10n.tr("Permissions")).font(.largeTitle.bold()).padding(.vertical, setup.showPickerHelp ? 0 : 7)
+                                VStack(spacing: 17) {
                                     permissionRow(.windows)
                                     Divider()
                                     permissionRow(.previews)
                                 }.padding(.horizontal, 34)
-                                SourceCodeLink().font(.callout)
+                                if !setup.showPickerHelp {
+                                    Label(L10n.tr("Your data stays on your Mac."), systemImage: "lock").foregroundStyle(.secondary).padding(.top, 6)
+                                }
                             case .configuration:
                                 if !split { SetupArtwork(model: model, scene: .dock).frame(height: 180) }
-                                configuration.padding(.horizontal, 26).padding(.top, split ? 56 : 4)
+                                configuration.padding(.horizontal, 26).frame(minHeight: split ? proxy.size.height - 82 : 0)
                             case .highlights:
                                 Highlights(model: model).padding(.top, 34).padding(.horizontal, 24)
                             }
@@ -120,7 +131,7 @@ private struct SetupPages: View {
                     }.scrollBounceBehavior(.basedOnSize)
                         .id(setup.page)
                 }
-                if setup.page == .permissions {
+                if setup.page == .permissions && setup.showPickerHelp {
                     VStack(spacing: 4) {
                         if #available(macOS 15, *) {
                             PreviewPickerGuidance()
@@ -141,21 +152,24 @@ private struct SetupPages: View {
 
     private func permissionRow(_ permission: SetupPermission) -> some View {
         HStack(spacing: 15) {
-            Image(systemName: permission == .windows ? "macwindow.on.rectangle" : "rectangle.on.rectangle")
+            Image(systemName: permission == .windows ? "macwindow.on.rectangle" : "rectangle.inset.filled.on.rectangle")
                 .font(.title).foregroundStyle(.tint).frame(width: 34)
             VStack(alignment: .leading, spacing: 4) {
-                Text(permission.title).font(.headline)
+                HStack {
+                    Text(permission.title).font(.headline)
+                    if permission == .previews { Text(L10n.tr("Optional")).font(.caption).foregroundStyle(.secondary) }
+                }
                 Text(permission == .windows
-                     ? L10n.tr("Switch and arrange windows, show Dock badges and use shortcuts and gestures.")
-                     : L10n.tr("Optional. Preview windows in the taskbar and Window Switcher."))
+                     ? L10n.tr("Switch and organize windows across your Mac.")
+                     : L10n.tr("See live previews in the taskbar and Window Switcher."))
                     .fixedSize(horizontal: false, vertical: true)
-                Text(permission.pane).font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
             if permission.granted(model.controller) {
                 Label(L10n.tr("Enabled"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             } else {
                 Button(L10n.tr("Enable")) { model.controller.permissionGuide.begin(permission) }
+                    .setupButton().controlSize(.large)
                     .accessibilityLabel(L10n.tr("Enable") + " " + permission.title)
             }
         }
@@ -178,7 +192,7 @@ private struct SetupPages: View {
             Toggle(L10n.tr("Launch at login"), isOn: model.loginStartup).toggleStyle(.switch)
             if login.needsApproval || login.error != nil {
                 Text(login.status).font(.callout)
-                if login.needsApproval { Button(L10n.tr("Settings…")) { login.openSettings() } }
+                if login.needsApproval { Button(L10n.tr("Settings…")) { login.openSettings() }.setupButton() }
             }
         }
     }
@@ -186,13 +200,13 @@ private struct SetupPages: View {
     private var footer: some View {
         HStack {
             if let previous = Onboarding.Page(rawValue: setup.page.rawValue - 1) {
-                Button(L10n.tr("Back")) { setup.move(to: previous) }
+                Button(L10n.tr("Back")) { setup.move(to: previous) }.setupButton()
             }
             Spacer()
             Button(setup.page == .highlights ? L10n.tr("Get Started") : L10n.tr("Continue")) {
                 if let next = Onboarding.Page(rawValue: setup.page.rawValue + 1) { setup.move(to: next) }
-                else { setup.finish() }
-            }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                else { setup.finish(); model.controller.showSettings(page: .general) }
+            }.keyboardShortcut(.defaultAction).setupButton(primary: true)
         }.overlay {
             HStack(spacing: 6) {
                 ForEach(Onboarding.Page.allCases, id: \.self) { item in

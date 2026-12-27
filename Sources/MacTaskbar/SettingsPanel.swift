@@ -756,7 +756,7 @@ struct ShelfCategoryManagerData {
             HStack(spacing: 10) {
                 statusLabel(status)
                 Button(L10n.tr("Settings…"), action: action)
-                    .controlSize(.small)
+                    .setupButton().controlSize(.small)
                     .accessibilityIdentifier(id)
             }
             .fixedSize(horizontal: true, vertical: false)

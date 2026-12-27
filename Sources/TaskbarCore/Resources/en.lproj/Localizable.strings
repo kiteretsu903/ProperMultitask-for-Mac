@@ -51,6 +51,7 @@
 "Allow %@ to show your windows" = "Allow %@ to show your windows";
 "Allow Screen Recording for previews" = "Allow Screen Recording for previews";
 "Allow window gestures for %@" = "Allow window gestures for %@";
+"Allow" = "Allow";
 "Almost Maximize" = "Almost Maximize";
 "Alphabet index" = "Alphabet index";
 "Already in use by macOS or another app." = "Already in use by macOS or another app.";
@@ -146,6 +147,7 @@
 "Cannot Export Stickies" = "Cannot Export Stickies";
 "Cannot create this folder." = "Cannot create this folder.";
 "Cannot override the system shortcut." = "Cannot override the system shortcut.";
+"Can’t find it?" = "Can’t find it?";
 "Capsule width" = "Capsule width";
 "Capsules" = "Capsules";
 "Card size" = "Card size";
@@ -175,6 +177,7 @@
 "Clear search" = "Clear search";
 "Clear shortcut" = "Clear shortcut";
 "Click + at the bottom and select ProperTaskbar under Recently Requested." = "Click + at the bottom and select ProperTaskbar under Recently Requested.";
+"Click the + button." = "Click the + button.";
 "Click" = "Click";
 "Close %@" = "Close %@";
 "Close All" = "Close All";
@@ -316,6 +319,22 @@
 "Filter apps" = "Filter apps";
 "Filter stickies…" = "Filter stickies…";
 "Finance" = "Finance";
+"How your privacy is protected" = "How your privacy is protected";
+"If ProperTaskbar quits" = "If ProperTaskbar quits";
+"Next" = "Next";
+"Override System Protections" = "Override System Protections";
+"Pause" = "Pause";
+"Play" = "Play";
+"ProperTaskbar doesn’t need your photos, messages, or browsing history, and will never collect them." = "ProperTaskbar doesn’t need your photos, messages, or browsing history, and will never collect them.";
+"ProperTaskbar uses this permission to switch and arrange windows across your Mac." = "ProperTaskbar uses this permission to switch and arrange windows across your Mac.";
+"Recently Requested" = "Recently Requested";
+"Replay" = "Replay";
+"See live previews in the taskbar and Window Switcher." = "See live previews in the taskbar and Window Switcher.";
+"Select ProperTaskbar in Applications." = "Select ProperTaskbar in Applications.";
+"Select ProperTaskbar under Recently Requested." = "Select ProperTaskbar under Recently Requested.";
+"Source code on GitHub" = "Source code on GitHub";
+"Switch and organize windows across your Mac." = "Switch and organize windows across your Mac.";
+"The same permission can give apps access to personal information. macOS describes that broader access when you request it." = "The same permission can give apps access to personal information. macOS describes that broader access when you request it.";
 "Turn on ProperTaskbar. If it’s missing, click + to add it." = "Turn on ProperTaskbar. If it’s missing, click + to add it.";
 "Finder" = "Finder";
 "Finder is never quit by Quit Windowless." = "Finder is never quit by Quit Windowless.";
@@ -565,6 +584,7 @@
 "No matching stickies" = "No matching stickies";
 "No per-app overrides" = "No per-app overrides";
 "No pinned apps" = "No pinned apps";
+"Turn on ProperTaskbar." = "Turn on ProperTaskbar.";
 "We never capture audio or save screen recordings." = "We never capture audio or save screen recordings.";
 "No running apps" = "No running apps";
 "No screen recordings saved or uploaded." = "No screen recordings saved or uploaded.";
@@ -997,7 +1017,6 @@
 "Using macOS Window Tiling." = "Using macOS Window Tiling.";
 "Utilities" = "Utilities";
 "Video" = "Video";
-"Source code on GitHub (private repository)" = "Source code on GitHub (private repository)";
 "Wait for the installed application scan to finish." = "Wait for the installed application scan to finish.";
 "Waiting for desktop state" = "Waiting for desktop state";
 "We don’t need your photos, messages, or browsing history. We will never collect them." = "We don’t need your photos, messages, or browsing history. We will never collect them.";
@@ -1005,6 +1024,7 @@
 "Weather" = "Weather";
 "Welcome to ProperTaskbar" = "Welcome to ProperTaskbar";
 "When Full" = "When Full";
+"Why macOS mentions personal data" = "Why macOS mentions personal data";
 "Width" = "Width";
 "Window Gestures" = "Window Gestures";
 "Window Management" = "Window Management";

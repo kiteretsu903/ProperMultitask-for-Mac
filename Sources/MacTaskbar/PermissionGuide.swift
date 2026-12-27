@@ -5,53 +5,47 @@ import TaskbarCore
 struct SourceCodeLink: View {
     var body: some View {
         Link(destination: URL(string: "https://github.com/kiteretsu903/ProperTaskbar-for-Mac")!) {
-            Label(L10n.tr("Source code on GitHub (private repository)"), systemImage: "arrow.up.right.square")
-        }
-    }
-}
-
-private struct PrivacyDetails: View {
-    @State private var expanded = false
-    var body: some View {
-        DisclosureGroup(L10n.tr("How we use this permission"), isExpanded: $expanded) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(L10n.tr("Choose Apps limits control to the apps you select. Override System Protections allows control of your entire Mac and all apps."))
-                Text(L10n.tr("Files and accounts • App removal moves selected apps to the Trash. Stickies are saved locally and can be exported to a file you choose."))
-                Text(L10n.tr("Photos • We never access your photo library."))
-                Text(L10n.tr("Browsing • We don’t read your history or use your signed-in accounts. A window title or preview may show the current page."))
-                Text(L10n.tr("Control • ProperTaskbar manages windows in the background, reads Dock badges and responds to gestures."))
-                Text(L10n.tr("Input and windows • We use keyboard shortcuts without logging what you type. We read window titles and positions to manage windows, including those in the background."))
-            }.font(.callout).padding(.top, 6).fixedSize(horizontal: false, vertical: true)
+            Label(L10n.tr("Source code on GitHub"), systemImage: "arrow.up.right.square")
         }
     }
 }
 
 private struct PrivacyReview: View {
     let guide: PermissionGuide
+    @State private var expanded = false
+
     var body: some View {
-        VStack(spacing: 16) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Image(systemName: "checkmark.shield.fill").font(.system(size: 40)).foregroundStyle(.green)
-                    Text(L10n.tr("Your privacy comes first.")).font(.largeTitle.bold())
-                    Text(L10n.tr("ProperTaskbar needs permission to manage windows across all your apps. macOS may show warnings about access to personal data when you grant this permission."))
-                    Text(L10n.tr("We don’t need your photos, messages, or browsing history. We will never collect them.")).bold()
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label(L10n.tr("No analytics or tracking."), systemImage: "checkmark")
-                        Label(L10n.tr("No keystroke logging."), systemImage: "checkmark")
-                        Label(L10n.tr("No screen recordings saved or uploaded."), systemImage: "checkmark")
-                    }
-                    Text(L10n.tr("Your data stays on your Mac.")).bold()
-                    PrivacyDetails()
-                    SourceCodeLink()
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8)
+        VStack(alignment: .leading, spacing: 18) {
+            ViewThatFits(in: .vertical) {
+                explanation.fixedSize(horizontal: false, vertical: true)
+                ScrollView { explanation }
             }
             HStack {
-                Button(L10n.tr("Back")) { guide.end() }.keyboardShortcut(.cancelAction)
+                Button(L10n.tr("Back")) { guide.end() }.keyboardShortcut(.cancelAction).setupButton()
                 Spacer()
-                Button(L10n.tr("Continue")) { guide.request(.windows) }.keyboardShortcut(.defaultAction)
+                Button(L10n.tr("Continue")) { guide.request(.windows) }
+                    .keyboardShortcut(.defaultAction).setupButton(primary: true)
             }.controlSize(.large)
         }.padding(26)
+    }
+
+    private var explanation: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(L10n.tr("Window Management")).font(.largeTitle.bold())
+            Text(L10n.tr("ProperTaskbar uses this permission to switch and arrange windows across your Mac."))
+            Text(L10n.tr("Why macOS mentions personal data")).font(.headline).padding(.top, 6)
+            Text(L10n.tr("The same permission can give apps access to personal information. macOS describes that broader access when you request it."))
+            Text(L10n.tr("ProperTaskbar doesn’t need your photos, messages, or browsing history, and will never collect them."))
+            DisclosureGroup(L10n.tr("How your privacy is protected"), isExpanded: $expanded) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(L10n.tr("Your data stays on your Mac."))
+                    Text(L10n.tr("No analytics or tracking."))
+                    Text(L10n.tr("No keystroke logging."))
+                    Text(L10n.tr("No screen recordings saved or uploaded."))
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+            }
+            SourceCodeLink().font(.callout)
+        }.padding(5)
     }
 }
 
@@ -82,53 +76,145 @@ struct PreviewPickerGuidance: View {
     }
 }
 
+struct DemoPointer: View {
+    var body: some View {
+        Image(systemName: "cursorarrow").font(.system(size: 19, weight: .bold))
+            .foregroundStyle(.black).shadow(color: .white, radius: 1)
+            .shadow(color: .white, radius: 1).shadow(color: .black.opacity(0.3), radius: 2, y: 2)
+    }
+}
+
 private struct GuideCard: View {
     let guide: PermissionGuide
     let permission: SetupPermission
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var adding = false
+    @State private var paused = false
+    @State private var started = Date.now
+    @State private var frozen: TimeInterval = 0
+    @State private var details = false
+
+    private var steps: [String] {
+        if permission.broad {
+            return [L10n.tr("Click the + button."), L10n.tr("Select ProperTaskbar under Recently Requested."),
+                    L10n.tr("Choose Override System Protections to manage windows across all your apps.")]
+        }
+        if adding { return [L10n.tr("Click the + button."), L10n.tr("Select ProperTaskbar in Applications.")] }
+        var result = [L10n.tr("Turn on ProperTaskbar.")]
+        if permission == .previews {
+            result.append(L10n.tr("If asked, click Later to keep setting up ProperTaskbar."))
+            if #available(macOS 15, *) { result.append(L10n.tr("If macOS asks to bypass the window picker, click Allow.")) }
+        }
+        return result
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 13) {
             HStack {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 32, height: 32)
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 24, height: 24)
                 Text("ProperTaskbar").font(.headline)
                 Spacer()
                 Button { guide.end() } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).accessibilityLabel(L10n.tr("Close"))
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(permission.title).font(.title2.bold())
-                    Text(L10n.tr("Privacy & Security") + " › " + permission.pane).foregroundStyle(.secondary)
-                    if permission.broad {
-                        Text(L10n.tr("Click + at the bottom and select ProperTaskbar under Recently Requested."))
-                        Text(L10n.tr("Choose Override System Protections to manage windows across all your apps."))
-                        Text(L10n.tr("We will never collect your photos, messages, or browsing history.")).bold()
-                        PrivacyDetails()
-                    } else {
-                        HStack {
-                            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 26, height: 26)
-                            Text("ProperTaskbar")
-                            Spacer()
-                            Capsule().fill(.secondary.opacity(0.35)).frame(width: 34, height: 20)
-                                .overlay(alignment: .leading) { Circle().fill(.white).padding(2) }
-                        }.padding(10).background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
-                            .accessibilityHidden(true)
-                        Text(L10n.tr("Turn on ProperTaskbar. If it’s missing, click + to add it."))
-                        if permission == .previews {
-                            Text(L10n.tr("If asked, click Later to keep setting up ProperTaskbar.")).bold()
-                            if #available(macOS 15, *) {
-                                PreviewPickerGuidance()
-                            }
-                            if guide.controller.onboarding != nil {
-                                Text(L10n.tr("If ProperTaskbar quits, open it again to continue here.")).foregroundStyle(.secondary)
-                            }
+            Text(permission.title).font(.title2.bold())
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: paused || reduceMotion)) { clock in
+                let elapsed = paused || reduceMotion ? frozen : max(0, clock.date.timeIntervalSince(started))
+                let phase = elapsed.truncatingRemainder(dividingBy: 3.8)
+                let index = Int((elapsed / 3.8).rounded(.down)) % steps.count
+                VStack(alignment: .leading, spacing: 11) {
+                    scene(index, phase: reduceMotion ? 1.4 : phase)
+                        .frame(height: 114)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 13))
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                    ZStack(alignment: .topLeading) {
+                        ForEach(steps.indices, id: \.self) { i in
+                            Text(steps[i]).opacity(i == index ? 1 : 0).accessibilityHidden(i != index)
                         }
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 3)
+                    }.fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Button(permission == .previews ? L10n.tr("Done") : L10n.tr("Back")) {
-                guide.end()
-            }.keyboardShortcut(.cancelAction)
-        }.padding(20)
+            HStack {
+                if !permission.broad {
+                    Button(adding ? L10n.tr("Back") : L10n.tr("Can’t find it?")) {
+                        adding.toggle(); frozen = 0; started = .now
+                    }.buttonStyle(.link)
+                }
+                Spacer()
+                if reduceMotion {
+                    Button(L10n.tr("Next")) { frozen = Double((Int((frozen / 3.8).rounded()) + 1) % steps.count) * 3.8; paused = true }.disabled(steps.count == 1)
+                } else {
+                    Button {
+                        if paused { started = Date.now.addingTimeInterval(-frozen) }
+                        else { frozen = Date.now.timeIntervalSince(started) }
+                        paused.toggle()
+                    } label: { Image(systemName: paused ? "play.fill" : "pause.fill") }
+                    .accessibilityLabel(paused ? L10n.tr("Play") : L10n.tr("Pause"))
+                    Button { started = .now; frozen = 0; paused = false } label: { Image(systemName: "arrow.counterclockwise") }
+                        .accessibilityLabel(L10n.tr("Replay"))
+                }
+            }.buttonStyle(.plain).foregroundStyle(.secondary)
+            if permission.broad || permission == .previews {
+                DisclosureGroup(permission.broad ? L10n.tr("Why macOS mentions personal data") : L10n.tr("If ProperTaskbar quits"), isExpanded: $details) {
+                    Text(permission.broad
+                         ? L10n.tr("The same permission can give apps access to personal information. macOS describes that broader access when you request it.")
+                         : L10n.tr("If ProperTaskbar quits, open it again to continue here."))
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if permission == .previews {
+                HStack {
+                    Spacer()
+                    Button(L10n.tr("Done")) { guide.end() }.keyboardShortcut(.cancelAction).setupButton()
+                }
+            }
+        }.padding(20).frame(width: 320)
+    }
+
+    private func scene(_ step: Int, phase: Double) -> some View {
+        let list = adding || permission.broad
+        let toggle = !list && step == 0
+        let pressed = phase >= 1.55 && !reduceMotion
+        let progress = min(1, max(0, (phase - 0.35) / 1.0))
+        let travel = CGFloat(progress * progress * (3 - 2 * progress))
+        let plus = list && step == 0
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(list && step == 1 ? (adding ? L10n.tr("Applications") : L10n.tr("Recently Requested")) : permission.pane)
+                .font(.caption.bold()).foregroundStyle(.secondary)
+            HStack {
+                if list && step == 2 {
+                    Text(L10n.tr("Override System Protections")).font(.callout.weight(.medium))
+                } else if !list && step > 0 {
+                    Text(step == 1 ? L10n.tr("Later") : L10n.tr("Allow")).font(.headline)
+                } else if plus {
+                    Image(systemName: "app.dashed").font(.title2)
+                    Capsule().fill(.secondary.opacity(0.3)).frame(width: 92, height: 6)
+                } else {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 22, height: 22)
+                    Text("ProperTaskbar").font(.callout)
+                }
+                Spacer()
+                if toggle {
+                    Capsule().fill(pressed ? Color.accentColor : .secondary.opacity(0.34))
+                        .frame(width: 34, height: 20)
+                        .overlay { Circle().fill(.white).padding(2).offset(x: pressed ? 7 : -7) }
+                        .animation(.easeOut(duration: 0.18), value: pressed)
+                }
+            }.padding(8).background(!plus && !toggle && travel == 1 ? Color.accentColor.opacity(0.18) : .primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(alignment: toggle ? .trailing : .leading) {
+                    if !plus { pointer(travel, phase).padding(toggle ? .trailing : .leading, toggle ? 9 : 34) }
+                }
+            if plus {
+                HStack { Image(systemName: "plus"); Divider(); Image(systemName: "minus") }.frame(height: 14)
+                    .overlay(alignment: .leading) { pointer(travel, phase) }
+            }
+        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func pointer(_ travel: CGFloat, _ phase: Double) -> some View {
+        DemoPointer().scaleEffect(!reduceMotion && phase > 1.45 && phase < 1.66 ? 0.82 : 1)
+            .offset(x: 6 + (1 - travel) * 68 * (adding || permission.broad ? 1 : -1), y: 7 - (1 - travel) * 30)
+            .opacity(reduceMotion ? 1 : min(1, max(0, (3.45 - phase) * 4)))
     }
 }
 
@@ -149,6 +235,7 @@ private struct GuideCard: View {
         if hud != nil { end() }
         session?.cancel()
         session = nil
+        controller.onboarding?.showPickerHelp = permission == .previews && !permission.granted(controller)
         host = controller.onboarding?.window ?? controller.settingsWindow?.window
         if host?.isVisible == false { host = nil }
         if permission.granted(controller) {
@@ -158,13 +245,13 @@ private struct GuideCard: View {
             return
         }
         if permission.broad {
-            let size = NSSize(width: 528, height: min(540, (NSScreen.main?.visibleFrame.height ?? 600) - 50))
+            let size = NSSize(width: 496, height: (NSScreen.main?.visibleFrame.height ?? 600) - 56)
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled,.closable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.delegate = self
-            window.title = permission.title
-            window.contentViewController = NSHostingController(rootView: PrivacyReview(guide: self).frame(width: size.width, height: size.height))
-            window.setContentSize(size)
+            window.title = "ProperTaskbar"
+            window.contentViewController = NSHostingController(rootView: PrivacyReview(guide: self).frame(width: size.width).frame(maxHeight: size.height))
+            window.setContentSize(window.contentView!.fittingSize)
             window.center()
             review = window
             host?.orderOut(nil)
@@ -196,7 +283,7 @@ private struct GuideCard: View {
                 Color.clear.glassEffect(.regular, in: shape)
             } else { shape.fill(.regularMaterial) }
         }.clipShape(shape))
-        view.sizingOptions = []
+        view.sizingOptions = [.intrinsicContentSize]
         panel.contentView = view
         hud = panel
         session = Task {
@@ -250,8 +337,9 @@ private struct GuideCard: View {
                         }
                         previousSheet = hasSheet
                     } else if permission.granted(controller) { end(); return }
-                    if anchor != rect {
-                        place(panel, beside: rect, permission: permission)
+                    let height = ceil(view.intrinsicContentSize.height)
+                    if anchor != rect || panel.frame.height != height {
+                        place(panel, beside: rect, height: height)
                         anchor = rect
                     }
                     if !panel.isVisible {
@@ -292,16 +380,14 @@ private struct GuideCard: View {
         return largest.map { ($0, count > 1) }
     }
 
-    private func place(_ panel: NSPanel, beside rect: CGRect?, permission: SetupPermission) {
+    private func place(_ panel: NSPanel, beside rect: CGRect?, height: CGFloat) {
         let screen = rect.flatMap { r in NSScreen.screens.max { a, b in
             let x = a.frame.intersection(r), y = b.frame.intersection(r)
             return x.width * x.height < y.width * y.height
         }} ?? NSScreen.main
         guard let visible = screen?.visibleFrame else { return }
         let width = min(320, visible.width)
-        let previewHeight: CGFloat
-        if #available(macOS 15, *) { previewHeight = 522 } else { previewHeight = 426 }
-        let height = min(permission == .previews ? previewHeight : permission.broad ? 398 : 288, visible.height)
+        let height = min(height, visible.height)
         let target = rect ?? visible
         let left = target.minX - visible.minX
         let right = visible.maxX - target.maxX

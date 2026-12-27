@@ -26,6 +26,10 @@ private struct SampleDesktop: View {
 }
 
 struct FinderSample: View {
+    private var radius: CGFloat {
+        if #available(macOS 26, *) { return height * 0.074 }
+        return height * 0.045
+    }
     let height: CGFloat
     var body: some View {
         VStack(spacing: 0) {
@@ -52,8 +56,8 @@ struct FinderSample: View {
                 .font(.system(size: height * 0.048))
                 .frame(width: height * 0.30).frame(maxHeight: .infinity, alignment: .top)
                 .padding(.top, height * 0.08).background(.primary.opacity(0.04))
-                Grid(horizontalSpacing: height * 0.075, verticalSpacing: height * 0.083) {
-                    ForEach(0..<3) { _ in
+                Grid(horizontalSpacing: height * 0.075, verticalSpacing: height * 0.14) {
+                    ForEach(0..<2) { _ in
                         GridRow {
                             ForEach(0..<3) { _ in
                                 VStack(spacing: height * 0.025) {
@@ -69,6 +73,7 @@ struct FinderSample: View {
         }
         .frame(width: (height * 1.25).rounded(), height: height)
         .background(Color(nsColor: .windowBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 }
 
