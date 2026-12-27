@@ -167,7 +167,7 @@ struct ShelfCategoryManagerData {
         Binding(
             get: { self.controller.rectangle.layoutHelperUrlEnabled },
             set: { value in
-                self.controller.rectangle.setLayoutHelperUrlEnabled(value, controller: self.controller)
+                self.controller.rectangle.setLayoutHelperUrlEnabled(value, enableMaster: false, controller: self.controller)
                 self.refresh()
             }
         )

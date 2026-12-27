@@ -92,7 +92,6 @@
 "Apps in selected category" = "Apps in selected category";
 "Apps in “%@” will move to Other." = "Apps in “%@” will move to Other.";
 "Arrange Categories…" = "Arrange Categories…";
-"Arrange windows with a three-finger swipe. Works with Rectangle." = "Arrange windows with a three-finger swipe. Works with Rectangle.";
 "Arrangement not saved" = "Arrangement not saved";
 "Arrangement not saved: %@" = "Arrangement not saved: %@";
 "Attention needed" = "Attention needed";
@@ -319,14 +318,10 @@
 "Filter apps" = "Filter apps";
 "Filter stickies…" = "Filter stickies…";
 "Finance" = "Finance";
-"How your privacy is protected" = "How your privacy is protected";
-"If ProperTaskbar quits" = "If ProperTaskbar quits";
 "Next" = "Next";
 "Override System Protections" = "Override System Protections";
 "Pause" = "Pause";
 "Play" = "Play";
-"ProperTaskbar doesn’t need your photos, messages, or browsing history, and will never collect them." = "ProperTaskbar doesn’t need your photos, messages, or browsing history, and will never collect them.";
-"ProperTaskbar uses this permission to switch and arrange windows across your Mac." = "ProperTaskbar uses this permission to switch and arrange windows across your Mac.";
 "Recently Requested" = "Recently Requested";
 "Replay" = "Replay";
 "See live previews in the taskbar and Window Switcher." = "See live previews in the taskbar and Window Switcher.";
@@ -334,7 +329,6 @@
 "Select ProperTaskbar under Recently Requested." = "Select ProperTaskbar under Recently Requested.";
 "Source code on GitHub" = "Source code on GitHub";
 "Switch and organize windows across your Mac." = "Switch and organize windows across your Mac.";
-"The same permission can give apps access to personal information. macOS describes that broader access when you request it." = "The same permission can give apps access to personal information. macOS describes that broader access when you request it.";
 "Turn on ProperTaskbar. If it’s missing, click + to add it." = "Turn on ProperTaskbar. If it’s missing, click + to add it.";
 "Finder" = "Finder";
 "Finder is never quit by Quit Windowless." = "Finder is never quit by Quit Windowless.";
@@ -417,7 +411,6 @@
 "How we use this permission" = "How we use this permission";
 "Icon Only" = "Icon Only";
 "Icons fill capsule height" = "Icons fill capsule height";
-"If ProperTaskbar quits, open it again to continue here." = "If ProperTaskbar quits, open it again to continue here.";
 "Ignore" = "Ignore";
 "Ignore %@" = "Ignore %@";
 "Ignore All" = "Ignore All";
@@ -566,8 +559,6 @@
 "Next Window" = "Next Window";
 "Nine-grid" = "Nine-grid";
 "Ninths" = "Ninths";
-"No analytics or tracking." = "No analytics or tracking.";
-"No keystroke logging." = "No keystroke logging.";
 "No Open Windows" = "No Open Windows";
 "No Preview" = "No Preview";
 "No analytics, tracking, or telemetry. Keystrokes, window contents, and screen captures are never logged or uploaded." = "No analytics, tracking, or telemetry. Keystrokes, window contents, and screen captures are never logged or uploaded.";
@@ -587,7 +578,6 @@
 "Turn on ProperTaskbar." = "Turn on ProperTaskbar.";
 "We never capture audio or save screen recordings." = "We never capture audio or save screen recordings.";
 "No running apps" = "No running apps";
-"No screen recordings saved or uploaded." = "No screen recordings saved or uploaded.";
 "No trackpad connected" = "No trackpad connected";
 "No trackpad found." = "No trackpad found.";
 "None" = "None";
@@ -1019,7 +1009,9 @@
 "Video" = "Video";
 "Wait for the installed application scan to finish." = "Wait for the installed application scan to finish.";
 "Waiting for desktop state" = "Waiting for desktop state";
-"We don’t need your photos, messages, or browsing history. We will never collect them." = "We don’t need your photos, messages, or browsing history. We will never collect them.";
+"macOS describes everything this permission allows. ProperTaskbar uses it to manage windows and show Dock badges." = "macOS describes everything this permission allows. ProperTaskbar uses it to manage windows and show Dock badges.";
+"We don’t need your photos, messages, or browsing history. We’ll never collect them." = "We don’t need your photos, messages, or browsing history. We’ll never collect them.";
+"We don’t track you, collect analytics, or log keystrokes. We never save or upload screen recordings. Your data stays on your Mac." = "We don’t track you, collect analytics, or log keystrokes. We never save or upload screen recordings. Your data stays on your Mac.";
 "We will never collect your photos, messages, or browsing history." = "We will never collect your photos, messages, or browsing history.";
 "Weather" = "Weather";
 "Welcome to ProperTaskbar" = "Welcome to ProperTaskbar";
@@ -1041,7 +1033,6 @@
 "Windows to show" = "Windows to show";
 "With Windows" = "With Windows";
 "Yellow" = "Yellow";
-"Your data stays on your Mac." = "Your data stays on your Mac.";
 "Your existing settings are preserved and restored when you turn off App Panel only mode." = "Your existing settings are preserved and restored when you turn off App Panel only mode.";
 "Your existing stickies file could not be read, so Merge is unavailable. Replace All overwrites that file with the imported stickies." = "Your existing stickies file could not be read, so Merge is unavailable. Replace All overwrites that file with the imported stickies.";
 "Your privacy comes first." = "Your privacy comes first.";
@@ -1074,4 +1065,18 @@
 "Hover to try the show and hide delays." = "Hover to try the show and hide delays.";
 "Weekend trip" = "Weekend trip";
 "Weekend trip\n\n09:30  Coffee at the station\n10:15  Train to the coast\n\nPack a jacket and the camera." = "Weekend trip\n\n09:30  Coffee at the station\n10:15  Train to the coast\n\nPack a jacket and the camera.";
-"If asked, click Later to keep setting up ProperTaskbar." = "If asked, click Later to keep setting up ProperTaskbar.";
+"If asked, click Later to keep ProperTaskbar open." = "If asked, click Later to keep ProperTaskbar open.";
+"Choose Apps" = "Choose Apps";
+"Quit & Reopen" = "Quit & Reopen";
+"Resume autoplay" = "Resume autoplay";
+"Open System Settings" = "Open System Settings";
+"ProperTaskbar needs permission to switch and arrange windows across your Mac." = "ProperTaskbar needs permission to switch and arrange windows across your Mac.";
+"macOS describes everything this permission allows, including access to personal data." = "macOS describes everything this permission allows, including access to personal data.";
+"Your data stays on your Mac." = "Your data stays on your Mac.";
+"Point at a window and swipe with three fingers." = "Point at a window and swipe with three fingers.";
+"Point at a window and swipe with four fingers." = "Point at a window and swipe with four fingers.";
+"Rectangle’s Layout Helper" = "Rectangle’s Layout Helper";
+"Rectangle Compatibility" = "Rectangle Compatibility";
+"Keep snapped windows above the taskbar." = "Keep snapped windows above the taskbar.";
+"Open Apps to find and launch your apps." = "Open Apps to find and launch your apps.";
+"Maximize" = "Maximize";

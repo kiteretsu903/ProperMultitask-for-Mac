@@ -63,6 +63,16 @@ import TaskbarCore
         guard let state = layoutHelperRestartState else { return false }
         return state.token == processToken && running != nil
     }
+    static func supportsLayoutHelper(version: String) -> Bool {
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        return (2...3).contains(parts.count) && parts.allSatisfy { $0.allSatisfy(\.isNumber) && UInt($0) != nil }
+            && version.compare("2.0.7", options: .numeric) != .orderedAscending
+    }
+    var supportsLayoutHelper: Bool {
+        guard let url = running?.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: RectanglePreferences.domain),
+              let version = Bundle(url: url)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return false }
+        return Self.supportsLayoutHelper(version: version)
+    }
     var layoutHelperCanToggle: Bool { allowed && installed && !restarting && !settling }
     var layoutHelperErrorMessage: String { layoutHelperError.isEmpty ? processError : layoutHelperError }
     var needsRestart: Bool { gapNeedsRestart || layoutHelperNeedsRestart }
@@ -189,7 +199,7 @@ import TaskbarCore
         do {
             let status = try prefs.readLayoutHelperStatus()
             var restartState = try journal.load()
-            if let saved = restartState, saved.token != liveToken || status.urlEnabled == saved.baseline {
+            if let saved = restartState, saved.token != liveToken || status == saved.baseline {
                 restartState = nil
                 try journal.save(nil)
             }
@@ -261,8 +271,8 @@ import TaskbarCore
             }
         }
     }
-    func setLayoutHelperUrlEnabled(_ enabled: Bool, controller: TaskbarController) {
-        guard allowed, !stopped, !restarting, !settling, installed else { return }
+    func setLayoutHelperUrlEnabled(_ enabled: Bool, enableMaster: Bool, controller: TaskbarController) {
+        guard allowed, !stopped, !restarting, !settling, supportsLayoutHelper else { return }
         layoutHelperError = ""
         processError = ""
         layoutHelperDeferredRestart = nil
@@ -281,22 +291,23 @@ import TaskbarCore
                 let before = try prefs.readLayoutHelperStatus()
                 var existing = try journal.load()
                 if existing?.token != liveToken { existing = nil }
-                let baseline = existing?.baseline ?? before.urlEnabled
-                if let liveToken, baseline != enabled {
+                let baseline = existing?.baseline ?? before
+                let target = RectangleLayoutHelperStatus(masterEnabled: enableMaster || before.masterEnabled, urlEnabled: enabled)
+                if let liveToken, baseline != target {
                     let pending = RectangleLayoutHelperRestartState(token: liveToken, baseline: baseline)
                     try journal.save(pending)
                     activeRestart = pending
                 } else {
                     activeRestart = existing
                 }
-                try prefs.writeLayoutHelperUrl(enabled)
+                try prefs.writeLayoutHelperUrl(enabled, enableMaster: enableMaster)
                 let after = try prefs.readLayoutHelperStatus()
                 confirmedStatus = after
-                if after.urlEnabled == baseline || liveToken == nil {
+                if after == baseline || liveToken == nil {
                     activeRestart = nil
                     try journal.save(nil)
                 }
-                if after.urlEnabled != enabled {
+                if after != target {
                     errorMessage = L10n.tr("Rectangle's Layout Helper setting could not be confirmed. Try again.")
                 }
             } catch {

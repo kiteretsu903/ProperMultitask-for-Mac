@@ -7,11 +7,14 @@ enum ShelfDesktopMode: String { case unknown, normal, showDesktop, missionContro
 struct ShelfGestureSystemSettings: Equatable {
     var occupiedSwipeFingers: Set<Int> = []
 
-    static func read(sync: Bool = true) -> Self {
-        Self(occupiedSwipeFingers: readOccupiedSwipeFingers(sync: sync))
+    var hasTrackpad = false
+
+    @MainActor var availableSwipeFingers: Int? {
+        guard hasTrackpad, !occupiedSwipeFingers.isSuperset(of: [3, 4]) else { return nil }
+        return WindowGlobalGesture.smartDefaultFingers(occupied: occupiedSwipeFingers)
     }
 
-    private static func readOccupiedSwipeFingers(sync: Bool) -> Set<Int> {
+    static func read(sync: Bool = true) -> Self {
         let keys = [
             ("TrackpadThreeFingerHorizSwipeGesture", 3),
             ("TrackpadThreeFingerVertSwipeGesture", 3),
@@ -19,7 +22,7 @@ struct ShelfGestureSystemSettings: Equatable {
             ("TrackpadFourFingerHorizSwipeGesture", 4),
             ("TrackpadFourFingerVertSwipeGesture", 4),
         ]
-        var result = Set<Int>()
+        var result = Self()
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("AppleMultitouchDevice"), &iterator) == KERN_SUCCESS else {
             return result
@@ -34,6 +37,7 @@ struct ShelfGestureSystemSettings: Equatable {
             guard fourFinger || threeFingerDrag || multitouchPrefs != nil else {
                 continue
             }
+            result.hasTrackpad = true
             let effective = multitouchPrefs as? [String: Any]
             var fallbackDomain: CFString?
             if let builtIn = (IORegistryEntryCreateCFProperty(device, "MT Built-In" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber)?.boolValue {
@@ -47,14 +51,14 @@ struct ShelfGestureSystemSettings: Equatable {
             }
             for (key, fingers) in keys {
                 if let effectiveValue = effective?[key] as? NSNumber {
-                    if effectiveValue.intValue > 0 { result.insert(fingers) }
+                    if effectiveValue.intValue > 0 { result.occupiedSwipeFingers.insert(fingers) }
                     continue
                 }
                 if let fallbackDomain {
                     let value = CFPreferencesCopyValue(key as CFString, fallbackDomain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
                         ?? CFPreferencesCopyValue(key as CFString, fallbackDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
                     if ((value as? NSNumber)?.intValue ?? 0) > 0 {
-                        result.insert(fingers)
+                        result.occupiedSwipeFingers.insert(fingers)
                     }
                 }
             }

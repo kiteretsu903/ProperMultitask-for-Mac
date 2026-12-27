@@ -1,7 +1,7 @@
 import Foundation
 import CoreFoundation
 
-public struct RectangleLayoutHelperStatus: Equatable, Sendable {
+public struct RectangleLayoutHelperStatus: Codable, Equatable, Sendable {
     public var masterEnabled: Bool
     public var urlEnabled: Bool
     public init(masterEnabled: Bool = false, urlEnabled: Bool = false) {
@@ -12,8 +12,8 @@ public struct RectangleLayoutHelperStatus: Equatable, Sendable {
 
 public struct RectangleLayoutHelperRestartState: Codable, Equatable, Sendable {
     public var token: String
-    public var baseline: Bool
-    public init(token: String, baseline: Bool) {
+    public var baseline: RectangleLayoutHelperStatus
+    public init(token: String, baseline: RectangleLayoutHelperStatus) {
         self.token = token
         self.baseline = baseline
     }
@@ -87,7 +87,11 @@ public struct RectanglePreferences: RectangleGapPreferences, Sendable {
         let urlEnabled = (urlRaw as? NSNumber)?.boolValue == true
         return RectangleLayoutHelperStatus(masterEnabled: masterEnabled, urlEnabled: urlEnabled)
     }
-    public func writeLayoutHelperUrl(_ enabled: Bool) throws {
+    public func writeLayoutHelperUrl(_ enabled: Bool, enableMaster: Bool) throws {
+        if enableMaster {
+            CFPreferencesSetValue(Self.layoutHelperKey as CFString, 1 as NSNumber,
+                                  domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        }
         let value: CFPropertyList? = enabled ? kCFBooleanTrue : nil
         CFPreferencesSetValue(
             Self.layoutHelperUrlKey as CFString,

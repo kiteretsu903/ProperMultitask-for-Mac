@@ -92,7 +92,6 @@
 "Apps in selected category" = "所选分类中的应用";
 "Apps in “%@” will move to Other." = "“%@”中的应用将移至“其他”。";
 "Arrange Categories…" = "排列分类…";
-"Arrange windows with a three-finger swipe. Works with Rectangle." = "三指轻扫即可排列窗口，支持Rectangle。";
 "Arrangement not saved" = "未能保存排列布局";
 "Arrangement not saved: %@" = "未能保存排列布局：%@";
 "Attention needed" = "需要处理";
@@ -319,14 +318,10 @@
 "Filter apps" = "筛选应用";
 "Filter stickies…" = "筛选便签…";
 "Finance" = "财务";
-"How your privacy is protected" = "我们如何保护你的隐私";
-"If ProperTaskbar quits" = "如果ProperTaskbar退出";
 "Next" = "下一步";
 "Override System Protections" = "覆盖系统保护";
 "Pause" = "暂停";
 "Play" = "播放";
-"ProperTaskbar doesn’t need your photos, messages, or browsing history, and will never collect them." = "ProperTaskbar无需使用你的照片、信息或浏览历史记录，也绝不会收集这些内容。";
-"ProperTaskbar uses this permission to switch and arrange windows across your Mac." = "ProperTaskbar使用此权限切换和排列Mac上的窗口。";
 "Recently Requested" = "最近请求";
 "Replay" = "重新播放";
 "See live previews in the taskbar and Window Switcher." = "在任务栏和窗口切换器中查看实时预览。";
@@ -334,7 +329,6 @@
 "Select ProperTaskbar under Recently Requested." = "在最近请求的应用中选择ProperTaskbar。";
 "Source code on GitHub" = "在GitHub上查看源代码";
 "Switch and organize windows across your Mac." = "切换和整理Mac上的窗口。";
-"The same permission can give apps access to personal information. macOS describes that broader access when you request it." = "这项权限也能让应用访问个人信息。申请时，macOS会说明这项权限所涵盖的访问范围。";
 "Turn on ProperTaskbar. If it’s missing, click + to add it." = "打开ProperTaskbar旁的开关。如果列表中没有它，点按“+”添加。";
 "Finder" = "访达";
 "Finder is never quit by Quit Windowless." = "“退出无窗口应用”不会退出访达。";
@@ -417,7 +411,6 @@
 "How we use this permission" = "我们如何使用此权限";
 "Icon Only" = "仅显示图标";
 "Icons fill capsule height" = "图标填满胶囊高度";
-"If ProperTaskbar quits, open it again to continue here." = "如果ProperTaskbar退出，重新打开即可从这里继续。";
 "Ignore" = "忽略";
 "Ignore %@" = "忽略 %@";
 "Ignore All" = "全部忽略";
@@ -566,8 +559,6 @@
 "Next Window" = "下一个窗口";
 "Nine-grid" = "九宫格";
 "Ninths" = "九分屏";
-"No analytics or tracking." = "不做数据分析或跟踪。";
-"No keystroke logging." = "不记录按键。";
 "No Open Windows" = "无打开窗口";
 "No Preview" = "无预览";
 "No analytics, tracking, or telemetry. Keystrokes, window contents, and screen captures are never logged or uploaded." = "无任何分析、追踪或遥测。按键输入、窗口内容与屏幕截图绝不会被记录或上传。";
@@ -587,7 +578,6 @@
 "Turn on ProperTaskbar." = "打开ProperTaskbar开关。";
 "We never capture audio or save screen recordings." = "我们绝不采集音频，也绝不保存录屏。";
 "No running apps" = "没有运行中的应用";
-"No screen recordings saved or uploaded." = "不保存或上传屏幕录像。";
 "No trackpad connected" = "未连接触控板";
 "No trackpad found." = "未找到触控板。";
 "None" = "无";
@@ -1019,7 +1009,9 @@
 "Video" = "视频";
 "Wait for the installed application scan to finish." = "请等待已安装应用的扫描完成。";
 "Waiting for desktop state" = "正在等待桌面状态";
-"We don’t need your photos, messages, or browsing history. We will never collect them." = "我们不需要你的照片、信息或浏览历史，也永远不会收集这些数据。";
+"macOS describes everything this permission allows. ProperTaskbar uses it to manage windows and show Dock badges." = "macOS会说明这项权限允许的所有操作。ProperTaskbar用它管理窗口和显示程序坞角标。";
+"We don’t need your photos, messages, or browsing history. We’ll never collect them." = "我们不需要你的照片、信息或浏览历史，也永远不会收集这些数据。";
+"We don’t track you, collect analytics, or log keystrokes. We never save or upload screen recordings. Your data stays on your Mac." = "我们不跟踪你，不收集使用统计数据，也不记录按键。我们从不保存或上传录屏。你的数据留在你的Mac上。";
 "We will never collect your photos, messages, or browsing history." = "我们绝不会收集你的照片、信息或浏览历史记录。";
 "Weather" = "天气";
 "Welcome to ProperTaskbar" = "欢迎使用ProperTaskbar";
@@ -1041,7 +1033,6 @@
 "Windows to show" = "窗口范围";
 "With Windows" = "有打开窗口";
 "Yellow" = "黄色";
-"Your data stays on your Mac." = "你的数据只留在你的Mac上。";
 "Your existing settings are preserved and restored when you turn off App Panel only mode." = "您现有的设置将会保留，关闭仅应用面板模式后自动恢复。";
 "Your existing stickies file could not be read, so Merge is unavailable. Replace All overwrites that file with the imported stickies." = "无法读取现有便签文件，因此“合并”不可用。选择“全部替换”将用导入的便签覆盖原文件。";
 "Your privacy comes first." = "你的隐私最重要。";
@@ -1074,4 +1065,18 @@
 "Hover to try the show and hide delays." = "悬停试试显示和隐藏延迟。";
 "Weekend trip" = "周末出游";
 "Weekend trip\n\n09:30  Coffee at the station\n10:15  Train to the coast\n\nPack a jacket and the camera." = "周末出游\n\n09:30  在车站喝咖啡\n10:15  坐火车去海边\n\n记得带外套和相机。";
-"If asked, click Later to keep setting up ProperTaskbar." = "如果出现提示，点按“稍后”即可继续设置ProperTaskbar。";
+"If asked, click Later to keep ProperTaskbar open." = "如果出现提示，点按“稍后”让ProperTaskbar保持运行。";
+"Choose Apps" = "选取App";
+"Quit & Reopen" = "退出并重新打开";
+"Resume autoplay" = "恢复自动播放";
+"Open System Settings" = "打开系统设置";
+"ProperTaskbar needs permission to switch and arrange windows across your Mac." = "ProperTaskbar需要此权限才能在Mac上切换和排列各个应用的窗口。";
+"macOS describes everything this permission allows, including access to personal data." = "macOS会说明这项权限允许的所有操作，包括访问个人数据。";
+"Your data stays on your Mac." = "你的数据只留在你的Mac上。";
+"Point at a window and swipe with three fingers." = "将指针移到窗口上，用三指轻扫。";
+"Point at a window and swipe with four fingers." = "将指针移到窗口上，用四指轻扫。";
+"Rectangle’s Layout Helper" = "Rectangle的布局助手";
+"Rectangle Compatibility" = "兼容Rectangle";
+"Keep snapped windows above the taskbar." = "让贴边排列的窗口避开任务栏。";
+"Open Apps to find and launch your apps." = "打开“应用”面板，查找和启动应用。";
+"Maximize" = "最大化";

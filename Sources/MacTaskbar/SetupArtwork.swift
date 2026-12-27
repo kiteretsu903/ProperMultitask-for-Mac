@@ -12,11 +12,34 @@ private struct BlueField: View {
     }
 }
 
+struct ArrangementSample: View {
+
+    var body: some View {
+        BlueField()
+            .keyframeAnimator(initialValue: CGFloat(0), repeating: true) { field, amount in
+                field.overlay {
+                    ForEach([false, true], id: \.self) { pictures in
+                        let direction: CGFloat = pictures ? 1 : -1
+                        FinderSample(height: 116, layout: pictures ? .pictures : .documents)
+                            .shadow(color: .black.opacity(0.22), radius: 8, y: 5)
+                            .offset(x: direction * (32 + 74 * amount), y: direction * 10 * (1 - amount))
+                    }
+                }
+            } keyframes: { _ in
+                LinearKeyframe(0, duration: 1.25)
+                CubicKeyframe(1, duration: 1.15, startVelocity: 0, endVelocity: 0)
+                LinearKeyframe(1, duration: 2.55)
+                CubicKeyframe(0, duration: 1.15, startVelocity: 0, endVelocity: 0)
+                LinearKeyframe(0, duration: 0.4)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
 struct SetupArtwork: View {
     enum Scene { case welcome, windows, dock }
     @ObservedObject var model: SettingsPanelModel
     let scene: Scene
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var panel = false
     @State private var pointing = false
 
@@ -43,19 +66,20 @@ struct SetupArtwork: View {
                         .opacity(panel ? 1 : 0)
                         .offset(y: -h * 0.085)
                 }
-                BarSample(model: model, grouping: false).bar(width: w)
-                    .frame(width: w, height: h)
-                    .offset(y: scene == .welcome ? -44 : 0)
-                if scene == .welcome && !reduceMotion {
+                let barWidth = scene == .dock ? w - 32 : w
+                BarSample(model: model, grouping: false).bar(width: barWidth)
+                    .frame(width: barWidth, height: h)
+                    .offset(y: scene == .welcome ? -44 : scene == .dock ? -18 : 0)
+                if scene == .welcome {
                     DemoPointer().opacity(pointing ? 1 : 0)
                         .position(x: pointing ? (settings.barAlignment == .left ? 34 : w * 0.25) : w * 0.44, y: h - (pointing ? 54 : 102))
                 }
             }.frame(width: w, height: h).clipped()
         }
         .allowsHitTesting(false).accessibilityHidden(true)
-        .task(id: reduceMotion) {
+        .task {
             panel = false; pointing = false
-            guard scene == .welcome, !reduceMotion else { return }
+            guard scene == .welcome else { return }
             do {
                 while true {
                     try await Task.sleep(for: .seconds(2.8))
@@ -71,10 +95,10 @@ struct SetupArtwork: View {
 }
 
 private enum Highlight: Int, CaseIterable {
-    case gestures, switcher, running, stickies
+    case switcher, running, stickies, panel
     var title: String {
         switch self {
-        case .gestures: L10n.tr("Trackpad Gestures")
+        case .panel: L10n.tr("App Panel")
         case .switcher: L10n.tr("Window Switcher")
         case .running: L10n.tr("Running Apps")
         case .stickies: L10n.tr("Stickies")
@@ -82,7 +106,7 @@ private enum Highlight: Int, CaseIterable {
     }
     var detail: String {
         switch self {
-        case .gestures: L10n.tr("Arrange windows with a three-finger swipe. Works with Rectangle.")
+        case .panel: L10n.tr("Open Apps to find and launch your apps.")
         case .switcher: L10n.tr("Switch between individual windows with ⌘ Tab.")
         case .running: L10n.tr("See what’s running and quit apps you no longer need.")
         case .stickies: L10n.tr("Float notes above other windows.")
@@ -92,10 +116,10 @@ private enum Highlight: Int, CaseIterable {
 
 struct Highlights: View {
     let model: SettingsPanelModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var selected = Highlight.gestures
+    @State private var selected = Highlight.switcher
     @State private var automatic = true
     @State private var advanced = false
+    @State private var overMusic = false
 
     var body: some View {
         VStack(spacing: 18) {
@@ -111,14 +135,21 @@ struct Highlights: View {
                 ForEach(Highlight.allCases, id: \.self) { item in Text(item.title).tag(item) }
             }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
             Text(selected.detail).font(.title3).multilineTextAlignment(.center)
-        }.task(id: reduceMotion ? -1 : selected.rawValue) {
+        }.task(id: selected) {
+            overMusic = false
             advanced = false
-            guard !reduceMotion else { return }
             do {
                 repeat {
-                    try await Task.sleep(for: .seconds(1.5))
+                    if selected == .running {
+                        try await Task.sleep(for: .seconds(0.7))
+                        withAnimation(.smooth(duration: 0.8)) { overMusic = true }
+                        try await Task.sleep(for: .seconds(1.6))
+                    } else {
+                        try await Task.sleep(for: .seconds(1.5))
+                    }
                     withAnimation(.smooth(duration: 0.65)) { advanced = true }
-                    try await Task.sleep(for: .seconds(3))
+                    try await Task.sleep(for: .seconds(selected == .running ? 2.2 : 3))
+                    overMusic = false
                     withAnimation(.smooth(duration: 0.45)) { advanced = false }
                     try await Task.sleep(for: .seconds(2.5))
                     if automatic {
@@ -133,11 +164,15 @@ struct Highlights: View {
     @ViewBuilder private func sample(_ item: Highlight, changed: Bool) -> some View {
         let style = model.settings.style
         switch item {
-        case .gestures:
-            FinderSample(height: 176).offset(x: changed ? -154 : 0)
-            HStack(spacing: 4) {
-                ForEach(0..<3) { _ in Circle().fill(.white.opacity(0.82)).frame(width: 12, height: 12).shadow(radius: 2) }
-            }.offset(x: changed ? -106 : 86, y: 16)
+        case .panel:
+            let settings = model.settings
+            let config = settings.shelfConfiguration
+            PanelCanvasSample(configuration: config, appearance: settings.shelfAppearance,
+                              style: style, motion: settings.shelfAnimation)
+                .frame(width: config.width, height: config.height)
+                .clipShape(RoundedRectangle(cornerRadius: config.height * 0.06, style: .continuous))
+                .scaleEffect(min(460 / config.width, 226 / config.height) * (changed ? 1 : 0.84))
+                .opacity(changed ? 1 : 0.72)
         case .switcher:
             HStack(spacing: 16) {
                 ForEach([false, true], id: \.self) { selected in
@@ -155,19 +190,185 @@ struct Highlights: View {
                                                 section: .running, windowCount: 1, isHidden: false, isMinimizedOnly: false,
                                                 isFrontmost: false, isFinder: false, canQuit: true, isSkippedOnQuitAll: false, coalitionPIDs: [])
                     RunningAppRowView(entry: entry, icon: NSWorkspace.shared.icon(forFile: path), style: style,
-                                      optionKeyPressed: false, resetToken: UUID(), onOpen: {}, onAction: { _ in }, contextMenu: { AppMenu() })
-                        .overlay(alignment: .trailing) {
-                            if name == "Music" { Image(systemName: "xmark.circle.fill").padding(.trailing, 8) }
-                        }
+                                      optionKeyPressed: false, resetToken: UUID(), onOpen: {}, onAction: { _ in }, contextMenu: { AppMenu() },
+                                      previewHover: name == "Music" && overMusic)
                 }
             }.frame(width: 260).fixedSize().padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                 .shadow(radius: 8)
-            if !reduceMotion { DemoPointer().offset(x: changed ? 120 : 56, y: changed ? -32 : 26).opacity(changed ? 0 : 1) }
+            DemoPointer().offset(x: overMusic ? 109 : 56, y: overMusic ? -24 : 26).opacity(changed ? 0 : 1)
         case .stickies:
             FinderSample(height: 176).offset(x: changed ? 12 : -68)
             StickySample(size: .standard, height: 120, dark: style.dark)
-                .fixedSize().offset(x: 96, y: -5).opacity(changed || reduceMotion ? 1 : 0)
+                .fixedSize().offset(x: 96, y: -5).opacity(changed ? 1 : 0)
                 .shadow(radius: changed ? 8 : 2)
         }
+    }
+}
+
+struct SwipeOverview: View {
+    let fingers: Int
+    let enabled: Bool
+    @State private var hover: Int?
+    @State private var first = 0
+    @State private var start = Date()
+
+    private struct Frame {
+        let direction: Int
+        let emphasis, travel, centered, contacts, minimizing: CGFloat
+
+        init(seconds: Double, first: Int, hover: Int?, playing: Bool) {
+            let elapsed = max(0, seconds) / 2.5
+            direction = hover ?? (first + Int(elapsed)) % 4
+            let t = playing ? elapsed.truncatingRemainder(dividingBy: 1) : 0
+            func ease(_ begin: Double, _ end: Double) -> CGFloat {
+                let x = min(1, max(0, (t - begin) / (end - begin)))
+                return x * x * (3 - 2 * x)
+            }
+            emphasis = ease(0.07, 0.25) * (1 - ease(0.84, 1))
+            travel = ease(0.09, 0.28)
+            let appear = ease(0, 0.09)
+            let settle = ease(0.14, 0.41)
+            centered = appear * (1 - settle)
+            contacts = playing ? appear * (1 - ease(0.78, 0.96)) : 1
+            minimizing = settle
+        }
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !enabled)) { tick in
+            let frame = Frame(seconds: tick.date.timeIntervalSince(start), first: first, hover: hover, playing: enabled)
+            VStack(spacing: 27) {
+                HStack(spacing: 16) {
+                    ForEach(0..<4, id: \.self) { i in
+                        example(i, frame)
+                            .contentShape(Rectangle())
+                            .onHover { inside in
+                                if inside { hover = i }
+                                else if hover == i {
+                                    hover = nil
+                                    first = (i + 1) % 4
+                                }
+                                start = Date()
+                            }
+                    }
+                }
+                pad(frame)
+            }
+        }
+        .opacity(enabled ? 1 : 0.55)
+        .onChange(of: enabled) { start = Date() }
+    }
+
+    private func pad(_ frame: Frame) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let heights: [CGFloat] = fingers == 3 ? [3, -4, 1] : [1, -6, -3, 6]
+        return ZStack {
+            shape.fill(.linearGradient(colors: [Color(white: 0.986), Color(white: 0.948)], startPoint: .top, endPoint: .bottom))
+            shape.strokeBorder(.black.opacity(0.17), lineWidth: 0.75)
+            HStack(spacing: 7) {
+                ForEach(0..<fingers, id: \.self) { i in
+                    Circle().fill(Color(red: 0.60, green: 0.67, blue: 0.73))
+                        .frame(width: 15, height: 15).offset(y: heights[i])
+                }
+            }
+            .offset(x: [-32, 32, 0, 0][frame.direction] * frame.travel,
+                    y: [0, 0, -24, 24][frame.direction] * frame.travel)
+            .opacity(frame.contacts)
+        }.frame(width: 158, height: 98)
+    }
+
+    private var wallpaper:some View {
+        ZStack {
+            LinearGradient(colors:[Color(red:0.68,green:0.76,blue:0.82),Color(red:0.41,green:0.52,blue:0.63)],startPoint:.topLeading,endPoint:.bottomTrailing)
+            Ellipse().fill(.linearGradient(colors:[.white.opacity(0.34),.clear],startPoint:.top,endPoint:.center))
+                .frame(width:262,height:124).rotationEffect(.degrees(-21)).offset(x:15,y:68)
+            Ellipse().fill(.linearGradient(colors:[Color(red:0.26,green:0.35,blue:0.48).opacity(0.38),.clear],startPoint:.top,endPoint:.center))
+                .frame(width:247,height:100).rotationEffect(.degrees(14)).offset(x:-18,y:76)
+        }
+    }
+    private func window(_ wide: Bool, centered: CGFloat) -> some View {
+        HStack(spacing:0) {
+            VStack(alignment:.leading,spacing:5) {
+                HStack(spacing:1.6){
+                    ForEach([Color.red,.yellow,.green],id:\.self){color in Circle().fill(color).frame(width:3.1,height:3.1)}
+                }.padding(.bottom,4)
+                ForEach(0..<5,id:\.self){n in
+                    HStack(spacing:2){
+                        RoundedRectangle(cornerRadius:0.8).fill(.blue.opacity(0.65)).frame(width:2.8,height:2.8)
+                        Capsule().fill(.secondary.opacity(0.35)).frame(width:n==1 ? 7:9,height:1.8)
+                    }
+                }
+                Spacer(minLength:0)
+            }.padding(4).frame(width:22).background(.indigo.opacity(0.08))
+            VStack(spacing:5){
+                HStack(spacing:3){
+                    Image(systemName:"chevron.left")
+                    Image(systemName:"chevron.right")
+                    Spacer()
+                    Image(systemName:"square.grid.2x2")
+                    Image(systemName:"magnifyingglass")
+                }.font(.system(size:4.5,weight:.semibold)).foregroundStyle(.secondary).padding(.horizontal,5).frame(height:11)
+                ForEach(0..<3,id:\.self){row in
+                    HStack(spacing:4.5){
+                        ForEach(0..<(wide ? 7:3),id:\.self){j in
+                            VStack(spacing:1.5){
+                                Image(systemName:"folder.fill").font(.system(size:8)).foregroundStyle(.linearGradient(colors:[Color(red:0.49,green:0.78,blue:0.96),Color(red:0.24,green:0.55,blue:0.82)],startPoint:.top,endPoint:.bottom))
+                                Capsule().fill(.secondary.opacity(0.45)).frame(width:6,height:1.2)
+                            }.opacity(row==2 && j > (wide ? 3:0) ? 0:1)
+                        }
+                    }
+                }
+                Spacer(minLength:0)
+            }.frame(maxWidth:.infinity)
+        }.frame(width: wide ? 136 : 66, height: 76)
+        .background(Color(nsColor: .windowBackgroundColor),in:RoundedRectangle(cornerRadius:6))
+        .clipShape(RoundedRectangle(cornerRadius:6))
+        .shadow(color:.black.opacity(0.24),radius:3,y:2)
+        .scaleEffect(x: 1 + (wide ? -0.397 : 0.242) * centered, y: 1 - 0.276 * centered)
+    }
+
+    private func example(_ i: Int, _ frame: Frame) -> some View {
+        let current = frame.direction == i
+        let emphasis = current ? frame.emphasis : 0
+        let muted = current ? 0 : frame.emphasis
+        let centered = current ? frame.centered : 0
+        let titles = [L10n.tr("Left Half"), L10n.tr("Right Half"), L10n.tr("Maximize"), L10n.tr("Minimize")]
+        return VStack(spacing: 10) {
+            ZStack {
+                wallpaper.overlay(.white.opacity(0.12 * emphasis))
+                if i < 3 {
+                    window(i == 2, centered: centered)
+                        .offset(x: (i == 2 ? 0 : i == 0 ? -35 : 35) * (1 - centered))
+                } else {
+                    let live = current && enabled ? frame.contacts : 0
+                    Group {
+                        RoundedRectangle(cornerRadius: 5).fill(.white.opacity(0.18))
+                            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.white.opacity(0.78), lineWidth: 0.8))
+                            .frame(width: 66, height: 40).offset(y: -11)
+                        Image(systemName: "arrow.down").font(.system(size: 21, weight: .semibold))
+                            .foregroundStyle(.white).shadow(color: .black.opacity(0.16), radius: 2, y: 1).offset(y: 9)
+                    }.opacity(1 - live)
+                    if live > 0 {
+                        window(false, centered: 1)
+                            .scaleEffect(x: 1 - 0.8 * frame.minimizing, y: 1 - 0.94 * frame.minimizing)
+                            .offset(y: -5 + 36 * frame.minimizing)
+                            .opacity(live * min(1, (1 - frame.minimizing) * 3))
+                    }
+                    Capsule().fill(.white).frame(width: 34, height: 5).shadow(radius: 2).offset(y: 31)
+                }
+            }
+            .frame(width: 148, height: 88)
+            .overlay(.white.opacity(0.19 * muted))
+            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .shadow(color: .black.opacity(0.13 + 0.12 * emphasis), radius: 6 + 5 * emphasis, y: 3 + 3 * emphasis)
+            .scaleEffect(1 + 0.07 * emphasis)
+            HStack(spacing: 6) {
+                Image(systemName: ["arrow.left", "arrow.right", "arrow.up", "arrow.down"][i])
+                    .font(.system(size: 14, weight: .semibold))
+                    .scaleEffect(0.94 + 0.1 * emphasis).opacity(0.55 + 0.35 * emphasis - 0.07 * muted)
+                Text(titles[i]).font(.system(size: 13, weight: .medium))
+                    .opacity(0.75 + 0.16 * emphasis - 0.17 * muted)
+            }.foregroundStyle(.primary)
+        }.fixedSize()
     }
 }

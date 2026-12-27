@@ -317,6 +317,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     let onAction: (Bool) -> Void
     let contextMenu: () -> AppMenu
 
+    var previewHover = false
     @State private var rowHovered = false
     @State private var actionHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -387,7 +388,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             .accessibilityIdentifier("running-apps-row-\(entry.id)")
             .modifier(RowQuitAccessibilityActions(entry: entry, onAction: onAction))
 
-            if rowHovered && entry.canQuit {
+            if (rowHovered || previewHover) && entry.canQuit {
                 Button {
                     onAction(optionKeyPressed)
                 } label: {
@@ -444,7 +445,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
         .padding(.horizontal, 6)
         .frame(height: RunningAppsLayout.rowHeight)
         .background(
-            rowShape.fill(Color.primary.opacity(rowHovered ? (dark ? 0.10 : 0.06) : 0))
+            rowShape.fill(Color.primary.opacity((rowHovered || previewHover) ? (dark ? 0.10 : 0.06) : 0))
         )
         .overlay(RunningAppsRowContextBridge(menuProvider: contextMenu))
         .contentShape(rowShape)

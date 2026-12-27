@@ -123,7 +123,7 @@ import TaskbarCore
                     }
                 }
 
-                if wg.resolvedEngine == .rectangle || !model.rectangleLayoutHelperError.isEmpty || model.rectangleRestarting {
+                if model.controller.rectangle.supportsLayoutHelper, wg.resolvedEngine == .rectangle || !model.rectangleLayoutHelperError.isEmpty || model.rectangleRestarting {
                     VStack(alignment: .leading, spacing: 6) {
                         if wg.resolvedEngine == .rectangle {
                             Toggle(L10n.tr("Trigger Rectangle's Layout Helper"), isOn: model.rectangleLayoutHelperUrl)

@@ -240,14 +240,15 @@ final class WindowAndDesktopModelTests: XCTestCase {
             CFPreferencesSetValue(RectanglePreferences.layoutHelperUrlKey as CFString, nil, domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
             _ = CFPreferencesSynchronize(domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
         }
-        try prefs.writeLayoutHelperUrl(true); XCTAssertTrue(try prefs.readLayoutHelperStatus().urlEnabled)
-        try prefs.writeLayoutHelperUrl(false); XCTAssertFalse(try prefs.readLayoutHelperStatus().urlEnabled)
+        try prefs.writeLayoutHelperUrl(true, enableMaster: true)
+        XCTAssertEqual(try prefs.readLayoutHelperStatus(), .init(masterEnabled: true, urlEnabled: true))
+        try prefs.writeLayoutHelperUrl(false, enableMaster: false); XCTAssertFalse(try prefs.readLayoutHelperStatus().urlEnabled)
 
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rect-lh-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let lhJournal = RectangleLayoutHelperJournal(url: dir.appendingPathComponent("lh.json"))
-        let lhState = RectangleLayoutHelperRestartState(token: "1:2", baseline: false)
+        let lhState = RectangleLayoutHelperRestartState(token: "1:2", baseline: .init())
         try lhJournal.save(lhState); XCTAssertEqual(try lhJournal.load(), lhState)
         try Data("bad".utf8).write(to: dir.appendingPathComponent("lh.json"))
         XCTAssertThrowsError(try lhJournal.load())

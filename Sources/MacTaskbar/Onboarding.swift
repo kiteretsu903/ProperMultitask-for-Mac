@@ -11,7 +11,17 @@ extension View {
 }
 
 @MainActor final class Onboarding: NSObject, ObservableObject, NSWindowDelegate {
-    enum Page: Int, CaseIterable { case welcome, permissions, configuration, highlights }
+    enum Page: Int, CaseIterable { case welcome, permissions, configuration, gestures, highlights }
+    let pages: [Page]
+    let swipeFingers: Int?
+    let hasRectangle: Bool
+    let hasLayoutHelper: Bool
+    @Published var matchGap = true
+    @Published var restartAutomatically = true
+    @Published var swipes = true
+    @Published var layoutHelper = true
+    @Published private(set) var applying = false
+    var index: Int { pages.firstIndex(of: page)! }
     unowned let delegate: ApplicationDelegate
     let model: SettingsPanelModel
     let window: NSWindow
@@ -21,9 +31,18 @@ extension View {
     var hidesTaskbar: Bool { page == .welcome || page == .permissions }
 
     init(delegate: ApplicationDelegate) {
+        // The picker restores the previous regular app on Allow. An accessory
+        // would send both buttons back to System Settings.
+        if #available(macOS 15, *) { NSApp.setActivationPolicy(.regular) }
         self.delegate = delegate
         let controller = delegate.controller!
         model = SettingsPanelModel(settings: controller.settings, controller: controller)
+        hasRectangle = controller.rectangle.installed
+        hasLayoutHelper = controller.rectangle.supportsLayoutHelper
+        let available = ShelfGestureSystemSettings.read().availableSwipeFingers
+        if #available(macOS 15, *) { swipeFingers = available }
+        else { swipeFingers = hasRectangle ? available : nil }
+        pages = swipeFingers == nil ? Page.allCases.filter { $0 != .gestures } : Page.allCases
         page = controller.settings.resumePermissions ? .permissions : .welcome
         let visible = NSScreen.main!.visibleFrame
         let size = NSSize(width: min(740, visible.width - 24), height: min(516, visible.height - 80))
@@ -54,6 +73,7 @@ extension View {
     func move(to next: Page) {
         let wasHidden = hidesTaskbar
         if page == .permissions { model.controller.permissionGuide.end(); showPickerHelp = false }
+        if NSApp.currentEvent?.type != .keyDown { window.makeFirstResponder(window) }
         page = next
         if next == .permissions || next == .welcome { model.settings.resumePermissions = next == .permissions }
         if next == .configuration {
@@ -74,23 +94,58 @@ extension View {
         }
     }
 
-    func finish() {
+    func getStarted() async {
+        guard !applying else { return }
+        applying = true
+        let c = model.controller
+        let r = c.rectangle
+        let enableSwipes = swipeFingers != nil && swipes
+        if let swipeFingers {
+            var gestures = model.settings.windowGestureSettings
+            gestures.enabled = swipes
+            gestures.fingers = swipeFingers
+            gestures.snapMode = .automatic
+            model.settings.windowGestureSettings = gestures
+        }
+        if hasRectangle && r.installed && (matchGap || enableSwipes) {
+            let launch = r.running == nil
+            model.settings.autoRestartRectangle = restartAutomatically
+            if matchGap { r.setEnabled(true, controller: c) }
+            if enableSwipes && hasLayoutHelper && layoutHelper {
+                r.setLayoutHelperUrlEnabled(true, enableMaster: true, controller: c)
+            }
+            if restartAutomatically {
+                _ = await r.settle(c, parentWindow: window)
+            } else {
+                _ = await r.flush(c)
+            }
+            if launch && r.running == nil { c.launchRectangleInBackground() }
+        }
+        finish()
+        c.showSettings(page: .general)
+        c.settingsWindow?.window.orderFrontRegardless()
+    }
+
+    private func finish() {
         if hidesTaskbar { move(to: .configuration) }
         model.settings.onboardingComplete = true
         model.settings.resumePermissions = false
         window.orderOut(nil)
         window.contentViewController = nil
         model.controller.onboarding = nil
+        if #available(macOS 15, *) { NSApp.setActivationPolicy(.accessory) }
         model.controller.render()
     }
 
-    func windowShouldClose(_ sender: NSWindow) -> Bool { finish(); return false }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if !applying { finish() }
+        return false
+    }
 }
 
 private struct SetupPages: View {
     @ObservedObject var setup: Onboarding
     @ObservedObject var model: SettingsPanelModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var settings: Settings { model.settings }
 
     var body: some View {
@@ -98,7 +153,11 @@ private struct SetupPages: View {
             let split = setup.page == .configuration && proxy.size.width >= 680
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
-                    if split { SetupArtwork(model: model, scene: .dock).frame(width: proxy.size.width * 0.41) }
+                    if split {
+                        SetupArtwork(model: model, scene: .dock)
+                            .frame(width: proxy.size.width * 0.41)
+                            .clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 18, style: .continuous))
+                    }
                     ScrollView {
                         VStack(spacing: 14) {
                             switch setup.page {
@@ -124,6 +183,23 @@ private struct SetupPages: View {
                             case .configuration:
                                 if !split { SetupArtwork(model: model, scene: .dock).frame(height: 180) }
                                 configuration.padding(.horizontal, 26).frame(minHeight: split ? proxy.size.height - 82 : 0)
+                            case .gestures:
+                                if let fingers = setup.swipeFingers {
+                                    Text(L10n.tr("Trackpad Gestures")).font(.largeTitle.bold()).padding(.top, setup.hasLayoutHelper ? 24 : 34)
+                                    Text(fingers == 3 ? L10n.tr("Point at a window and swipe with three fingers.") :
+                                            L10n.tr("Point at a window and swipe with four fingers."))
+                                        .font(.title3).foregroundStyle(.secondary).padding(.top, -8)
+                                    SwipeOverview(fingers: fingers, enabled: setup.swipes)
+                                        .frame(height: setup.hasLayoutHelper ? 248 : 276)
+                                    VStack(spacing: 12) {
+                                        option(L10n.tr("Window swipe gestures"), $setup.swipes)
+                                        if setup.hasLayoutHelper {
+                                            Divider()
+                                            option(L10n.tr("Rectangle’s Layout Helper"), $setup.layoutHelper)
+                                                .disabled(!setup.swipes)
+                                        }
+                                    }.frame(maxWidth: 350).padding(.top, 6)
+                                }
                             case .highlights:
                                 Highlights(model: model).padding(.top, 34).padding(.horizontal, 24)
                             }
@@ -143,7 +219,8 @@ private struct SetupPages: View {
                 footer
             }.ignoresSafeArea()
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: setup.page)
+        .disabled(setup.applying)
+        .animation(.easeOut(duration: 0.16), value: setup.page)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.controller.loginLaunch.refresh()
             model.refresh()
@@ -175,8 +252,16 @@ private struct SetupPages: View {
         }
     }
 
+    private func option(_ title: String, _ value: Binding<Bool>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch)
+        }
+    }
+
     private var configuration: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: setup.hasRectangle ? 12 : 18) {
             Text(L10n.tr("Make It Yours")).font(.largeTitle.bold())
             DockPreferenceRow(settings: settings)
             Divider()
@@ -188,6 +273,12 @@ private struct SetupPages: View {
                 Text(L10n.tr("Center")).tag(TaskbarAlignment.center)
             }.pickerStyle(.segmented).disabled(settings.vistaAero)
             Divider()
+            if setup.hasRectangle {
+                option(L10n.tr("Rectangle Compatibility"), $setup.matchGap)
+                Text(L10n.tr("Keep snapped windows above the taskbar.")).font(.callout).foregroundStyle(.secondary).padding(.top, -8)
+                option(L10n.tr("Restart Rectangle automatically"), $setup.restartAutomatically)
+                Divider()
+            }
             let login = model.controller.loginLaunch
             Toggle(L10n.tr("Launch at login"), isOn: model.loginStartup).toggleStyle(.switch)
             if login.needsApproval || login.error != nil {
@@ -199,21 +290,21 @@ private struct SetupPages: View {
 
     private var footer: some View {
         HStack {
-            if let previous = Onboarding.Page(rawValue: setup.page.rawValue - 1) {
-                Button(L10n.tr("Back")) { setup.move(to: previous) }.setupButton()
+            if setup.index > 0 {
+                Button(L10n.tr("Back")) { setup.move(to: setup.pages[setup.index - 1]) }.setupButton()
             }
             Spacer()
             Button(setup.page == .highlights ? L10n.tr("Get Started") : L10n.tr("Continue")) {
-                if let next = Onboarding.Page(rawValue: setup.page.rawValue + 1) { setup.move(to: next) }
-                else { setup.finish(); model.controller.showSettings(page: .general) }
+                if setup.page == .highlights { Task { await setup.getStarted() } }
+                else { setup.move(to: setup.pages[setup.index + 1]) }
             }.keyboardShortcut(.defaultAction).setupButton(primary: true)
         }.overlay {
             HStack(spacing: 6) {
-                ForEach(Onboarding.Page.allCases, id: \.self) { item in
+                ForEach(setup.pages, id: \.self) { item in
                     Circle().fill(.primary.opacity(item == setup.page ? 0.8 : 0.16)).frame(width: 6, height: 6)
                 }
             }.accessibilityElement(children: .ignore)
-                .accessibilityLabel(L10n.fmt("Step %lld of %lld", setup.page.rawValue + 1, Onboarding.Page.allCases.count))
+                .accessibilityLabel(L10n.fmt("Step %lld of %lld", setup.index + 1, setup.pages.count))
         }.controlSize(.large).padding(.horizontal, 24).padding(.vertical, 18)
     }
 }

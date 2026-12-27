@@ -7,16 +7,29 @@ import XCTest
 
 @MainActor
 final class ShortcutsAndModeRuntimeTests: XCTestCase {
+    func testTrackpadSetupChoices() {
+        XCTAssertNil(ShelfGestureSystemSettings().availableSwipeFingers)
+        for (occupied, expected) in [([], 4), ([3], 4), ([4], 3), ([3,4], nil)] as [([Int], Int?)] {
+            XCTAssertEqual(ShelfGestureSystemSettings(occupiedSwipeFingers: Set(occupied), hasTrackpad: true).availableSwipeFingers, expected)
+        }
+        for version in ["2.0.6", "2.0", "", "2.invalid"] {
+            XCTAssertFalse(RectangleCompatibility.supportsLayoutHelper(version: version))
+        }
+        for version in ["2.0.7", "2.0.10", "2.1", "3.0"] {
+            XCTAssertTrue(RectangleCompatibility.supportsLayoutHelper(version: version))
+        }
+    }
+
     func testFirstRunPreferencesAndExplicitOverrides() {
         let suite = UUID().uuidString
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
         let settings = Settings(suite: suite)
-        XCTAssertEqual(settings.theme, "system")
-        XCTAssertEqual(settings.shelfAppearance, .system)
+        XCTAssertEqual(settings.theme, "black")
+        XCTAssertEqual(settings.shelfAppearance, .dark)
         XCTAssertTrue(settings.shortcutSettings.replaceCommandTab)
         XCTAssertFalse(settings.onboardingComplete)
-        settings.theme = "black"
-        settings.shelfAppearance = .dark
+        settings.theme = "system"
+        settings.shelfAppearance = .system
         settings.shortcutSettings.replaceCommandTab = false
         settings.resumePermissions = true
         settings.requestedPreviews = true
@@ -28,8 +41,8 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         resumed.onboardingComplete = true
 
         let reopened = Settings(suite: suite)
-        XCTAssertEqual(reopened.theme, "black")
-        XCTAssertEqual(reopened.shelfAppearance, .dark)
+        XCTAssertEqual(reopened.theme, "system")
+        XCTAssertEqual(reopened.shelfAppearance, .system)
         XCTAssertFalse(reopened.shortcutSettings.replaceCommandTab)
         XCTAssertTrue(reopened.onboardingComplete)
         XCTAssertFalse(reopened.resumePermissions)

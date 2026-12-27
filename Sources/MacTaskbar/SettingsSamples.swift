@@ -31,6 +31,8 @@ struct FinderSample: View {
         return height * 0.045
     }
     let height: CGFloat
+    enum Layout { case standard, documents, pictures }
+    var layout: Layout = .standard
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: height * 0.024) {
@@ -57,12 +59,18 @@ struct FinderSample: View {
                 .frame(width: height * 0.30).frame(maxHeight: .infinity, alignment: .top)
                 .padding(.top, height * 0.08).background(.primary.opacity(0.04))
                 Grid(horizontalSpacing: height * 0.075, verticalSpacing: height * 0.14) {
-                    ForEach(0..<2) { _ in
+                    ForEach(0..<2) { row in
                         GridRow {
-                            ForEach(0..<3) { _ in
+                            ForEach(0..<3) { column in
                                 VStack(spacing: height * 0.025) {
-                                    Image(systemName: "folder.fill").foregroundStyle(.cyan)
-                                        .font(.system(size: height * 0.14))
+                                    if layout == .pictures {
+                                        Image(systemName: "photo.fill").symbolRenderingMode(.monochrome)
+                                            .foregroundStyle([Color.teal, .indigo, .orange, .green, .pink, .blue][3 * row + column])
+                                            .font(.system(size: height * 0.17))
+                                    } else {
+                                        Image(systemName: "folder.fill").foregroundStyle(.cyan)
+                                            .font(.system(size: height * (layout == .standard ? 0.14 : 0.17)))
+                                    }
                                     Capsule().fill(.secondary.opacity(0.5)).frame(width: height * 0.11, height: height * 0.016)
                                 }
                             }
@@ -71,7 +79,7 @@ struct FinderSample: View {
                 }.frame(maxWidth: .infinity)
             }
         }
-        .frame(width: (height * 1.25).rounded(), height: height)
+        .frame(width: (height * (layout == .standard ? 1.25 : 1.72)).rounded(), height: height)
         .background(Color(nsColor: .windowBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
