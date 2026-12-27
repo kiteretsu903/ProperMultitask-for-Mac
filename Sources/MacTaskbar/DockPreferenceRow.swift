@@ -70,15 +70,13 @@ struct DockPreferenceRow: View {
     }
 
     var body: some View {
+        let hiddenOnSide = current?.autohide == true && (current?.orientation == .left || current?.orientation == .right)
         HStack {
             VStack(alignment: .leading, spacing: 4) {
-                Text(L10n.tr("macOS Dock")).fontWeight(.medium)
+                Text(L10n.tr("macOS Dock"))
                 if let error {
                     Text(error).foregroundStyle(.red).font(.callout)
-                } else if current?.autohide == true && (current?.orientation == .left || current?.orientation == .right) {
-                    Text(current?.orientation == .left ? L10n.tr("Hidden on the left.") : L10n.tr("Hidden on the right."))
-                        .foregroundStyle(.secondary).font(.callout)
-                } else {
+                } else if !hiddenOnSide {
                     Text(L10n.tr("Move the Dock to the right and automatically hide it to make room for the taskbar."))
                         .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
@@ -86,9 +84,13 @@ struct DockPreferenceRow: View {
             Spacer()
             if error != nil {
                 Button(L10n.tr("Retry")) { refresh() }
-            } else if current == .recommended && previous != nil {
-                Button(L10n.tr("Undo")) { change() }
-            } else if let current, current.autohide != true || current.orientation == nil || current.orientation == .bottom {
+            } else if hiddenOnSide {
+                Text(current?.orientation == .left ? L10n.tr("Hidden on the left.") : L10n.tr("Hidden on the right."))
+                    .foregroundStyle(.secondary)
+                if current == .recommended && previous != nil {
+                    Button(L10n.tr("Undo")) { change() }
+                }
+            } else if current != nil {
                 Button(L10n.tr("Move & Hide")) { change() }
             }
         }
