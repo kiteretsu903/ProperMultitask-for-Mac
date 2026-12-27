@@ -37,7 +37,7 @@ import TaskbarCore
         source: (any ShelfTrackpadInputProviding)? = nil,
         capture: (any ShelfGestureCapture)? = nil,
         desktop: (any ShelfDesktopMonitoring)? = nil,
-        permission: @escaping () -> Bool = { AXIsProcessTrusted() },
+        permission: @escaping () -> Bool = { WindowControlPermission.granted },
         makeMonitor: @escaping (@escaping () -> Void) -> any ShelfGestureDeviceMonitor = { ShelfTrackpadMonitor(changed: $0) }
     ) {
         let input = source ?? ShelfTrackpadSource()

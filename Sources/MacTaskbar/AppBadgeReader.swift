@@ -89,7 +89,7 @@ private final class DockBadgeCacheBox: @unchecked Sendable {
 
     func refresh(for bundleIDs: Set<String>? = nil, completion: (() -> Void)? = nil) {
         if let completion { completions.append(completion) }
-        guard AXIsProcessTrusted() else {
+        guard WindowControlPermission.granted else {
             detachObserver()
             let hadBadges = !badges.isEmpty
             badges = [:]

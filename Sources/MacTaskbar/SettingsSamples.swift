@@ -25,7 +25,7 @@ private struct SampleDesktop: View {
     }
 }
 
-private struct FinderSample: View {
+struct FinderSample: View {
     let height: CGFloat
     var body: some View {
         VStack(spacing: 0) {
@@ -228,7 +228,7 @@ struct BarSample: View {
         .allowsHitTesting(false).accessibilityHidden(true)
     }
 
-    private func bar(width: CGFloat) -> some View {
+    func bar(width: CGFloat) -> some View {
         let settings = model.settings
         let style = settings.barStyle
         let metrics = style.metrics
@@ -323,7 +323,7 @@ struct PanelSample: View {
     }
 }
 
-private struct PanelCanvasSample: NSViewRepresentable {
+struct PanelCanvasSample: NSViewRepresentable {
     let configuration: ShelfConfiguration
     let appearance: ShelfAppearance
     let style: TaskbarStyle

@@ -104,7 +104,10 @@ import TaskbarCore
     private(set) var lastSpaceTransition: [String: Any] = [:]
     var notice = ""
     var settingsWindow: SettingsWindow?
-    private var lastAccessibilityGranted = AXIsProcessTrusted()
+    lazy var permissionGuide = PermissionGuide(controller: self)
+    var onboarding: Onboarding?
+
+    private var lastAccessibilityGranted = WindowControlPermission.granted
     private var isReconcilingUnifiedExclusions = false
     private let overflowMenuPresenter = AppContextMenuPresenter()
     var scanInFlight = false
@@ -212,6 +215,7 @@ import TaskbarCore
         snapshots.stageManagerProtection = !settings.appPanelOnlyMode && settings.previewStageManagerProtection
         snapshots.maximumCacheBytes = (!settings.appPanelOnlyMode && settings.previewImageCaching) ? SnapshotService.defaultMaximumCacheBytes : 0
         fileDragProbe.changed = { [weak self] in self?.updateMousePassthrough() }
+        preview.onRequestPermission = { [weak self] in self?.permissionGuide.begin(.previews) }
         preview.onActivityChanged = { [weak self] in self?.syncPreviewCacheActivity() }
         service.scanPublication.shouldDefer = { [weak self] in self?.shelf.presentationDefersInventory == true }
         shelf.onSettings = { [weak self] in self?.showSettings(page: .general) }
@@ -350,6 +354,7 @@ import TaskbarCore
         service.onInventoryEvent = { [weak self] event in self?.scheduleRefresh(event) }
         settings.changed = { [weak self] in
             guard let self else { return }
+            self.onboarding?.model.refresh()
             let appPanelOnlyChanged = self.appliedAppPanelOnlyMode != self.settings.appPanelOnlyMode
             self.appliedAppPanelOnlyMode = self.settings.appPanelOnlyMode
             if appPanelOnlyChanged && self.shelf.occupied {
@@ -581,7 +586,6 @@ import TaskbarCore
         }
         refresh()
         if settings.appPanelOnlyMode { rectangle.refresh(self) }
-        if !settings.appPanelOnlyMode && LaunchOrigin.shouldShowPermissionSettings(accessibility:AXIsProcessTrusted(),isolated:!allowSystemIntegration,atLogin:launchedAtLogin) { showSettings(page:.general) }
     }
     private func applyTaskbarAppearance() {
         preview.applyStyle(settings.style)
@@ -696,14 +700,17 @@ import TaskbarCore
             _ = currentRunningAppsSnapshot()
         }
         preview.applyStyle(settings.style)
-        let latestSpaces = readActiveSpaces()
-        activeSpaces = [:]
-        updateSpaceDestinations(latestSpaces.mapValues(\.id), states: latestSpaces)
-        rebuildPanels()
+        rebuildTaskbarAfterHiding()
         scheduleCalibrationTimer()
         startValidityChecks()
         refresh()
         reconcileUnifiedExclusions()
+    }
+    func rebuildTaskbarAfterHiding() {
+        let latestSpaces = readActiveSpaces()
+        activeSpaces = [:]
+        updateSpaceDestinations(latestSpaces.mapValues(\.id), states: latestSpaces)
+        rebuildPanels()
     }
     private func armShortcutRecoveryWatchdog() {
         guard allowSystemIntegration, !watchdogStarted, let path = Bundle.main.executableURL else { return }
@@ -1130,6 +1137,7 @@ import TaskbarCore
         shelf.toggleFromShortcut(at: target.anchor, on: target.display.screen, style: settings.style)
     }
     func handleAppIconReopen() {
+        if let onboarding { onboarding.show(); return }
         if settings.appPanelOnlyMode {
             if !shelf.intent.wantsVisible,
                let last = shelf.lastOutsideDismissUptime,
@@ -1332,7 +1340,7 @@ import TaskbarCore
             || settings.shelfNotificationBadges
     }
     private var needsPermissionOrRecoveryRetry: Bool {
-        (accessibilityRequired && !AXIsProcessTrusted()) || (
+        (accessibilityRequired && !WindowControlPermission.granted) || (
             !openingInputsStopped && !openingInputSuspended && !shortcutRecording && (
                 globalShortcut.needsPermissionRetry ||
                 (settings.shelfGestureEnabled && !globalGesture.registered && globalGesture.awaitingPermission) ||
@@ -1386,7 +1394,7 @@ import TaskbarCore
     private func runValidityCheck() {
         globalGesture.checkPermission()
         windowGesture.checkPermission()
-        let axTrusted = AXIsProcessTrusted()
+        let axTrusted = WindowControlPermission.granted
         let axChanged = axTrusted != lastAccessibilityGranted
         if axChanged { lastAccessibilityGranted = axTrusted; configureSwitcher() }
         if axTrusted, !openingInputsStopped, !openingInputSuspended, !shortcutRecording,
@@ -1507,7 +1515,7 @@ import TaskbarCore
         if motionWork.deferIfNeeded(.refresh,{ [weak self] in self?.executeScheduledRefresh() }) {
             return
         }
-        guard AXIsProcessTrusted() else {
+        guard WindowControlPermission.granted else {
             deferredFullscreenCheck = false
             debounce?.cancel(); debounce = nil
             _ = refreshSchedule.begin()
@@ -2314,7 +2322,7 @@ import TaskbarCore
         }
     }
     func render(reorderFrom: [UInt32:[String:NSRect]] = [:], only displayIDs: Set<UInt32>? = nil) {
-        if settings.appPanelOnlyMode {
+        if settings.appPanelOnlyMode || onboarding?.hidesTaskbar == true {
             if !panels.isEmpty || !desktopPanelCache.panels.isEmpty || !desktopPanelCache.fullscreen.isEmpty || !desktopPanelCache.retiring.isEmpty {
                 tearDownTaskbarPanels()
             }
@@ -2731,7 +2739,7 @@ import TaskbarCore
             }
             if b.superview == nil { panel.background.controls.addSubview(b) }; panel.buttons.append(b)
         }
-        if allCurrent.isEmpty && pinnedIDs.isEmpty && !AXIsProcessTrusted() {
+        if allCurrent.isEmpty && pinnedIDs.isEmpty && !WindowControlPermission.granted {
             let b = reusable.removeValue(forKey: "empty") ?? TaskButton(); b.setAccessibilityIdentifier("empty")
             b.icon = b.icon ?? NSImage(systemSymbolName: "hand.raised",accessibilityDescription: nil)
             b.text = L10n.fmt("Allow %@ to show your windows", WindowControlPermission.name)
@@ -3591,7 +3599,7 @@ import TaskbarCore
         if motionWork.deferIfNeeded(.status,{ [weak self] in self?.writeStatus() }) { return }
         if shouldFlushTrace { RefreshDiagnostics.shared.flush() }
         guard writeStatusFile else { return }
-        let json: [String: Any] = ["accessibility": AXIsProcessTrusted(),"screenRecording": snapshots.permitted,"previewStageManagerProtection":settings.previewStageManagerProtection,"previewStageManagerProtectionActive":snapshots.protectionActive,
+        let json: [String: Any] = ["accessibility": WindowControlPermission.granted,"screenRecording": snapshots.permitted,"previewStageManagerProtection":settings.previewStageManagerProtection,"previewStageManagerProtectionActive":snapshots.protectionActive,
             "protectedPreviewCount":snapshots.protectedPreviewCount,"protectedPreviewBytes":snapshots.protectedPreviewBytes,"pid": getpid(),
             "loginStartupEnabled":loginLaunch.enabled,"loginStartupState":loginLaunch.state.rawValue,
             "loginStartupStatus":loginLaunch.status,"launchedAtLogin":launchedAtLogin,
@@ -3915,7 +3923,7 @@ import TaskbarCore
         let snapshot = runningAppsMonitor.snapshot(
             windows: windows,
             verifiedWindowPIDs: liveVerifiedWindowPIDs(),
-            hasWindowAccess: AXIsProcessTrusted(),
+            hasWindowAccess: WindowControlPermission.granted,
             excludedQuitAllBundleIDs: Set(settings.excludedQuitAllApps)
         )
         cachedRunningAppsSnapshot = snapshot
@@ -4266,7 +4274,7 @@ import TaskbarCore
     }
     var setupHealthSummary: SetupAlertSummary {
         return SetupHealth.evaluate(SetupHealthInput(
-            accessibilityGranted: AXIsProcessTrusted(),
+            accessibilityGranted: WindowControlPermission.granted,
             previewsEnabled: settings.previews,
             screenRecordingGranted: snapshots.permitted,
             windowGestureEnabled: settings.windowGestureSettings.enabled,
@@ -4326,15 +4334,10 @@ import TaskbarCore
         switch id {
         case .accessibility:
             shelf.dismiss(.settings)
-            SettingsWindow.openAX()
+            permissionGuide.begin(.windows)
         case .screenRecording:
             shelf.dismiss(.settings)
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                await self.snapshots.requestPermission()
-                SettingsWindow.openScreenCaptureSettings()
-                self.refreshSetupAlerts()
-            }
+            permissionGuide.begin(.previews)
         case .trackpadGestureConflict:
             shelf.dismiss(.settings)
             SettingsWindow.openTrackpadSettings()

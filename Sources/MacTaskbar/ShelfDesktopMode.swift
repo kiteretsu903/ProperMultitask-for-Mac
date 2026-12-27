@@ -272,7 +272,7 @@ private let shelfDesktopCallback: AXObserverCallback = { _, _, name, context in
     }
 
     private func attachAXObserver() -> Bool {
-        guard AXIsProcessTrusted(), let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return false }
+        guard WindowControlPermission.granted, let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return false }
         var observer: AXObserver?
         guard AXObserverCreate(dock.processIdentifier, shelfDesktopCallback, &observer) == .success, let observer else { return false }
         let app = AXUIElementCreateApplication(dock.processIdentifier)
@@ -315,7 +315,7 @@ private let shelfDesktopCallback: AXObserverCallback = { _, _, name, context in
     }
 
     func check() {
-        guard AXIsProcessTrusted() else {
+        guard WindowControlPermission.granted else {
             stateLock.withLock { axMode = .unknown }
             setMode(.unknown)
             return

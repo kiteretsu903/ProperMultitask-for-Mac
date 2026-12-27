@@ -129,7 +129,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         directory: URL,
         allowSystemOverride: Bool,
         control: any ShelfSystemHotKeyControlling = ShelfSystemHotKey.shared,
-        permission: @escaping () -> Bool = { AXIsProcessTrusted() },
+        permission: @escaping () -> Bool = { WindowControlPermission.granted },
         registerHotKey: ((UInt32, KeyCombo, UnsafeMutableRawPointer?) -> (OSStatus, (() -> Void)?))? = nil
     ) {
         lease = ShelfSystemHotKeyLease(directory: directory, control: control)

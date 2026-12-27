@@ -7,6 +7,26 @@ import XCTest
 
 @MainActor
 final class ShortcutsAndModeRuntimeTests: XCTestCase {
+    func testFirstRunPreferencesAndExplicitOverrides() {
+        let suite = UUID().uuidString
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let settings = Settings(suite: suite)
+        XCTAssertEqual(settings.theme, "system")
+        XCTAssertEqual(settings.shelfAppearance, .system)
+        XCTAssertTrue(settings.shortcutSettings.replaceCommandTab)
+        XCTAssertFalse(settings.onboardingComplete)
+        settings.theme = "black"
+        settings.shelfAppearance = .dark
+        settings.shortcutSettings.replaceCommandTab = false
+        settings.onboardingComplete = true
+
+        let reopened = Settings(suite: suite)
+        XCTAssertEqual(reopened.theme, "black")
+        XCTAssertEqual(reopened.shelfAppearance, .dark)
+        XCTAssertFalse(reopened.shortcutSettings.replaceCommandTab)
+        XCTAssertTrue(reopened.onboardingComplete)
+    }
+
     private final class StubHotKeyControl: ShelfSystemHotKeyControlling {
         var state: ShelfSystemHotKeyState
         var writes: [Bool] = []

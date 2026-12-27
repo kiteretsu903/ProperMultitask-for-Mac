@@ -16,6 +16,7 @@ enum PreviewAction: CaseIterable, Hashable {
     var fullSizeHover: ((PreviewCard,TrackedWindow,Bool) -> Void)?
     var middleClick: ((TrackedWindow) -> Bool)?
     var contextMenu: ((TrackedWindow) -> AppMenu)?
+    var onRequestPermission: (() -> Void)?
     var onActivityChanged: (() -> Void)?
     private weak var fullHoverCard: PreviewCard?
     private let settings: Settings
@@ -811,10 +812,7 @@ enum PreviewAction: CaseIterable, Hashable {
             if !settings.dismissedPreviewPermissionHint {
                 hint = PreviewPermissionHint(openSettings: { [weak self] in
                     self?.hide()
-                    Task {
-                        await snapshots.requestPermission()
-                        SettingsWindow.openScreenCaptureSettings()
-                    }
+                    self?.onRequestPermission?()
                 }, dismiss: { [weak self, settings] in
                     settings.dismissedPreviewPermissionHint = true
                     self?.cards.first?.list?.hint = nil

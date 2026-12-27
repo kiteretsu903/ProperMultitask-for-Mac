@@ -4,7 +4,22 @@ import ScreenCaptureKit
 import TaskbarCore
 
 enum WindowControlPermission {
+    static var granted: Bool {
+        if #available(macOS 27.3, *) { return check(prompt: false) }
+        return AXIsProcessTrusted()
+    }
+
+    @discardableResult static func check(prompt: Bool) -> Bool {
+        var options: [String: Any] = [:]
+        if prompt { options[kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String] = true }
+        if #available(macOS 27.3, *) {
+            options[kAXTrustedCheckOptionTargetBundleIdentifier as String] = kAXTrustedCheckTargetAllApplications
+        }
+        return AXIsProcessTrustedWithOptions(options as CFDictionary)
+    }
+
     static var name: String {
+        if #available(macOS 27.3, *) { return L10n.tr("System & App Protection Override") }
         if #available(macOS 27.0, *) { return L10n.tr("Device Control and Data Access") }
         return L10n.tr("Accessibility")
     }
@@ -583,7 +598,7 @@ final class WindowService {
         _ targets: [(pid: Int32, processStartTime: TimeInterval)],
         completion: @escaping @Sendable (Set<Int32>) -> Void
     ) {
-        guard !targets.isEmpty, AXIsProcessTrusted() else {
+        guard !targets.isEmpty, WindowControlPermission.granted else {
             DispatchQueue.main.async { completion([]) }
             return
         }
@@ -1694,9 +1709,6 @@ final class WindowService {
     }
     deinit { preparation?.cancel(); memoryPressure?.cancel(); focusRefreshTask?.cancel(); idleClearWork?.cancel() }
     var permitted: Bool { permission() }
-    func requestPermission() async {
-        _ = try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly: true)
-    }
     func setPreviewActive(_ active: Bool) {
         guard previewSessionActive != active else { return }
         previewSessionActive = active

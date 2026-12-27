@@ -17,7 +17,7 @@ enum LaunchArguments {
     static let helpText = """
     ProperTaskbar options:
       --state-dir PATH             Use a custom state directory
-      --status-file                Write status.json telemetry to state directory
+      --status-file                Write local status.json including window titles to the state directory
       --refresh-trace PATH         Write opt-in refresh diagnostics trace to PATH
       --watchdog PID               Run shortcut-lease recovery watchdog for parent PID
       -h, --help                   Print this help and exit

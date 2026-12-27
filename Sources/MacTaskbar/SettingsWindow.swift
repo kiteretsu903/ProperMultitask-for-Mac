@@ -239,8 +239,7 @@ enum SettingsPage: String, CaseIterable {
         }
     }
 
-    static func openAX() {
-        _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+    static func openWindowControlSettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
 
@@ -250,18 +249,6 @@ enum SettingsPage: String, CaseIterable {
 
     static func openTrackpadSettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Trackpad-Settings.extension")!)
-    }
-
-    func openAX() { Self.openAX() }
-
-    func openSC() {
-        Task {
-            // Make a real ScreenCaptureKit request first; preflight alone does not register
-            // the app in the permission list on newer macOS versions.
-            await controller.snapshots.requestPermission()
-            Self.openScreenCaptureSettings()
-            updateStatus()
-        }
     }
 
     func windowDidChangeScreen(_ notification: Notification) { updateStatus() }

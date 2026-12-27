@@ -260,7 +260,7 @@ import TaskbarCore
                 HStack(spacing: 8) {
                     if wg.awaitingPermission {
                         Button(L10n.fmt("Open %@ Settings", WindowControlPermission.name)) {
-                            SettingsWindow.openAX()
+                            model.controller.permissionGuide.begin(.windows)
                         }
                         .accessibilityIdentifier("window-gesture-permission")
                     }

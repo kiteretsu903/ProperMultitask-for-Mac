@@ -60,7 +60,4 @@ enum LaunchOrigin {
         guard let event, event.eventID == AEEventID(kAEOpenApplication) else { return false }
         return event.paramDescriptor(forKeyword:AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
     }
-    static func shouldShowPermissionSettings(accessibility: Bool, isolated: Bool, atLogin: Bool) -> Bool {
-        !accessibility && !isolated && !atLogin
-    }
 }

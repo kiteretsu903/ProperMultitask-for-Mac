@@ -237,7 +237,7 @@ struct ShelfCategoryManagerData {
         }
     }
 
-    var accessibilityGranted: Bool { AXIsProcessTrusted() }
+    var accessibilityGranted: Bool { WindowControlPermission.granted }
     var screenRecordingGranted: Bool { controller.snapshots.permitted }
     var status: String { controller.notice }
     var stickiesCount: Int { controller.stickies.noteCount }
@@ -390,6 +390,7 @@ struct ShelfCategoryManagerData {
 
             if expanded {
                 VStack(alignment: .leading, spacing: 8) {
+                    SourceCodeLink()
                     privacyNote(L10n.tr("No analytics, tracking, or telemetry. Keystrokes, window contents, and screen captures are never logged or uploaded."))
                     privacyNote(L10n.tr("Screen Recording renders live previews in memory only, never recorded or saved to disk."))
                     privacyNote(L10n.fmt("%@ is used only for window management, Dock badges, shortcuts, and gestures.", WindowControlPermission.name))
@@ -627,6 +628,7 @@ struct ShelfCategoryManagerData {
             }
 
             Section {
+                DockPreferenceRow(settings: settings)
                 let login = model.controller.loginLaunch
                 Toggle(L10n.tr("Launch at login"), isOn: model.loginStartup)
                     .toggleStyle(.switch)
@@ -682,7 +684,7 @@ struct ShelfCategoryManagerData {
                         : L10n.tr("Needed for window management, Dock badges, shortcuts, and gestures."),
                     id: "general-permission-window-control"
                 ) {
-                    SettingsWindow.openAX()
+                    model.controller.permissionGuide.begin(.windows)
                 }
 
                 permissionDetailRow(
@@ -693,10 +695,10 @@ struct ShelfCategoryManagerData {
                         : (model.screenRecordingGranted ? .ok(L10n.tr("Enabled")) : (settings.previews ? .issue(L10n.tr("Not enabled")) : .off(L10n.tr("Off")))),
                     description: settings.appPanelOnlyMode
                         ? L10n.tr("Not needed in App Panel only mode.")
-                        : L10n.tr("Only needed for live window previews when hovering over taskbar items."),
+                        : L10n.tr("Provides live previews in the taskbar and Window Switcher. Thumbnails can be cached in memory."),
                     id: "general-permission-screen-recording"
                 ) {
-                    model.owner?.openSC()
+                    model.controller.permissionGuide.begin(.previews)
                 }
                 .disabled(settings.appPanelOnlyMode)
             } header: {
@@ -969,7 +971,7 @@ struct ShelfCategoryManagerData {
                     if settings.previews && !model.screenRecordingGranted {
                         VStack(alignment: .leading, spacing: 6) {
                             note(L10n.tr("Window previews need Screen Recording permission."))
-                            Button(L10n.tr("Open Screen Recording Settings")) { model.owner?.openSC() }
+                            Button(L10n.tr("Open Screen Recording Settings")) { model.controller.permissionGuide.begin(.previews) }
                                 .accessibilityIdentifier("previews-open-screen-recording")
                         }
                     }
@@ -1244,7 +1246,7 @@ struct ShelfCategoryManagerData {
                     .accessibilityIdentifier("shelf-gesture-status")
 
                 if !model.accessibilityGranted {
-                    Button(L10n.fmt("Open %@ Settings", WindowControlPermission.name)) { SettingsWindow.openAX() }
+                    Button(L10n.fmt("Open %@ Settings", WindowControlPermission.name)) { model.controller.permissionGuide.begin(.windows) }
                         .accessibilityIdentifier("shelf-gesture-permission")
                 } else if (!model.controller.globalGesture.registered || model.controller.globalGesture.deviceCount == 0),
                           model.controller.canRetryOpeningGesture {

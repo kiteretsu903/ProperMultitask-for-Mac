@@ -130,7 +130,7 @@ import TaskbarCore
             HStack(spacing: 8) {
                 warning(message).accessibilityIdentifier("shortcut-app-panel-status")
                 Spacer(minLength: 8)
-                Button(L10n.fmt("Open %@ Settings", WindowControlPermission.name)) { SettingsWindow.openAX() }
+                Button(L10n.fmt("Open %@ Settings", WindowControlPermission.name)) { model.controller.permissionGuide.begin(.windows) }
                     .controlSize(.small)
                     .accessibilityIdentifier("shortcut-open-ax")
             }

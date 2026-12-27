@@ -23,7 +23,7 @@ import TaskbarCore
         }
         guard input == nil else { return }
         let tap = SwitcherInput { [weak self] command in self?.handle(command) }
-        failed = !AXIsProcessTrusted() || !tap.start()
+        failed = !WindowControlPermission.granted || !tap.start()
         if !failed { input = tap }
     }
 

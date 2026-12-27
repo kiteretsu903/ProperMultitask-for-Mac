@@ -95,7 +95,7 @@ final class Settings {
         }
     }
     var shelfAppearance: ShelfAppearance {
-        get { defaults.string(forKey: "shelfAppearance").flatMap(ShelfAppearance.init(rawValue:)) ?? .dark }
+        get { defaults.string(forKey: "shelfAppearance").flatMap(ShelfAppearance.init(rawValue:)) ?? .system }
         set { defaults.set(newValue.rawValue,forKey: "shelfAppearance"); changed?() }
     }
     var shelfConfiguration: ShelfConfiguration {
@@ -119,7 +119,19 @@ final class Settings {
     var changed: (() -> Void)?
     init(suite: String? = nil) { defaults = suite.map { UserDefaults(suiteName: $0)! } ?? .standard }
     var allSpaces: Bool { get { defaults.bool(forKey: "allSpaces") } set { defaults.set(newValue, forKey: "allSpaces"); changed?() } }
-    var theme: String { get { defaults.string(forKey: "theme") ?? "black" } set { defaults.set(newValue, forKey: "theme"); changed?() } }
+    var onboardingComplete: Bool {
+        get { defaults.bool(forKey: "onboardingComplete") }
+        set { defaults.set(newValue, forKey: "onboardingComplete") }
+    }
+    var resumePermissions: Bool {
+        get { defaults.bool(forKey: "resumePermissions") }
+        set { defaults.set(newValue, forKey: "resumePermissions") }
+    }
+    var previousDock: Data? {
+        get { defaults.data(forKey: "previousDock") }
+        set { defaults.set(newValue, forKey: "previousDock") }
+    }
+    var theme: String { get { defaults.string(forKey: "theme") ?? "system" } set { defaults.set(newValue, forKey: "theme"); changed?() } }
     func bounded(_ key: String, in range: ClosedRange<Double>, fallback: Double) -> Double {
         let value = defaults.object(forKey: key) as? Double ?? fallback
         return value.isFinite ? min(range.upperBound,max(range.lowerBound,value)) : fallback

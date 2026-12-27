@@ -21,6 +21,7 @@
 "1 app" = "1 个应用";
 "1 app kept a fallback category." = "1 个应用保留了默认分类。";
 "A category with that name already exists." = "已存在同名分类。";
+"A proper desktop experience for your Mac." = "为你的Mac打造更顺手的桌面体验。";
 "AI" = "AI";
 "Accessibility" = "辅助功能";
 "Action Center" = "操作中心";
@@ -90,6 +91,7 @@
 "Apps in selected category" = "所选分类中的应用";
 "Apps in “%@” will move to Other." = "“%@”中的应用将移至“其他”。";
 "Arrange Categories…" = "排列分类…";
+"Arrange windows with a three-finger swipe. Works with Rectangle." = "三指轻扫即可排列窗口，支持Rectangle。";
 "Arrangement not saved" = "未能保存排列布局";
 "Arrangement not saved: %@" = "未能保存排列布局：%@";
 "Attention needed" = "需要处理";
@@ -102,6 +104,7 @@
 "Automatic groups apps by their built-in category. Switch to Custom to edit categories." = "“自动”模式会按应用自带分类进行分组。切换至“自定义”即可编辑分类。";
 "Automatically sort your %lld apps into clean, modern categories on your Mac." = "在您的 Mac 上自动将 %lld 个应用整理为清晰、现代的分类。";
 "Automatically sort your apps into clean, modern categories on your Mac." = "在您的 Mac 上自动将应用整理为清晰、现代的分类。";
+"Back" = "上一步";
 "Background Activity Settings…" = "后台活动设置…";
 "Background opacity" = "背景不透明度";
 "Bar & Windows" = "任务栏与窗口";
@@ -136,6 +139,7 @@
 "Bottom Two Thirds" = "下 2/3 屏";
 "Bring this window to the front once" = "请先将此窗口前置一次";
 "Browsers" = "浏览器";
+"Browsing • We don’t read your history or use your signed-in accounts. A window title or preview may show the current page." = "浏览记录 • 我们不会读取你的浏览历史，也不会使用你已登录的账户。窗口标题或预览可能会显示当前网页。";
 "Built-in shortcuts" = "内置快捷键";
 "Business" = "商务";
 "Cancel" = "取消";
@@ -159,15 +163,18 @@
 "Center Third" = "中间 1/3 屏";
 "Center Three Fourths" = "中间 3/4 屏";
 "Center Two Thirds" = "中间 2/3 屏";
+"Choose Apps limits control to the apps you select. Override System Protections allows control of your entire Mac and all apps." = "“选取App”仅允许控制你选定的应用。“覆盖系统保护”允许控制整台Mac及所有应用。";
 "Choose Manual app order before rearranging this category." = "请先将此分类的应用排序设为“手动”，再调整顺序。";
 "Choose an action for at least one direction." = "请至少为一个方向选择操作。";
 "Choose an application with a bundle identifier." = "请选择带有有效软件包标识符（Bundle ID）的应用。";
+"Choose Override System Protections to manage windows across all your apps." = "选取“覆盖系统保护”，即可管理所有应用的窗口。";
 "Classifying apps (%lld of %lld)…" = "正在分类应用（%lld/%lld）…";
 "Classifying apps with Apple Intelligence…" = "正在使用 Apple 智能分类应用…";
 "Clear Conflicting & Enable" = "清除冲突项并启用";
 "Clear Filter" = "清除筛选";
 "Clear search" = "清除搜索";
 "Clear shortcut" = "清除快捷键";
+"Click + at the bottom and select ProperTaskbar under Recently Requested." = "点按底部的“+”，在最近请求的应用中选取ProperTaskbar。";
 "Click" = "点击";
 "Close %@" = "关闭 %@";
 "Close All" = "全部关闭";
@@ -176,6 +183,7 @@
 "Close Window" = "关闭窗口";
 "Close panel" = "关闭面板";
 "Close window" = "关闭窗口";
+"Close" = "关闭";
 "Collapsed" = "已折叠";
 "Communication" = "通讯";
 "Compact" = "紧凑";
@@ -187,8 +195,10 @@
 "Confirm quitting %lld windowless apps" = "确认退出 %lld 个无窗口应用";
 "Conflict with system gestures detected" = "检测到与系统手势冲突";
 "Conflicting membership for %@. Original layout preserved." = "%@ 的归属关系冲突，已保留原布局。";
+"Continue" = "继续";
 "Continuous Bar" = "连续长条";
 "Continuous bar" = "连续长条";
+"Control • ProperTaskbar manages windows in the background, reads Dock badges and responds to gestures." = "控制 • ProperTaskbar在后台管理窗口、读取程序坞角标并响应手势。";
 "Controls" = "控制";
 "Could Not Import Stickies" = "无法导入便签";
 "Could not capture ⌘Tab. Check Accessibility access." = "无法接管⌘Tab。请检查辅助功能权限。";
@@ -222,6 +232,7 @@
 "Custom Shortcut" = "自定义快捷键";
 "Custom categories and app assignments will be replaced with the default categories." = "自定义分类及应用归属将被替换为默认分类。";
 "Custom color" = "自定义颜色";
+"Customize gestures and the window switcher in Settings." = "你可以在设置中自定义手势和窗口切换器。";
 "Cyan" = "青色";
 "Cycle Stacked Windows" = "切换堆叠窗口";
 "Cycle Stacked Windows Backward" = "反向切换堆叠窗口";
@@ -299,11 +310,13 @@
 "Features" = "功能";
 "Fifth Vertical Eighth" = "纵向第 5 个 1/8 屏";
 "Fifth Vertical Sixth" = "纵向第 5 个 1/6 屏";
+"Files and accounts • App removal moves selected apps to the Trash. Stickies are saved locally and can be exported to a file you choose." = "文件与账户 • 卸载应用时，我们会把你选择的应用移到废纸篓。便签保存在本机，你可以将其导出到指定文件。";
 "Filter Stickies" = "筛选便签";
 "Filter Stickies (⌘F)" = "筛选便签（⌘F）";
 "Filter apps" = "筛选应用";
 "Filter stickies…" = "筛选便签…";
 "Finance" = "财务";
+"Find ProperTaskbar and turn on its switch. If it’s missing, use + to add the app." = "找到ProperTaskbar并打开开关。如果列表中没有它，请点按“+”添加。";
 "Finder" = "访达";
 "Finder is never quit by Quit Windowless." = "“退出无窗口应用”不会退出访达。";
 "Fingers" = "手指数";
@@ -315,6 +328,7 @@
 "First Vertical Eighth" = "纵向第 1 个 1/8 屏";
 "First Vertical Sixth" = "纵向第 1 个 1/6 屏";
 "Float Above Windows" = "置顶悬浮显示";
+"Float notes above other windows." = "让便签悬浮在其他窗口上方。";
 "Float Sticky Window" = "将便签置顶悬浮";
 "Floating Capsules" = "悬浮胶囊";
 "Floating capsules" = "悬浮胶囊";
@@ -350,6 +364,7 @@
 "Gesture capture stopped." = "手势监听已停止。";
 "Gesture capture unavailable." = "手势监听不可用。";
 "Gestures" = "手势";
+"Get Started" = "开始使用";
 "Global keyboard shortcuts or pinch gesture need reconnection." = "全局键盘快捷键或捏合手势需要重新连接。";
 "Global shortcuts" = "全局快捷键";
 "Graphics & Design" = "图形和设计";
@@ -364,6 +379,8 @@
 "Halve Width Right" = "向右减半宽度";
 "Health & Fitness" = "健康健美";
 "Height" = "高度";
+"Hidden on the left." = "已在左侧自动隐藏。";
+"Hidden on the right." = "已在右侧自动隐藏。";
 "Hidden" = "已隐藏";
 "Hidden Apps" = "隐藏的应用";
 "Hidden apps" = "隐藏的应用";
@@ -378,8 +395,10 @@
 "Home" = "主页";
 "Hover" = "悬停";
 "Hover Previews" = "悬停预览";
+"How we use this permission" = "我们如何使用此权限";
 "Icon Only" = "仅显示图标";
 "Icons fill capsule height" = "图标填满胶囊高度";
+"If macOS asks you to reopen ProperTaskbar, setup will resume." = "如果macOS提示你重新打开ProperTaskbar，重开后可继续设置。";
 "Ignore" = "忽略";
 "Ignore %@" = "忽略 %@";
 "Ignore All" = "全部忽略";
@@ -392,6 +411,7 @@
 "In folder %@" = "位于文件夹“%@”中";
 "Include hidden apps" = "包含已隐藏的应用";
 "Include minimized windows" = "包含已最小化的窗口";
+"Input and windows • We use keyboard shortcuts without logging what you type. We read window titles and positions to manage windows, including those in the background." = "输入与窗口 • 使用键盘快捷键时，我们不会记录你键入的内容。为了管理窗口，我们会读取窗口标题和位置，包括后台窗口。";
 "Inspecting installed apps…" = "正在检查已安装的应用…";
 "Install Rectangle or select macOS Window Tiling actions." = "请安装 Rectangle，或选择 macOS 窗口拼贴操作。";
 "Invalid application order. The original file was kept." = "应用排序数据无效，已保留原文件。";
@@ -429,6 +449,7 @@
 "Lifestyle" = "生活";
 "Light" = "浅色";
 "List" = "列表";
+"Live Window Previews" = "实时窗口预览";
 "Loading Rectangle settings…" = "正在读取 Rectangle 设置…";
 "Loading applications…" = "正在加载应用…";
 "Login Items" = "登录项";
@@ -437,7 +458,10 @@
 "Lower Middle Center Right Sixteenth" = "偏下中右 1/16 屏";
 "Lower Middle Left Sixteenth" = "偏下左侧 1/16 屏";
 "Lower Middle Right Sixteenth" = "偏下右侧 1/16 屏";
+"macOS Dock" = "macOS程序坞";
+"macOS may ask to bypass the window picker so previews can appear automatically." = "为了自动显示预览，macOS可能会询问是否允许绕过窗口选择器。";
 "Main display" = "主显示器";
+"Make It Yours" = "按你的习惯设置";
 "Make Larger" = "放大窗口";
 "Make Smaller" = "缩小窗口";
 "Manage Apps & Categories" = "管理应用与分类";
@@ -480,6 +504,8 @@
 "More items" = "更多项目";
 "More windows" = "更多窗口";
 "Most used" = "最常使用";
+"Move & Hide" = "移到右侧并隐藏";
+"Move the Dock to the right and automatically hide it to make room for the taskbar." = "将程序坞移到右侧并自动隐藏，为任务栏留出空间。";
 "Move" = "移动";
 "Move %@ to another category" = "将 %@ 移至其他分类";
 "Move Down" = "向下移动";
@@ -520,6 +546,8 @@
 "Next Window" = "下一个窗口";
 "Nine-grid" = "九宫格";
 "Ninths" = "九分屏";
+"No analytics or tracking." = "不做数据分析或跟踪。";
+"No keystroke logging." = "不记录按键。";
 "No Open Windows" = "无打开窗口";
 "No Preview" = "无预览";
 "No analytics, tracking, or telemetry. Keystrokes, window contents, and screen captures are never logged or uploaded." = "无任何分析、追踪或遥测。按键输入、窗口内容与屏幕截图绝不会被记录或上传。";
@@ -536,7 +564,9 @@
 "No matching stickies" = "没有匹配的便签";
 "No per-app overrides" = "没有单独设置显示样式的应用";
 "No pinned apps" = "没有已固定的应用";
+"No recordings are saved. No audio is captured." = "不保存录屏，不采集音频。";
 "No running apps" = "没有运行中的应用";
+"No screen recordings saved or uploaded." = "不保存或上传屏幕录像。";
 "No trackpad connected" = "未连接触控板";
 "No trackpad found." = "未找到触控板。";
 "None" = "无";
@@ -550,7 +580,6 @@
 "Off. Restart Rectangle to apply." = "已关闭。请重启 Rectangle 以生效。";
 "Only apps in Other" = "仅“其他”中的应用";
 "Only available for apps shown in the Dock (pinned or running)." = "仅对显示在程序坞中的已固定或运行中应用有效。";
-"Only needed for live window previews when hovering over taskbar items." = "仅在悬停任务栏项目显示实时窗口预览时需要。";
 "Open" = "打开";
 "Open %@ Settings" = "打开“%@”设置";
 "Open App Panel" = "打开应用面板";
@@ -564,6 +593,7 @@
 "Open Trackpad Settings" = "打开“触控板”设置";
 "Open on" = "打开位置";
 "Optional" = "可选";
+"Optional. See live window previews in your taskbar and Window Switcher." = "可选。在任务栏和窗口切换器中查看实时窗口预览。";
 "Options" = "选项";
 "Organize" = "开始整理";
 "Organize Apps with Apple Intelligence" = "使用 Apple 智能整理应用";
@@ -594,7 +624,9 @@
 "Per-App Display" = "单应用显示样式";
 "Performance" = "性能";
 "Permissions & System" = "权限与系统";
+"Permissions" = "权限";
 "Photography" = "摄影";
+"Photos • We never access your photo library." = "照片 • 我们绝不会访问你的照片图库。";
 "Pin" = "固定";
 "Pin Running App…" = "固定运行中的应用…";
 "Pin apps to the taskbar" = "将应用固定到任务栏";
@@ -617,10 +649,13 @@
 "Previews" = "窗口预览";
 "Previous Display" = "移至上一个显示器";
 "Previous Window" = "上一个窗口";
+"Privacy & Security" = "隐私与安全性";
 "Privacy" = "隐私";
 "Productivity" = "效率";
+"ProperTaskbar needs permission to manage windows across all your apps. macOS may show warnings about access to personal data when you grant this permission." = "ProperTaskbar需要这项权限来管理所有应用的窗口。授权时，macOS可能会显示有关访问个人数据的警告。";
 "ProperTaskbar needs permission to move this application to the Trash." = "ProperTaskbar 需要权限才能将此应用移到废纸篓。";
 "Protected preview images" = "受保护的预览缓存";
+"Provides live previews in the taskbar and Window Switcher. Thumbnails can be cached in memory." = "在任务栏和窗口切换器中显示实时预览。缩略图可缓存在内存中。";
 "Purple" = "紫色";
 "Put in Other" = "放入“其他”";
 "Quality & Behavior" = "画质与行为";
@@ -674,6 +709,7 @@
 "Replace All" = "全部替换";
 "Replaced stickies with %lld imported stickies." = "已替换为导入的 %lld 条便签。";
 "Replaced stickies with 1 imported sticky." = "已替换为导入的 1 条便签。";
+"Required to switch and manage windows, read Dock badges and use global shortcuts and gestures." = "切换和管理窗口、读取程序坞角标、使用全局快捷键和手势需要此权限。";
 "Required" = "必需";
 "Required for shortcuts, gestures, and badges." = "用于快捷键、手势和通知角标。";
 "Required for windows, shortcuts, and gestures." = "用于窗口管理、快捷键和手势。";
@@ -724,6 +760,7 @@
 "Scale Fast" = "缩放（快速）";
 "Scanning installed apps…" = "正在扫描已安装的应用…";
 "Scope" = "范围";
+"Screen & System Audio Recording" = "屏幕与系统音频录制";
 "Screen Recording" = "录屏";
 "Screen Recording renders live previews in memory only, never recorded or saved to disk." = "录屏权限仅在内存中渲染实时窗口预览，绝不会录制视频或保存到磁盘。";
 "Search" = "搜索";
@@ -736,6 +773,7 @@
 "Second Vertical Eighth" = "纵向第 2 个 1/8 屏";
 "Second Vertical Sixth" = "纵向第 2 个 1/6 屏";
 "Security & Network" = "安全与网络";
+"See what’s running and quit apps you no longer need." = "查看正在运行的应用，退出不再使用的应用。";
 "Select a category" = "请选择分类";
 "Selected" = "已选中";
 "Selected app was not found in the App Panel list." = "在应用面板列表中未找到所选应用。";
@@ -802,6 +840,7 @@
 "Startup & Menu Bar" = "启动与菜单栏";
 "Status" = "状态";
 "Status updates automatically when returning from System Settings." = "从“系统设置”返回后状态将自动更新。";
+"Step %lld of %lld" = "第%lld步，共%lld步";
 "Stickies" = "便签";
 "Stickies (when editing)" = "便签（编辑时）";
 "Stickies Settings…" = "便签设置…";
@@ -824,12 +863,15 @@
 "Swipe right" = "向右轻扫";
 "Swipe up" = "向上轻扫";
 "Swipes over windows from these apps will not trigger window snapping or minimizing." = "在这些应用的窗口上轻扫不会触发窗口贴靠或最小化。";
+"Switch between individual windows with ⌘ Tab." = "用⌘ Tab在各个窗口之间切换。";
 "Switch Snap with to Rectangle or change actions." = "请将“贴靠方式”切换为 Rectangle，或更改手势操作。";
 "Switch app groups" = "切换应用组";
 "Switch pages" = "翻页";
 "Switch to items 1–9" = "切换到第 1–9 项";
 "Switch windows" = "切换窗口";
+"System & App Protection Override" = "系统与App保护覆盖";
 "System" = "系统";
+"Taskbar Size" = "任务栏大小";
 "Taskbar" = "任务栏";
 "Taskbar Exclusions" = "任务栏排除列表";
 "Taskbar Settings…" = "任务栏设置…";
@@ -912,6 +954,7 @@
 "Top Third" = "上 1/3 屏";
 "Top Two Thirds" = "上 2/3 屏";
 "Trackpad Gesture" = "触控板手势";
+"Trackpad Gestures" = "触控板手势";
 "Trackpad Settings" = "触控板设置";
 "Trackpad disconnected." = "触控板已断开连接。";
 "Trackpad gestures are unavailable on this system." = "此系统不支持触控板手势。";
@@ -953,12 +996,17 @@
 "Using macOS Window Tiling." = "正在使用 macOS 窗口拼贴。";
 "Utilities" = "工具";
 "Video" = "视频";
+"View source on GitHub" = "在GitHub上查看源代码";
 "Wait for the installed application scan to finish." = "请等待已安装应用的扫描完成。";
 "Waiting for desktop state" = "正在等待桌面状态";
+"We don’t need your photos, messages, or browsing history. We will never collect them." = "我们不需要你的照片、信息或浏览历史，也永远不会收集这些数据。";
+"We will never collect your photos, messages, or browsing history." = "我们绝不会收集你的照片、信息或浏览历史记录。";
 "Weather" = "天气";
+"Welcome to ProperTaskbar" = "欢迎使用ProperTaskbar";
 "When Full" = "空间不足时";
 "Width" = "宽度";
 "Window Gestures" = "窗口手势";
+"Window Management" = "窗口管理";
 "Window Swipes" = "窗口轻扫";
 "Window Switcher" = "窗口切换器";
 "Window gestures" = "窗口手势";
@@ -972,8 +1020,10 @@
 "Windows to show" = "窗口范围";
 "With Windows" = "有打开窗口";
 "Yellow" = "黄色";
+"Your data stays on your Mac." = "你的数据只留在你的Mac上。";
 "Your existing settings are preserved and restored when you turn off App Panel only mode." = "您现有的设置将会保留，关闭仅应用面板模式后自动恢复。";
 "Your existing stickies file could not be read, so Merge is unavailable. Replace All overwrites that file with the imported stickies." = "无法读取现有便签文件，因此“合并”不可用。选择“全部替换”将用导入的便签覆盖原文件。";
+"Your privacy comes first." = "你的隐私最重要。";
 "Your updated Rectangle settings are saved. Restart Rectangle to apply them." = "新的 Rectangle 设置已保存。请重启 Rectangle 以生效。";
 "Your updated gap is saved. Restart Rectangle to use it for new window arrangements." = "新的底部边距已保存。重启 Rectangle 后将在后续窗口排列中生效。";
 "active" = "当前活跃";
@@ -988,6 +1038,7 @@
 "macOS uses %lld-finger gestures for system actions." = "macOS 正将 %lld 指手势用于系统操作。";
 "main display only" = "仅主显示器";
 "running in background" = "在后台运行";
+"You’re all set." = "设置完成";
 "↩ or Space" = "↩ 或空格键";
 "⌃  Control + 1–9" = "⌃  Control + 1–9";
 "⌃⇧  Control + Shift + 1–9" = "⌃⇧  Control + Shift + 1–9";

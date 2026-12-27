@@ -227,7 +227,7 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
     public var bindings: [ShortcutAction: KeyCombo]
     public var taskbarSlotModifier: TaskbarSlotModifier
 
-    public var replaceCommandTab = false
+    public var replaceCommandTab = true
     public var switcherCurrentDesktop = false
     public var switcherMinimized = true
     public var switcherHidden = true

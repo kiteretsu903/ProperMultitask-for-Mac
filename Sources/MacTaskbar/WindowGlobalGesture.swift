@@ -284,7 +284,7 @@ final class WindowGestureRuntime: @unchecked Sendable {
         bus: TrackpadMultitouchBus = .shared,
         desktop: (any ShelfDesktopMonitoring)? = nil,
         systemSettings: @escaping () -> ShelfGestureSystemSettings = { .read() },
-        permission: @escaping () -> Bool = { AXIsProcessTrusted() },
+        permission: @escaping () -> Bool = { WindowControlPermission.granted },
         makeMonitor: @escaping (@escaping () -> Void) -> any ShelfGestureDeviceMonitor = { ShelfTrackpadMonitor(changed: $0) },
         rectangleInstalled: @escaping () -> Bool = {
             NSWorkspace.shared.urlForApplication(withBundleIdentifier: RectanglePreferences.domain) != nil

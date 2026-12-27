@@ -252,6 +252,13 @@
       "last_verified_macos": "27.3"
     },
     {
+      "symbol": "com.apple.dock",
+      "kind": "defaults-domain",
+      "owner": ["Sources/MacTaskbar/DockPreferenceRow.swift"],
+      "failure_behavior": "Report preference or Dock restart failures and retain the original settings for undo.",
+      "last_verified_macos": "27.3"
+    },
+    {
       "symbol": "com.apple.AppleMultitouchTrackpad",
       "kind": "defaults-domain",
       "owner": ["Sources/MacTaskbar/ShelfDesktopMode.swift"],

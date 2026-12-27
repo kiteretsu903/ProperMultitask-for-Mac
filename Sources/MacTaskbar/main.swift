@@ -28,6 +28,16 @@ catch { print("ProperTaskbar could not take ownership of this state directory: \
     var terminating = false
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller = TaskbarController(stateDirectory: directory, writeStatusFile: launchOptions.writeStatusFile)
+        let launchedAtLogin = LaunchOrigin.isLoginEvent(NSAppleEventManager.shared().currentAppleEvent)
+        if !launchedAtLogin && !controller.settings.appPanelOnlyMode &&
+            !controller.settings.onboardingComplete {
+            controller.onboarding = Onboarding(delegate: self)
+            controller.onboarding?.show()
+        } else {
+            start(launchedAtLogin: launchedAtLogin)
+        }
+    }
+    func start(launchedAtLogin: Bool) {
         let syncStatusBar = { [weak controller] in
             guard let controller else { return }
             Self.statusBarVisibility.setInserted(controller.settings.showMenuBarIcon)
@@ -35,7 +45,6 @@ catch { print("ProperTaskbar could not take ownership of this state directory: \
         }
         controller.onStatusMenuChange = syncStatusBar
         syncStatusBar()
-        let launchedAtLogin = LaunchOrigin.isLoginEvent(NSAppleEventManager.shared().currentAppleEvent)
         controller.start(launchedAtLogin: launchedAtLogin)
         if !launchedAtLogin && controller.settings.appPanelOnlyMode {
             controller.openShelfForManualLaunch()
