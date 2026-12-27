@@ -321,18 +321,43 @@ private struct GuideCard: View {
     }
 
     func end() {
+        session?.cancel()
+        session = nil
         guard review != nil || hud != nil else { return }
         // Done or switching apps can beat the first poll after Later. Finish
         // checking outside the HUD task, without holding the window open.
         if let pid = previewSettingsPID, !controller.snapshots.permitted { checkPreviews(pid) }
+        let settingsPID = previewSettingsPID
         previewSettingsPID = nil
-        session?.cancel()
-        session = nil
         hud?.orderOut(nil)
         hud = nil
         review?.orderOut(nil)
         review = nil
         if let host {
+            if let settingsPID, host === controller.onboarding?.window {
+                // The picker alert can arrive after Done, even after a successful capture.
+                // Only follow the system handoff, never a switch to another app.
+                let workspace = NSWorkspace.shared
+                let events = workspace.notificationCenter.notifications(named: NSWorkspace.didActivateApplicationNotification)
+                var inPrompt = workspace.frontmostApplication?.bundleIdentifier == "com.apple.UserNotificationCenter"
+                session = Task { [weak self, weak host] in
+                    for await event in events {
+                        guard !Task.isCancelled, let self, let host, host.isVisible,
+                              let setup = controller.onboarding, setup.window === host, setup.page == .permissions,
+                              let app = event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+                        if app.bundleIdentifier == "com.apple.UserNotificationCenter" {
+                            inPrompt = true
+                            host.orderFrontRegardless()
+                        } else if app.processIdentifier != getpid() {
+                            if inPrompt, app.processIdentifier == settingsPID,
+                               workspace.frontmostApplication?.processIdentifier == settingsPID {
+                                setup.show()
+                            }
+                            return
+                        }
+                    }
+                }
+            }
             NSApp.activate()
             host.makeKeyAndOrderFront(nil)
             host.orderFrontRegardless()
