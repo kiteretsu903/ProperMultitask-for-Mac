@@ -1108,6 +1108,23 @@ import TaskbarCore
               let bar = panels[display.geometry.id] else { return nil }
         return (display, bar)
     }
+    func shelfPreviewAnchor(for preferredScreen: NSScreen?) -> PanelPreviewAnchor? {
+        guard !settings.appPanelOnlyMode else { return nil }
+        let target: (display: DisplayState, bar: BarPanel)?
+        if let preferredScreen,
+           let display = displays.first(where: { $0.screen === preferredScreen || $0.screen.frame == preferredScreen.frame }),
+           let bar = panels[display.geometry.id] {
+            target = (display, bar)
+        } else {
+            target = shelfOpeningTarget(.main) ?? displays.compactMap { display in
+                panels[display.geometry.id].map { (display, $0) }
+            }.first
+        }
+        guard let (display, bar) = target else { return nil }
+        let button = screenRect(bar.shelfButton)
+        guard !button.isEmpty else { return nil }
+        return PanelPreviewAnchor(button: button, visible: display.screen.visibleFrame)
+    }
     private func shelfPresentationTarget(_ mode: ShelfGestureDisplay, retainingPanel: Bool = false) -> (display: DisplayState, anchor: NSRect)? {
         if settings.appPanelOnlyMode {
             guard let display = targetDisplay(for: mode, retainingPanel: retainingPanel) else { return nil }

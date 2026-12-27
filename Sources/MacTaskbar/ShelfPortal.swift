@@ -1990,7 +1990,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         revealSubmission = nil
     }
 
-    private static func revealCoordinates(_ opener:NSRect,_ frame:NSRect,in envelope:NSRect) -> (NSRect,NSRect) {
+    static func revealCoordinates(_ opener:NSRect,_ frame:NSRect,in envelope:NSRect) -> (NSRect,NSRect) {
         func local(_ frame:NSRect) -> NSRect {
             NSRect(x:frame.minX-envelope.minX-ShelfReveal.shadowInset,
                    y:envelope.maxY-frame.maxY-ShelfReveal.shadowInset,width:frame.width,height:frame.height)

@@ -307,11 +307,73 @@ struct BarSample: View {
     }
 }
 
+struct PanelPreviewAnchor: Equatable {
+    let button: NSRect
+    let visible: NSRect
+}
+
+struct PanelPreviewGeometry: Equatable {
+    let destination: NSRect
+    let opener: NSRect
+    let envelope: NSRect
+
+    @MainActor static func resolve(
+        configuration: ShelfConfiguration,
+        style: TaskbarStyle,
+        alignment: TaskbarAlignment,
+        showAppsLabel: Bool,
+        liveAnchor: PanelPreviewAnchor?,
+        fallbackScreenWidth: CGFloat? = nil
+    ) -> Self {
+        let panelSize = CGSize(width: configuration.width, height: configuration.height)
+        let opener: NSRect
+        let visible: NSRect
+        if let liveAnchor, !liveAnchor.button.isEmpty, !liveAnchor.visible.isEmpty {
+            opener = liveAnchor.button
+            visible = liveAnchor.visible
+        } else {
+            let metrics = style.metrics
+            let showsLabel = !style.isVista && showAppsLabel
+            let launcherWidth = max(24, style.launcherWidth(showLabel: showsLabel))
+            let launcherHeight = max(24, style.launcherHeight)
+            let screenWidth = max(panelSize.width + 24, fallbackScreenWidth ?? 1440)
+            let screenHeight = max(panelSize.height + metrics.barHeight + 32, 900)
+            visible = NSRect(x: 0, y: 0, width: screenWidth, height: screenHeight)
+            let x = alignment.origin(
+                contentWidth: launcherWidth,
+                panelWidth: visible.width,
+                leading: metrics.leadingInset,
+                trailing: metrics.trailingInset
+            )
+            let y = style.isVista ? 0 : metrics.controlY
+            opener = NSRect(x: x, y: y, width: launcherWidth, height: launcherHeight)
+        }
+        var destination = ShelfPortal.frame(
+            anchor: opener,
+            visible: visible,
+            configuration: configuration,
+            alignment: alignment
+        )
+        if destination.size != panelSize {
+            let above = destination.midY >= opener.midY
+            let x = alignment == .center ? destination.midX - panelSize.width / 2 : destination.minX
+            let y = above ? opener.maxY + 8 : opener.minY - 8 - panelSize.height
+            destination = NSRect(x: x.rounded(), y: y.rounded(), width: panelSize.width, height: panelSize.height)
+        }
+        let envelope = ShelfReveal.envelope(anchor: opener, destination: destination)
+        return Self(destination: destination, opener: opener, envelope: envelope)
+    }
+}
+
 struct PanelSample: View {
     let configuration: ShelfConfiguration
     let appearance: ShelfAppearance
     let motion: ShelfAnimation
     let style: TaskbarStyle
+    var alignment: TaskbarAlignment = .center
+    var showAppsLabel: Bool = true
+    var liveAnchor: PanelPreviewAnchor? = nil
+    var fallbackScreenWidth: CGFloat? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -320,7 +382,9 @@ struct PanelSample: View {
             .frame(width: configuration.width * scale, height: configuration.height * scale)
             .overlay {
                 PanelRevealSample(configuration: configuration, appearance: appearance,
-                                  style: style, motion: motion, reduceMotion: reduceMotion)
+                                  style: style, motion: motion, alignment: alignment,
+                                  showAppsLabel: showAppsLabel, liveAnchor: liveAnchor,
+                                  fallbackScreenWidth: fallbackScreenWidth, reduceMotion: reduceMotion)
                     .frame(width: configuration.width, height: configuration.height)
                     .scaleEffect(scale)
             }
@@ -335,16 +399,24 @@ struct PanelRevealSample: NSViewRepresentable {
     let appearance: ShelfAppearance
     let style: TaskbarStyle
     let motion: ShelfAnimation
+    var alignment: TaskbarAlignment = .center
+    var showAppsLabel: Bool = true
+    var liveAnchor: PanelPreviewAnchor? = nil
+    var fallbackScreenWidth: CGFloat? = nil
     let reduceMotion: Bool
 
     func makeNSView(context: Context) -> PanelRevealPreviewView {
         PanelRevealPreviewView(configuration: configuration, appearance: appearance,
-                               style: style, motion: motion, reduceMotion: reduceMotion)
+                               style: style, motion: motion, alignment: alignment,
+                               showAppsLabel: showAppsLabel, liveAnchor: liveAnchor,
+                               fallbackScreenWidth: fallbackScreenWidth, reduceMotion: reduceMotion)
     }
 
     func updateNSView(_ view: PanelRevealPreviewView, context: Context) {
         view.update(configuration: configuration, appearance: appearance,
-                    style: style, motion: motion, reduceMotion: reduceMotion)
+                    style: style, motion: motion, alignment: alignment,
+                    showAppsLabel: showAppsLabel, liveAnchor: liveAnchor,
+                    fallbackScreenWidth: fallbackScreenWidth, reduceMotion: reduceMotion)
     }
 
     static func dismantleNSView(_ view: PanelRevealPreviewView, coordinator: ()) {
@@ -361,6 +433,10 @@ struct PanelRevealSample: NSViewRepresentable {
     private var shelfAppearance: ShelfAppearance
     private var style: TaskbarStyle
     private var motion: ShelfAnimation
+    private var alignment: TaskbarAlignment
+    private var showAppsLabel: Bool
+    private var liveAnchor: PanelPreviewAnchor?
+    private var fallbackScreenWidth: CGFloat?
     private var reduceMotion: Bool
     private var animationEpoch: UInt64 = 0
     private var pendingUpdate: DispatchWorkItem?
@@ -368,11 +444,17 @@ struct PanelRevealSample: NSViewRepresentable {
     override var isFlipped: Bool { true }
 
     init(configuration: ShelfConfiguration, appearance: ShelfAppearance,
-         style: TaskbarStyle, motion: ShelfAnimation, reduceMotion: Bool) {
+         style: TaskbarStyle, motion: ShelfAnimation, alignment: TaskbarAlignment,
+         showAppsLabel: Bool, liveAnchor: PanelPreviewAnchor?,
+         fallbackScreenWidth: CGFloat?, reduceMotion: Bool) {
         self.configuration = configuration
         self.shelfAppearance = appearance
         self.style = style
         self.motion = motion
+        self.alignment = alignment
+        self.showAppsLabel = showAppsLabel
+        self.liveAnchor = liveAnchor
+        self.fallbackScreenWidth = fallbackScreenWidth
         self.reduceMotion = reduceMotion
         let panelSize = CGSize(width: configuration.width, height: configuration.height)
         canvas = ShelfCanvas(frame: CGRect(origin: .zero, size: panelSize))
@@ -380,7 +462,7 @@ struct PanelRevealSample: NSViewRepresentable {
         super.init(frame: CGRect(origin: .zero, size: panelSize))
         wantsLayer = true
         clipsToBounds = false
-        placeRevealHost()
+        placeRevealHostForRest()
         revealHost.present(CGRect(origin: .zero, size: panelSize))
         scheduleSync(playOpening: false)
     }
@@ -393,7 +475,9 @@ struct PanelRevealSample: NSViewRepresentable {
     }
 
     func update(configuration: ShelfConfiguration, appearance: ShelfAppearance,
-                style: TaskbarStyle, motion: ShelfAnimation, reduceMotion: Bool) {
+                style: TaskbarStyle, motion: ShelfAnimation, alignment: TaskbarAlignment,
+                showAppsLabel: Bool, liveAnchor: PanelPreviewAnchor?,
+                fallbackScreenWidth: CGFloat?, reduceMotion: Bool) {
         let motionChanged = self.motion != motion
         let sizeChanged = self.configuration.width != configuration.width || self.configuration.height != configuration.height
         let contentChanged = self.configuration != configuration || self.shelfAppearance != appearance || self.style != style || motionChanged
@@ -401,13 +485,17 @@ struct PanelRevealSample: NSViewRepresentable {
         self.shelfAppearance = appearance
         self.style = style
         self.motion = motion
+        self.alignment = alignment
+        self.showAppsLabel = showAppsLabel
+        self.liveAnchor = liveAnchor
+        self.fallbackScreenWidth = fallbackScreenWidth
         self.reduceMotion = reduceMotion
 
         if sizeChanged {
             cancelAnimation()
             let panelSize = CGSize(width: configuration.width, height: configuration.height)
             revealHost.logicalSize = panelSize
-            placeRevealHost()
+            placeRevealHostForRest()
             revealHost.present(CGRect(origin: .zero, size: panelSize))
         }
         if motionChanged {
@@ -427,6 +515,7 @@ struct PanelRevealSample: NSViewRepresentable {
         revealHost.windowWarpActive = false
         unwrapGenieSurface()
         revealHost.cancelReveal()
+        placeRevealHostForRest()
         revealHost.present(CGRect(origin: .zero, size: CGSize(width: configuration.width, height: configuration.height)))
     }
 
@@ -452,29 +541,44 @@ struct PanelRevealSample: NSViewRepresentable {
         canvas.layoutSubtreeIfNeeded()
     }
 
-    private func previewGeometry() -> (destination: NSRect, opener: NSRect, envelope: NSRect) {
-        let panelSize = CGSize(width: configuration.width, height: configuration.height)
-        let launcherHeight = max(24, style.launcherHeight)
-        let launcherWidth = max(launcherHeight, style.launcherWidth(showLabel: true))
-        let launcherGap: CGFloat = 20
-        let destination = NSRect(x: 0, y: launcherHeight + launcherGap, width: panelSize.width, height: panelSize.height)
-        let opener = NSRect(x: destination.midX - launcherWidth / 2, y: 0, width: launcherWidth, height: launcherHeight)
-        let envelope = ShelfReveal.envelope(anchor: opener, destination: destination)
-        return (destination, opener, envelope)
+    private func resolvedGeometry() -> PanelPreviewGeometry {
+        PanelPreviewGeometry.resolve(
+            configuration: configuration,
+            style: style,
+            alignment: alignment,
+            showAppsLabel: showAppsLabel,
+            liveAnchor: liveAnchor,
+            fallbackScreenWidth: fallbackScreenWidth ?? window?.screen?.frame.width
+        )
     }
 
-    private func placeRevealHost() {
-        let (destination, _, envelope) = previewGeometry()
+    private func placeRevealHostForRest() {
+        let inset = ShelfReveal.shadowInset
         if revealHost.superview !== self {
             revealHost.removeFromSuperview()
             addSubview(revealHost)
         }
         revealHost.autoresizingMask = []
         revealHost.frame = NSRect(
-            x: -(destination.minX - envelope.minX),
-            y: -(envelope.maxY - destination.maxY),
-            width: envelope.width,
-            height: envelope.height
+            x: -inset,
+            y: -inset,
+            width: configuration.width + inset * 2,
+            height: configuration.height + inset * 2
+        )
+        revealHost.setBoundsOrigin(NSPoint(x: -inset, y: -inset))
+    }
+
+    private func placeRevealHost(for geometry: PanelPreviewGeometry) {
+        if revealHost.superview !== self {
+            revealHost.removeFromSuperview()
+            addSubview(revealHost)
+        }
+        revealHost.autoresizingMask = []
+        revealHost.frame = NSRect(
+            x: -(geometry.destination.minX - geometry.envelope.minX),
+            y: -(geometry.envelope.maxY - geometry.destination.maxY),
+            width: geometry.envelope.width,
+            height: geometry.envelope.height
         )
         revealHost.setBoundsOrigin(NSPoint(x: -ShelfReveal.shadowInset, y: -ShelfReveal.shadowInset))
     }
@@ -484,7 +588,7 @@ struct PanelRevealSample: NSViewRepresentable {
         surface.detach()
         surface.removeFromSuperview()
         genieSurface = nil
-        placeRevealHost()
+        placeRevealHostForRest()
     }
 
     private func playOpening(epoch: UInt64) {
@@ -497,20 +601,9 @@ struct PanelRevealSample: NSViewRepresentable {
 
     private func playRevealHost(reduced: Bool, epoch: UInt64) {
         unwrapGenieSurface()
-        placeRevealHost()
-        let (destination, opener, envelope) = previewGeometry()
-        let origin = NSRect(
-            x: opener.minX - envelope.minX - ShelfReveal.shadowInset,
-            y: envelope.maxY - opener.maxY - ShelfReveal.shadowInset,
-            width: opener.width,
-            height: opener.height
-        )
-        let final = NSRect(
-            x: destination.minX - envelope.minX - ShelfReveal.shadowInset,
-            y: envelope.maxY - destination.maxY - ShelfReveal.shadowInset,
-            width: destination.width,
-            height: destination.height
-        )
+        let geometry = resolvedGeometry()
+        placeRevealHost(for: geometry)
+        let (origin, final) = ShelfPortal.revealCoordinates(geometry.opener, geometry.destination, in: geometry.envelope)
         let revealMotion = ShelfRevealMotion(animation: motion, closing: false, reduced: reduced, from: 0, previous: nil)
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
@@ -526,11 +619,14 @@ struct PanelRevealSample: NSViewRepresentable {
 
     private func settleRevealHost(reduced: Bool) {
         if !reduced && revealHost.settleFlatReveal() { return }
+        placeRevealHostForRest()
         revealHost.present(CGRect(origin: .zero, size: CGSize(width: configuration.width, height: configuration.height)))
     }
 
     private func playGenie(epoch: UInt64) -> Bool {
-        let (destination, opener, _) = previewGeometry()
+        let geometry = resolvedGeometry()
+        let destination = geometry.destination
+        let opener = geometry.opener
         let backingScale = window?.backingScaleFactor ?? 2
         let source = destination.insetBy(dx: -ShelfReveal.shadowInset, dy: -ShelfReveal.shadowInset)
         let direction = ShelfPortal.genieDirection(anchor: opener, panel: destination)

@@ -52,15 +52,64 @@ import TaskbarCore
         XCTAssertLessThan(sample.convert(sample.bounds, to: host).height, height)
     }
 
+    func testAppPanelPreviewGeometryMatchesLiveAnchorSideGapAlignmentAndFallback() {
+        let config = ShelfConfiguration()
+        let style = TaskbarStyle()
+        let visible = NSRect(x: 0, y: 0, width: 1728, height: 1080)
+
+        // Centered taskbar: Apps button sits at the leading edge of the centered button group,
+        // so widening the group shifts opener left while destination stays centered with an 8pt gap.
+        let narrowAnchor = PanelPreviewAnchor(button: NSRect(x: 680, y: 6, width: 82, height: 32), visible: visible)
+        let wideAnchor = PanelPreviewAnchor(button: NSRect(x: 340, y: 6, width: 82, height: 32), visible: visible)
+        let narrow = PanelPreviewGeometry.resolve(configuration: config, style: style, alignment: .center, showAppsLabel: true, liveAnchor: narrowAnchor)
+        let wide = PanelPreviewGeometry.resolve(configuration: config, style: style, alignment: .center, showAppsLabel: true, liveAnchor: wideAnchor)
+        XCTAssertEqual(narrow.destination, ShelfPortal.frame(anchor: narrowAnchor.button, visible: visible, configuration: config, alignment: .center))
+        XCTAssertEqual(wide.destination, ShelfPortal.frame(anchor: wideAnchor.button, visible: visible, configuration: config, alignment: .center))
+        XCTAssertEqual(narrow.destination.minY - narrow.opener.maxY, 8, accuracy: 0.5)
+        XCTAssertLessThan(wide.opener.minX - wide.destination.minX, narrow.opener.minX - narrow.destination.minX)
+
+        // Left alignment pins destination leading edge to anchor (clamped to safe margin) with an 8pt gap.
+        let leftAnchor = PanelPreviewAnchor(button: NSRect(x: 6, y: 6, width: 82, height: 32), visible: visible)
+        let left = PanelPreviewGeometry.resolve(configuration: config, style: style, alignment: .left, showAppsLabel: true, liveAnchor: leftAnchor)
+        XCTAssertEqual(left.destination, ShelfPortal.frame(anchor: leftAnchor.button, visible: visible, configuration: config, alignment: .left))
+        XCTAssertEqual(left.destination.minY - left.opener.maxY, 8, accuracy: 0.5)
+
+        // Top-edge anchor opens below with an 8pt gap and top Genie direction.
+        let topAnchor = PanelPreviewAnchor(button: NSRect(x: 520, y: 1042, width: 82, height: 32), visible: visible)
+        let top = PanelPreviewGeometry.resolve(configuration: config, style: style, alignment: .center, showAppsLabel: true, liveAnchor: topAnchor)
+        XCTAssertEqual(top.opener.minY - top.destination.maxY, 8, accuracy: 0.5)
+        XCTAssertEqual(ShelfPortal.genieDirection(anchor: top.opener, panel: top.destination), .top)
+
+        // Absent taskbar fallback respects label hidden, Vista orb, alignment, and 8pt gap.
+        let withLabel = PanelPreviewGeometry.resolve(configuration: config, style: style, alignment: .left, showAppsLabel: true, liveAnchor: nil)
+        let noLabel = PanelPreviewGeometry.resolve(configuration: config, style: style, alignment: .left, showAppsLabel: false, liveAnchor: nil)
+        var vistaStyle = style
+        vistaStyle.vistaMark = .rainbow
+        let vista = PanelPreviewGeometry.resolve(configuration: config, style: vistaStyle, alignment: .left, showAppsLabel: true, liveAnchor: nil)
+        XCTAssertLessThan(noLabel.opener.width, withLabel.opener.width)
+        XCTAssertEqual(vista.opener.minY, 0, accuracy: 0.5)
+        XCTAssertEqual(vista.opener.width, vistaStyle.launcherWidth(showLabel: false), accuracy: 0.5)
+        XCTAssertEqual(withLabel.destination.minY - withLabel.opener.maxY, 8, accuracy: 0.5)
+        XCTAssertEqual(vista.destination.minY - vista.opener.maxY, 8, accuracy: 0.5)
+    }
+
     func testAppPanelAnimationPreviewPlaysNativeOpeningForAllVariantsAndCancelsCleanly() async throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, "Host has Reduce Motion enabled")
         let normalStyle = TaskbarStyle()
+        let offCenterLiveAnchor = PanelPreviewAnchor(
+            button: NSRect(x: 260, y: 6, width: 82, height: 32),
+            visible: NSRect(x: 0, y: 0, width: 1728, height: 1080)
+        )
         func sample(_ motion: ShelfAnimation) -> PanelSample {
-            PanelSample(configuration: ShelfConfiguration(), appearance: .dark, motion: motion, style: normalStyle)
+            PanelSample(configuration: ShelfConfiguration(), appearance: .dark, motion: motion,
+                        style: normalStyle, alignment: .center, showAppsLabel: true, liveAnchor: offCenterLiveAnchor)
         }
         let (window, hosting) = makeWindow(for: sample(.scale))
         defer { window.orderOut(nil) }
 
+        let preview = try XCTUnwrap(firstView(of: PanelRevealPreviewView.self, in: hosting))
         let revealHost = try XCTUnwrap(firstView(of: ShelfRevealHost.self, in: hosting))
+        let restingCanvasOrigin = revealHost.canvas.convert(NSPoint.zero, to: preview)
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertFalse(revealHost.isRevealing, "Initial preview mount should not auto-play an opening animation")
 
@@ -121,7 +170,7 @@ import TaskbarCore
             }
         }
 
-        // Switching back from Genie to Soft Focus unwraps ShelfGenieSurface and settles cleanly.
+        // Switching back from Genie to Soft Focus unwraps ShelfGenieSurface and settles without jumping.
         setMotion(.softFocus)
         try await waitUntil("Soft Focus after Genie start") {
             self.firstView(of: ShelfGenieSurface.self, in: hosting) == nil && revealHost.isRevealing
@@ -129,6 +178,9 @@ import TaskbarCore
         try await waitUntil("Soft Focus settle", timeout: 2.0) {
             !revealHost.isRevealing
         }
+        let settledCanvasOrigin = revealHost.canvas.convert(NSPoint.zero, to: preview)
+        XCTAssertEqual(settledCanvasOrigin.x, restingCanvasOrigin.x, accuracy: 0.5)
+        XCTAssertEqual(settledCanvasOrigin.y, restingCanvasOrigin.y, accuracy: 0.5)
         XCTAssertEqual(revealHost.canvas.layer?.opacity ?? 0, 1, accuracy: 0.001)
         XCTAssertNil(revealHost.canvas.layer?.filters?.first { ($0 as? CIFilter)?.name == "shelfRevealFocus" })
     }
@@ -158,6 +210,7 @@ import TaskbarCore
         XCTAssertFalse(tracks.contains { $0.keyPath == ShelfRevealHost.focusPath })
         try await waitUntil("Reduced motion fade settle") { !revealHost.isRevealing }
 
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         // Detaching mid-animation cancels immediately and leaves no active reveal or blur filter.
         hosting.rootView = sample(.softFocus, reduceMotion: false)
         hosting.layoutSubtreeIfNeeded()

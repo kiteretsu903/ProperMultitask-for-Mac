@@ -246,6 +246,9 @@ struct ShelfCategoryManagerData {
     var stickiesStatusMessage: String { controller.stickies.statusMessage }
 
     var sampleScreenWidth: CGFloat? { (owner?.window.screen ?? NSScreen.main)?.frame.width }
+    var shelfPreviewAnchor: PanelPreviewAnchor? {
+        controller.shelfPreviewAnchor(for: owner?.window.screen ?? NSScreen.main)
+    }
 
     func refresh() {
         let s = settings
@@ -1097,7 +1100,16 @@ struct ShelfCategoryManagerData {
     private var launchpad: some View {
         Group {
             Section {
-                PanelSample(configuration: settings.shelfConfiguration, appearance: settings.shelfAppearance, motion: settings.shelfAnimation, style: settings.style)
+                PanelSample(
+                    configuration: settings.shelfConfiguration,
+                    appearance: settings.shelfAppearance,
+                    motion: settings.shelfAnimation,
+                    style: settings.style,
+                    alignment: settings.barAlignment,
+                    showAppsLabel: settings.showAppsLabel,
+                    liveAnchor: model.shelfPreviewAnchor,
+                    fallbackScreenWidth: model.sampleScreenWidth
+                )
                 Picker(L10n.tr("Appearance"), selection: model.binding(\Settings.shelfAppearance)) {
                     ForEach(ShelfAppearance.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
