@@ -431,7 +431,7 @@ private final class SwitcherThumbnail: NSView {
         if style.usesLiquidGlass, #available(macOS 26, *) {
             layer.cornerCurve = .continuous
             layer.cornerRadius = contour.effectiveRadius
-            layer.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.23 : 0.70).cgColor
+            layer.backgroundColor = NSColor(white:dark ? 1 : 0,alpha:dark ? 0.23 : 0.18).cgColor
             let glass = NSGlassEffectView(frame:highlight.bounds)
             glass.style = dark ? .regular : .clear
             glass.cornerRadius = contour.effectiveRadius
@@ -448,7 +448,7 @@ private final class SwitcherThumbnail: NSView {
             let shape = CAShapeLayer()
             highlightShape = shape
             shape.path = path
-            shape.fillColor = NSColor.white.withAlphaComponent(dark ? 0.28 : 0.76).cgColor
+            shape.fillColor = NSColor(white:dark ? 1 : 0,alpha:dark ? 0.28 : 0.18).cgColor
             shape.strokeColor = NSColor.white.withAlphaComponent(dark ? 0.18 : 0.38).cgColor
             shape.lineWidth = 0.5
             layer.addSublayer(shape)
