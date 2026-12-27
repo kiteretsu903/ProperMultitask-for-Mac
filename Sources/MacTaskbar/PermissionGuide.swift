@@ -147,6 +147,8 @@ private struct GuideCard: View {
     func begin(_ permission: SetupPermission) {
         if let review { review.makeKeyAndOrderFront(nil); return }
         if hud != nil { end() }
+        session?.cancel()
+        session = nil
         host = controller.onboarding?.window ?? controller.settingsWindow?.window
         if host?.isVisible == false { host = nil }
         if permission.granted(controller) {
@@ -348,13 +350,15 @@ private struct GuideCard: View {
                         if app.bundleIdentifier == "com.apple.UserNotificationCenter" {
                             inPrompt = true
                             host.orderFrontRegardless()
-                        } else if app.processIdentifier != getpid() {
-                            if inPrompt, app.processIdentifier == settingsPID,
-                               workspace.frontmostApplication?.processIdentifier == settingsPID {
-                                setup.show()
-                            }
-                            return
+                            continue
                         }
+                        // Done activates us before the alert. Returning to us after it ends the handoff.
+                        if !inPrompt && app.processIdentifier == getpid() { continue }
+                        if inPrompt, app.processIdentifier == settingsPID,
+                           workspace.frontmostApplication?.processIdentifier == settingsPID {
+                            setup.show()
+                        }
+                        return
                     }
                 }
             }
