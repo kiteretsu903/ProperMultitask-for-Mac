@@ -172,10 +172,13 @@ struct HoverSample: View {
 
 private struct BarButtonSample: View {
     let style: TaskbarStyle
-    let item: LayoutItem?
+    let button: Button
     let title: String
     let width: CGFloat
     let selected: Bool
+    enum Button {
+        case shelf, running(Int), stickies, overflow, window(LayoutItem)
+    }
 
     @Environment(\.displayScale) private var displayScale
 
@@ -186,21 +189,23 @@ private struct BarButtonSample: View {
     ].compactMapValues { TaskbarIconCache.prepare($0) }
 
     var body: some View {
-        let launcher = item?.windows.isEmpty == true
-        let count = item?.windows.count ?? 1
-        let appIcon = item != nil && !launcher
-        let size = CGSize(width: width, height: launcher ? style.launcherHeight : style.metrics.controlHeight)
-        let geometry = TaskbarControlGeometry(size: size, style: style, text: title, count: count,
-            compact: title.isEmpty, launcher: launcher, appIcon: appIcon, displayScale: displayScale)
-        let icon: NSImage? = if let item, appIcon {
-            Self.icons[item.app]
-        } else {
-            NSImage(systemSymbolName: launcher ? "square.grid.3x3.fill" : "ellipsis", accessibilityDescription: nil)
+        let (identifier, symbol, count, launcher): (String, String?, Int, Bool) = switch button {
+        case .shelf: ("taskbar-app-shelf", "square.grid.3x3.fill", 0, true)
+        case .running(let badge): ("taskbar-running-apps", "square.stack", badge, true)
+        case .stickies: ("taskbar-stickies", "note.text", 0, true)
+        case .overflow: ("overflow", "ellipsis", 0, false)
+        case .window(let item): (item.app, nil, item.windows.count, false)
         }
+        let appIcon = symbol == nil
+        let icon = if let symbol { NSImage(systemSymbolName: symbol, accessibilityDescription: nil) } else { Self.icons[identifier] }
+        let height = if case .shelf = button { style.launcherHeight } else { style.metrics.controlHeight }
+        let geometry = TaskbarControlGeometry(size: CGSize(width: width, height: height), style: style, text: title,
+            count: count, showsSingleCount: launcher, compact: title.isEmpty, launcher: launcher,
+            appIcon: appIcon, displayScale: displayScale)
         let value = TaskbarControlPresentation(geometry: geometry, style: style, icon: icon, template: !appIcon,
-            text: title, count: count, showsSingleCount: false, notificationBadge: nil,
-            label: title, identifier: launcher ? "taskbar-app-shelf" : item?.app ?? "overflow", enabled: true,
-            selected: selected, launcher: launcher, showsRunningIndicator: false, pressed: false, hovered: false)
+            text: title, count: count, showsSingleCount: launcher, notificationBadge: nil,
+            label: title, identifier: identifier, enabled: true, selected: selected, launcher: launcher,
+            showsRunningIndicator: false, pressed: false, hovered: false)
         TaskbarControlContent(value: value)
             .background {
                 if !geometry.isStandaloneIcon && !value.isOrb { TaskbarControlPlate(value: value) }
@@ -230,7 +235,12 @@ struct BarSample: View {
         let scale = style.size.scale
         let label = settings.showAppsLabel && !style.isVista
         let launcher = style.launcherWidth(showLabel: label)
-        let available = width - metrics.horizontalInsets - launcher - metrics.spacing
+        let count = settings.runningAppsShowCountBadge ? model.controller.cachedRunningAppsSnapshot.badgeCount : 0
+        let runningWidth = TaskButton.utilityCapsuleWidth(count: count, showsCount: settings.runningAppsShowCountBadge, style: style)
+        let leading = launcher + metrics.spacing
+            + (settings.runningAppsEnabled ? runningWidth + metrics.spacing : 0)
+            + (settings.stickiesEnabled ? metrics.controlHeight + metrics.spacing : 0)
+        let available = (model.sampleScreenWidth ?? width) - metrics.horizontalInsets - leading
         let documents = L10n.tr("Documents")
         let items = [LayoutItem(app: "Finder", windows: [documents]),
                      LayoutItem(app: "Music", windows: [L10n.tr("Music")]),
@@ -242,31 +252,44 @@ struct BarSample: View {
             showMergedAppName: settings.showMergedAppName,
             compactWidths: ["Finder": TaskButton.compactCapsuleWidth(count: grouping ? 2 : 1, style: style)])
         let buttons = Array(zip(layout.items, layout.widths))
+        let contentWidth = metrics.horizontalInsets + leading + layout.widths.reduce(0, +) * scale
+            + CGFloat(buttons.count - 1) * metrics.spacing + (layout.overflow.isEmpty ? 0 : 36 * scale + metrics.spacing)
+        let fit = min(1, width / contentWidth)
         return HStack(alignment: .bottom, spacing: metrics.spacing) {
-            BarButtonSample(style: style, item: LayoutItem(app: "", windows: []),
+            BarButtonSample(style: style, button: .shelf,
                             title: label ? L10n.tr("Apps") : "", width: launcher, selected: false)
                 .frame(width: launcher, height: style.launcherHeight)
                 .padding(.bottom, style.isVista ? 0 : metrics.controlY)
+            if settings.runningAppsEnabled {
+                BarButtonSample(style: style, button: .running(count), title: "", width: runningWidth, selected: false)
+                    .padding(.bottom, metrics.controlY)
+            }
+            if settings.stickiesEnabled {
+                BarButtonSample(style: style, button: .stickies, title: "", width: metrics.controlHeight,
+                                selected: false)
+                    .padding(.bottom, metrics.controlY)
+            }
             ForEach(buttons, id: \.0.windows.first) { item, logicalWidth in
                 let merged = layout.collapsedApps.contains(item.app)
                 let compact = layout.collapsedToIcons || (merged && !settings.showMergedAppName)
                 let text = merged ? L10n.tr(item.app) : item.windows[0]
-                BarButtonSample(style: style, item: item, title: compact ? "" : text,
+                BarButtonSample(style: style, button: .window(item), title: compact ? "" : text,
                                 width: logicalWidth * scale, selected: item.windows.contains(documents))
                     .frame(width: logicalWidth * scale, height: metrics.controlHeight)
                     .padding(.bottom, metrics.controlY)
             }
             if !layout.overflow.isEmpty {
-                BarButtonSample(style: style, item: nil, title: "", width: 36 * scale, selected: false)
+                BarButtonSample(style: style, button: .overflow, title: "", width: 36 * scale, selected: false)
                     .padding(.bottom, metrics.controlY)
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: layout.items)
         .padding(.horizontal, metrics.leadingInset)
-        .frame(width: width, height: metrics.barHeight, alignment: settings.barAlignment == .left ? .bottomLeading : .bottom)
+        .frame(width: width / fit, height: metrics.barHeight, alignment: settings.barAlignment == .left ? .bottomLeading : .bottom)
         .background(TaskbarBackdropMaterial(style: style))
         .environment(\.colorScheme, style.dark ? .dark : .light)
-        .frame(maxHeight: .infinity, alignment: .bottom)
+        .scaleEffect(fit, anchor: .bottom)
+        .frame(width: width).frame(maxHeight: .infinity, alignment: .bottom)
     }
 }
 
@@ -276,51 +299,16 @@ struct PanelSample: View {
     let motion: ShelfAnimation
     let style: TaskbarStyle
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var scheme
-    private static let icons = ["Messages", "Maps", "Photos", "Mail", "Music", "Books", "Notes", "Reminders",
-                                "Calculator", "FaceTime", "Podcasts", "TV", "App Store", "Preview", "Shortcuts",
-                                "Freeform", "System Settings", "Clock", "Home", "Stocks", "Contacts", "TextEdit",
-                                "Dictionary", "Chess", "Stickies", "QuickTime Player", "Font Book", "Photo Booth"]
-        .map { NSWorkspace.shared.icon(forFile: "/System/Applications/\($0).app") }
-
-    private var panelStyle: TaskbarStyle {
-        var resolved = style
-        resolved.dark = appearance == .system ? scheme == .dark : appearance == .dark
-        return resolved
-    }
 
     var body: some View {
-        let grid = configuration.defaultGridDimensions
-        let style = panelStyle
         let scale = 0.27
-        let pitch = scale * min((configuration.width - 48) / Double(grid.columns), (configuration.height - 132) / Double(grid.rows))
-        VStack(spacing: 0) {
-            Label(L10n.tr("Search apps"), systemImage: "magnifyingglass")
-                .font(.system(size: 6)).foregroundStyle(.secondary)
-                .frame(width: 82, height: 13).background(.primary.opacity(0.09), in: Capsule())
-                .frame(height: 84 * scale)
-            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-                ForEach(0..<grid.rows, id: \.self) { row in
-                    GridRow {
-                        ForEach(0..<grid.columns, id: \.self) { column in
-                            let index = row * grid.columns + column
-                            VStack(spacing: 2) {
-                                Image(nsImage: Self.icons[index % Self.icons.count]).resizable()
-                                    .frame(width: pitch * 0.62, height: pitch * 0.62)
-                                Capsule().fill(.primary.opacity(0.45)).frame(width: pitch * 0.45, height: 1.5)
-                            }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                    }
-                }
-            }.padding(.horizontal, 24 * scale)
-            HStack {
-                Circle().frame(width: 3, height: 3)
-                Circle().opacity(0.35).frame(width: 3, height: 3)
-            }.frame(height: 48 * scale)
-        }
-        .frame(width: configuration.width * scale, height: configuration.height * scale)
-        .background(PreviewPlate(style: style, radius: 40 * scale))
-        .environment(\.colorScheme, style.dark ? .dark : .light)
+        Color.clear
+            .frame(width: configuration.width * scale, height: configuration.height * scale)
+            .overlay {
+                PanelCanvasSample(configuration: configuration, appearance: appearance, style: style, motion: motion)
+                    .frame(width: configuration.width, height: configuration.height)
+                    .scaleEffect(scale)
+            }
         .keyframeAnimator(initialValue: 1.0, trigger: motion) { content, progress in
             content.scaleEffect(x: motion.usesGenie ? progress * progress : progress, y: progress, anchor: .bottom)
                 .blur(radius: motion.usesSoftFocus ? 8 * (1 - progress) : 0)
@@ -335,20 +323,69 @@ struct PanelSample: View {
     }
 }
 
+private struct PanelCanvasSample: NSViewRepresentable {
+    let configuration: ShelfConfiguration
+    let appearance: ShelfAppearance
+    let style: TaskbarStyle
+    let motion: ShelfAnimation
+
+    private static let items: [ShelfTileContent] = {
+        let apps = ["Messages", "Maps", "Photos", "Mail", "Music", "Books", "Notes", "Reminders",
+                    "Calculator", "FaceTime", "Podcasts", "TV", "App Store", "Preview", "Shortcuts",
+                    "Freeform", "System Settings", "Clock", "Home", "Stocks", "Contacts", "TextEdit",
+                    "Dictionary", "Chess", "Stickies", "QuickTime Player", "Font Book", "Photo Booth", "Calendar"]
+        var values = apps.compactMap { name -> ShelfTileContent? in
+            let url = URL(fileURLWithPath: "/System/Applications/\(name).app")
+            guard let image = ArtworkQueue.prepare(url, pixels: 64) else { return nil }
+            let label = FileManager.default.displayName(atPath: url.path)
+            return ShelfTileContent(id: name, name: (label as NSString).deletingPathExtension, detail: "",
+                                    folder: false, available: true, artwork: [image])
+        }
+        let tools = ["Terminal", "Activity Monitor", "Disk Utility", "Console"].compactMap { name in
+            ArtworkQueue.prepare(URL(fileURLWithPath: "/System/Applications/Utilities/\(name).app"), pixels: 32)
+        }
+        values.append(ShelfTileContent(id: "Utilities", name: L10n.tr("Utilities"), detail: "",
+                                       folder: true, available: true, artwork: tools, previewIDs: tools.indices.map { String($0) }))
+        return values
+    }()
+
+    func makeNSView(context: Context) -> ShelfCanvas {
+        ShelfCanvas(frame: CGRect(x: 0, y: 0, width: configuration.width, height: configuration.height))
+    }
+
+    func updateNSView(_ canvas: ShelfCanvas, context: Context) {
+        // The canvas publishes changes to its own hosted controls and tiles.
+        DispatchQueue.main.async { [weak canvas] in
+            guard let canvas else { return }
+            canvas.configuration = configuration
+            canvas.style(style, appearance: appearance, calibratedControls: motion.usesGenie)
+            if canvas.items.isEmpty {
+                canvas.project(Self.items, scope: nil, title: "", searching: false, selection: nil)
+            }
+        }
+    }
+}
+
 struct StickySample: View {
     let size: StickyCardSize
     let height: Double?
     let dark: Bool
+    private static let note = StickyNote()
     var body: some View {
         let palette = StickyColorPalette.palette(for: .yellow, dark: dark)
         let shape = RoundedRectangle(cornerRadius: 12)
         VStack(spacing: StickyStripLayout.titleSpacing) {
-            StickyNoteHeaderBar(note: StickyNote(), derivedTitle: L10n.tr("Weekend trip"), todoProgress: nil,
+            StickyNoteHeaderBar(note: Self.note, derivedTitle: L10n.tr("Weekend trip"), todoProgress: nil,
                                 dark: dark, defaultFontSize: size.fontSize, hovered: false, isFloatingWindow: false,
                                 onColorChanged: { _ in }, onToggleFloating: {}, onAdjustFontSize: { _ in }, onDelete: nil)
-            Text(L10n.tr("Weekend trip\n\n09:30  Coffee at the station\n10:15  Train to the coast\n\nPack a jacket and the camera."))
-                .font(.system(size: size.fontSize)).foregroundStyle(Color(nsColor: palette.ink))
-                .padding(12).frame(width: size.cardWidth, height: height ?? size.cardHeight, alignment: .topLeading)
+            StickyEditorRepresentable(
+                noteID: Self.note.id,
+                content: L10n.tr("Weekend trip\n\n09:30  Coffee at the station\n10:15  Train to the coast\n\nPack a jacket and the camera."),
+                color: .yellow, dark: dark, fontSize: size.fontSize, isLockedOpen: false, focusToken: nil,
+                onContentChanged: { _ in }, onRequestEditFocus: {}, onCreateNew: {}, onDismiss: {},
+                onAdjustFontSize: { _ in }, onResetFontSize: {}, onFocusConsumed: { _ in })
+                .frame(width: size.cardWidth, height: height ?? size.cardHeight)
+                .clipShape(shape)
                 .background(shape.fill(Color(nsColor: palette.background)))
                 .overlay(shape.strokeBorder(Color(nsColor: palette.border), lineWidth: 0.75))
         }

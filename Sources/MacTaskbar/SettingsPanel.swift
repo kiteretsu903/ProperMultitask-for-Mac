@@ -245,6 +245,8 @@ struct ShelfCategoryManagerData {
     var stickiesSaveError: String? { controller.stickies.saveError }
     var stickiesStatusMessage: String { controller.stickies.statusMessage }
 
+    var sampleScreenWidth: CGFloat? { (owner?.window.screen ?? NSScreen.main)?.frame.width }
+
     func refresh() {
         let s = settings
         let hiddenIDs = Array(controller.shelf.hiddenApplications).sorted()
@@ -263,6 +265,7 @@ struct ShelfCategoryManagerData {
             .map { "\($0.key)=\($0.value.rawValue)" }
             .joined(separator: ",")
         let values: [String] = [
+            "\(String(describing: sampleScreenWidth))|\(controller.cachedRunningAppsSnapshot.badgeCount)",
             "\(s.vistaAero)|\(s.vistaEdition)|\(s.vistaMark)|\(String(describing:s.vistaImage.map(ObjectIdentifier.init)))",
             "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)|\(s.pointerLight)",
             "\(s.outerMargin)|\(s.capsuleGap)|\(s.showAppsLabel)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",

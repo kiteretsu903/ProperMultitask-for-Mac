@@ -264,6 +264,8 @@ enum SettingsPage: String, CaseIterable {
         }
     }
 
+    func windowDidChangeScreen(_ notification: Notification) { updateStatus() }
+
     func windowDidBecomeKey(_ notification: Notification) {
         controller.windowGesture.refreshSystemSettings()
         controller.rectangle.refreshLayoutHelper()
