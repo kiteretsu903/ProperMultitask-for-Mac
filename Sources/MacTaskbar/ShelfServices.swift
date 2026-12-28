@@ -35,6 +35,7 @@ actor ApplicationIndex {
         let removalKind: ShelfRemovalKind
     }
     private var last: [ShelfApplication] = []
+    private var cacheWritePending = false
     private let cache: URL
     private let scanRoots: [URL]?
     private var bundleCache: [URL: CachedBundle] = [:]
@@ -48,6 +49,7 @@ actor ApplicationIndex {
     }
     init(directory: URL, roots: [URL]? = nil) { cache = directory.appendingPathComponent("shelf-catalogue.json"); scanRoots = roots }
     func cached() -> [ShelfApplication] {
+        if cacheWritePending { return last }
         if let saved = try? JSONDecoder().decode([ShelfApplication].self,from: Data(contentsOf: cache)),
            Set(saved.map(\.id)).count == saved.count,
            saved.allSatisfy({ !$0.id.isEmpty && $0.url.isFileURL }) { last = saved }
@@ -127,10 +129,19 @@ actor ApplicationIndex {
                         candidates[cached.id, default: []].append((cached.name, canonical, cached.revision, cached.keys, cached.category, cached.removalKind))
                         continue
                     }
+                    let data: Data
+                    do { data = try Data(contentsOf: infoURL) }
+                    catch {
+                        if known { failed = true; continue }
+                        // A transient read failure on a new link may have no follow-up event.
+                        guard linked else { continue }
+                        do { data = try Data(contentsOf: infoURL) }
+                        catch CocoaError.fileReadNoSuchFile { continue }
+                        catch { NSLog("Could not read linked app metadata: %@", error.localizedDescription); continue }
+                    }
                     // This URL-based API reads fresh metadata and retains
                     // CoreFoundation's platform-qualified key resolution.
-                    guard let data = try? Data(contentsOf:infoURL),
-                          let raw = (try? PropertyListSerialization.propertyList(from:data,format:nil)) as? [String:Any], !raw.isEmpty,
+                    guard let raw = (try? PropertyListSerialization.propertyList(from:data,format:nil)) as? [String:Any], !raw.isEmpty,
                           let info = CFBundleCopyInfoDictionaryForURL(payload as CFURL) as? [String:Any],
                           !Set(raw.keys).isDisjoint(with:info.keys) else {
                         if known { failed = true }; continue
@@ -166,9 +177,15 @@ actor ApplicationIndex {
             let choices = values.sorted { $0.1.path < $1.1.path }; let first = choices[0]
             return ShelfApplication(id: id,name: first.0,url: first.1,alternatives: choices.dropFirst().map { $0.1 },revision: first.2,keys: first.3,category: first.4,removalKind: first.5)
         }.sorted { a,b in let order = a.name.localizedStandardCompare(b.name); return order == .orderedSame ? a.id < b.id : order == .orderedAscending }
-        if result != last {
+        if result != last || cacheWritePending {
             last = result
-            if let data = try? JSONEncoder().encode(result) { try? data.write(to: cache,options: .atomic) }
+            do {
+                try JSONEncoder().encode(result).write(to: cache, options: .atomic)
+                cacheWritePending = false
+            } catch {
+                cacheWritePending = true
+                NSLog("Could not save the app catalogue: %@", error.localizedDescription)
+            }
         }
         scan.apps = result
         scan.complete = true

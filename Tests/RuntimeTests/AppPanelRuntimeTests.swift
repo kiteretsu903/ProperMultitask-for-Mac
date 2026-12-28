@@ -163,6 +163,31 @@ final class AppPanelRuntimeTests: XCTestCase {
         try await portal.stop()
     }
 
+    func testCatalogueRecoversFromFailedWriteWithoutAnotherAppChange() async throws {
+        let dir = tempDir()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let root = dir.appendingPathComponent("Applications")
+        let state = dir.appendingPathComponent("State")
+        let offline = dir.appendingPathComponent("Offline")
+        let index = ApplicationIndex(directory: state, roots: [root])
+        try fm.createDirectory(at: state, withIntermediateDirectories: true)
+        try makeAppBundle(in: root, id: "test.old", name: "Old")
+        _ = try await index.completeScan()
+
+        try fm.moveItem(at: state, to: offline)
+        try makeAppBundle(in: root, id: "test.new", name: "New")
+        let live = try await index.completeScan()
+        XCTAssertEqual(Set(live.map(\.id)), ["test.old", "test.new"])
+        try fm.moveItem(at: offline, to: state)
+        let current = await index.cached()
+        XCTAssertEqual(current, live)
+
+        _ = try await index.completeScan()
+        let restored = await ApplicationIndex(directory: state, roots: [root]).cached()
+        XCTAssertEqual(restored, live)
+    }
+
     @MainActor
     func testHiddenPanelDiscoversChangesUnderNewApplicationRoot() async throws {
         let dir = tempDir()
