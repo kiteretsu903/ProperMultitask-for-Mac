@@ -1095,11 +1095,12 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
         }
         return super.accessibilityHitTest(point)
     }
+    override func wantsPeriodicDraggingUpdates() -> Bool { false }
     override func draggingEntered(_ sender:NSDraggingInfo) -> NSDragOperation { canvas?.dragUpdate(sender) ?? [] }
     override func draggingUpdated(_ sender:NSDraggingInfo) -> NSDragOperation { canvas?.dragUpdate(sender) ?? [] }
     override func draggingExited(_ sender:NSDraggingInfo?) { canvas?.dragExited(sender) }
     override func prepareForDragOperation(_ sender:NSDraggingInfo) -> Bool { canvas?.validDrag(sender) == true }
-    override func performDragOperation(_ sender:NSDraggingInfo) -> Bool { _ = canvas?.dragUpdate(sender); return canvas?.drop(sender) == true }
+    override func performDragOperation(_ sender:NSDraggingInfo) -> Bool { canvas?.drop(sender) == true }
 }
 
 private final class ShelfForegroundPlane: NSView {

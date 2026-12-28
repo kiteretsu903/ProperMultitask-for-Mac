@@ -153,11 +153,19 @@ public struct WorkAreaActions {
     private var candidates: [WindowIdentity: Candidate] = [:]
     public init() {}
     /// Freeze pre-drag dimensions so intermediate drag frames cannot look like a new action.
-    @discardableResult public mutating func pointerChanged(down: Bool) -> Bool {
+    @discardableResult public mutating func pointerChanged(down: Bool, dragged: Bool) -> Bool {
         guard down != mouseDown else { return false }
         mouseDown = down
-        if down { gestureStart = frames; candidates.removeAll() }
-        return !down
+        if down {
+            gestureStart = frames
+            return false
+        }
+        // A press pauses correction. Only a drag supersedes the pending tile.
+        if dragged { candidates.removeAll() }
+        // Keep the baseline when drag geometry first arrives after release.
+        if dragged || frames != gestureStart { return true }
+        gestureStart.removeAll()
+        return !candidates.isEmpty
     }
     public mutating func observe(
         _ id: WindowIdentity,
@@ -170,7 +178,8 @@ public struct WorkAreaActions {
         let fromDrag = dragBaseline != nil
         let previous = mouseDown ? nil : (dragBaseline ?? frames[id])
         frames[id] = frame
-        guard !mouseDown, let previous else { candidates[id] = nil; return }
+        guard !mouseDown else { return }
+        guard let previous else { candidates[id] = nil; return }
         let resized = abs(previous.width - frame.width) > 1 || abs(previous.height - frame.height) > 1
         let moved = !Geometry.approximatelyEqual(previous, frame, tolerance: 1)
         if resized {
@@ -215,9 +224,9 @@ public struct WorkAreaActions {
               Geometry.approximatelyEqual(candidate.frame, expected, tolerance: 1) else { return }
         consume(id)
     }
-    public mutating func retain(_ ids: Set<WindowIdentity>) {
+    public mutating func retain(_ ids: Set<WindowIdentity>, now: TimeInterval) {
         frames = frames.filter { ids.contains($0.key) }
         gestureStart = gestureStart.filter { ids.contains($0.key) }
-        candidates = candidates.filter { ids.contains($0.key) }
+        candidates = candidates.filter { ids.contains($0.key) && now <= $0.value.expires }
     }
 }

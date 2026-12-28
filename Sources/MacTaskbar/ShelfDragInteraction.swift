@@ -19,17 +19,14 @@ struct ShelfDropProposal {
 }
 struct ShelfFolderHover {
     private(set) var target: String?
-    private(set) var armed = false
-    private var enteredAt = 0.0
+    private(set) var openDeadline = 0.0
     // Acceptance is spatial. Only spring-opening an existing folder waits.
     mutating func update(_ candidate: String?, time: Double) {
-        if target != candidate { target = candidate; enteredAt = time }
-        armed = candidate != nil
+        if target != candidate { target = candidate; openDeadline = time + 0.8 }
     }
-    func shouldOpen(at time: Double) -> Bool { armed && time-enteredAt >= 0.8 }
     func contains(_ point: NSPoint, in artwork: NSRect, target id: String) -> Bool {
         // A smaller entry zone and larger exit zone prevent boundary flicker.
-        let inset: CGFloat = armed && target == id ? 0.08 : 0.20
+        let inset: CGFloat = target == id ? 0.08 : 0.20
         return artwork.insetBy(dx:artwork.width*inset,dy:artwork.height*inset).contains(point)
     }
 }

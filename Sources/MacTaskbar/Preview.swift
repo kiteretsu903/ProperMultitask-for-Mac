@@ -18,6 +18,7 @@ enum PreviewAction: CaseIterable, Hashable {
     var contextMenu: ((TrackedWindow) -> AppMenu)?
     var onRequestPermission: (() -> Void)?
     var onActivityChanged: (() -> Void)?
+    var onGeometryChanged: (() -> Void)?
     private weak var fullHoverCard: PreviewCard?
     private let settings: Settings
     init(settings: Settings = Settings()) {
@@ -39,7 +40,7 @@ enum PreviewAction: CaseIterable, Hashable {
         }
         if event == .leftMouseDown {
             if let card = cards.first(where:{ $0.identity == fullSize.identity && $0.selectionContains(point) }) {
-                fullSize.holdForSelection(card.identity)
+                if !fullSize.holdForSelection(card.identity) { fullSize.cancel(animated:false) }
             } else {
                 if let card = cards.first(where:{ $0.actionButtonContains(screenPoint: point) }) {
                     card.suppressFullSizeAfterActionPress()
@@ -47,7 +48,7 @@ enum PreviewAction: CaseIterable, Hashable {
                 }
                 fullSize.cancel(animated:false)
             }
-        } else if event == .rightMouseDown {
+        } else if event == .rightMouseDown || event == .otherMouseDown {
             fullSize.cancel(animated:false)
         } else if (event == .leftMouseUp || event == .mouseMoved || event == nil), NSEvent.pressedMouseButtons == 0 {
             for card in cards where card.actionPressSuppressed && !card.actionButtonContains(screenPoint: point) {
@@ -302,6 +303,7 @@ enum PreviewAction: CaseIterable, Hashable {
 
     private func reconcileHoverAfterReflow() {
         activeChrome?.reconcileHover()
+        onGeometryChanged?()
     }
 
     private func animateReflow(panel p: PreviewPanel, computed: ComputedPreviewLayout, updateCards: Bool) {
@@ -989,7 +991,8 @@ enum PreviewAction: CaseIterable, Hashable {
             chrome.clearCrossHandoffContentFade()
             if needsReplacementChrome { p.contentView = chrome }
             p.setFrame(finalFrame,display: true); p.alphaValue = 1
-            chrome.needsLayout = true; chrome.layoutSubtreeIfNeeded(); p.orderFrontRegardless(); return
+            chrome.needsLayout = true; chrome.layoutSubtreeIfNeeded(); p.orderFrontRegardless()
+            onGeometryChanged?(); return
         }
         if existing != nil {
             chrome.clearCrossHandoffContentFade()
@@ -1004,6 +1007,7 @@ enum PreviewAction: CaseIterable, Hashable {
                 guard let self, self.generation == token else { return }
                 self.isSwitching = false
                 self.updateMousePassthrough(at: NSEvent.mouseLocation)
+                self.onGeometryChanged?()
             }
             p.orderFrontRegardless()
             return
@@ -1021,6 +1025,7 @@ enum PreviewAction: CaseIterable, Hashable {
                 guard let self, self.generation == token else { return }
                 self.isSwitching = false
                 self.updateMousePassthrough(at: NSEvent.mouseLocation)
+                self.onGeometryChanged?()
             }
             chrome.animateCrossHandoffContentFadeIn()
             p.orderFrontRegardless()
@@ -1036,6 +1041,7 @@ enum PreviewAction: CaseIterable, Hashable {
             guard let self, self.generation == token else { return }
             self.isPresenting = false
             self.updateMousePassthrough(at: NSEvent.mouseLocation)
+            self.onGeometryChanged?()
         }
     }
     private func refresh(card:PreviewCard,window:TrackedWindow,snapshots:SnapshotService,

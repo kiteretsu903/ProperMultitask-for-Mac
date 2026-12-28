@@ -192,5 +192,9 @@ import TaskbarCore
         overlay = nil
         session = nil
         controller.syncPreviewCacheActivity()
+        // Pointer events went to the switcher while it was active.
+        if controller.settings.autoHideTaskbar || !controller.fullscreenHiddenDisplays.isEmpty {
+            controller.updateFullscreenReveal()
+        }
     }
 }

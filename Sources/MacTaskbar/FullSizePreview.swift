@@ -45,7 +45,6 @@ import TaskbarCore
     private var liveRefreshTask: Task<Void,Never>?
     private var syncedWindows: [WindowIdentity:TrackedWindow]?
     private var protectedSize: CGSize?
-    private var hoverCheck: Timer?
     private var localKey: Any?
     private var globalKey: Any?
     private var suppressedIdentity: WindowIdentity?
@@ -83,7 +82,6 @@ import TaskbarCore
         revision = UUID(); let token = revision
         request?.cancel(); request = nil; isPreparing = false
         stopLiveRefresh()
-        hoverCheck?.invalidate(); hoverCheck = nil
         phase = .activating; setDeadline(3)
         fades.removeValue(forKey:panel.windowNumber)?.cancel()
         panel.alphaValue = 1
@@ -151,7 +149,6 @@ import TaskbarCore
         revision = UUID(); request?.cancel(); request = nil
         stopLiveRefresh(); protectedSize = nil
         activation?.cancel(); activation = nil; deadline?.cancel(); deadline = nil; phase = .hover
-        hoverCheck?.invalidate(); hoverCheck = nil
         if let localKey { NSEvent.removeMonitor(localKey) }; localKey = nil
         if let globalKey { NSEvent.removeMonitor(globalKey) }; globalKey = nil
         // Preserve already-running backdrop fade-outs while handing off immediately to the live window.
@@ -185,6 +182,11 @@ import TaskbarCore
 
     func syncWindows(_ byID: [WindowIdentity:TrackedWindow]) {
         syncedWindows = byID
+        if phase == .hover, let id = identity, let live = byID[id],
+           live.focused && !live.minimized && !live.appHidden {
+            cancel()
+            return
+        }
         if let id = identity, let live = byID[id], live.minimized || live.appHidden {
             liveRefreshTask?.cancel(); liveRefreshTask = nil
         }
@@ -282,20 +284,6 @@ import TaskbarCore
         identity = window.identity; isPreparing = true
         onActivityChanged?()
         let token = revision
-        let check = Timer(timeInterval:0.02,repeats:true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.revision == token else { return }
-                // The global button state can change before AppKit delivers
-                // mouseDown/mouseUp. Polling must not retire the image ahead
-                // of those events; selection tracking or its deadline ends it.
-                if self.phase == .pressing { return }
-                if NSEvent.pressedMouseButtons != 0 {
-                    if let id = self.identity, self.panel != nil { self.holdForSelection(id) }
-                    else { self.cancel() }
-                } else if !hovered() { self.cancel() }
-            }
-        }
-        hoverCheck = check; RunLoop.main.add(check,forMode:.common)
         localKey = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
             if event.keyCode == 53 { MainActor.assumeIsolated { self?.escape() } }
             return event
@@ -364,7 +352,6 @@ import TaskbarCore
         revision = UUID(); request?.cancel(); request = nil
         stopLiveRefresh(); protectedSize = nil
         activation?.cancel(); activation = nil; deadline?.cancel(); deadline = nil; phase = .hover
-        hoverCheck?.invalidate(); hoverCheck = nil
         if let localKey { NSEvent.removeMonitor(localKey) }; localKey = nil
         if let globalKey { NSEvent.removeMonitor(globalKey) }; globalKey = nil
         if !animated {
@@ -397,7 +384,7 @@ import TaskbarCore
     }
     deinit {
         MainActor.assumeIsolated {
-            request?.cancel(); stopLiveRefresh(); activation?.cancel(); deadline?.cancel(); hoverCheck?.invalidate()
+            request?.cancel(); stopLiveRefresh(); activation?.cancel(); deadline?.cancel()
             if let localKey { NSEvent.removeMonitor(localKey) }
             if let globalKey { NSEvent.removeMonitor(globalKey) }
             fades.values.forEach { $0.cancel() }

@@ -505,6 +505,8 @@
 "Middle Right Ninth" = "Middle Right Ninth";
 "Middle Right Twelfth" = "Middle Right Twelfth";
 "Middle Third" = "Middle Third";
+"Show app icons in Mission Control" = "Show app icons in Mission Control";
+"Hover over a window to show its close button." = "Hover over a window to show its close button.";
 "Middle-click to close window" = "Middle-click to close window";
 "Minimize" = "Minimize";
 "Minimize %@" = "Minimize %@";

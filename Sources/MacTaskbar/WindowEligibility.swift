@@ -2,8 +2,8 @@ import AppKit
 import TaskbarCore
 
 /// Semantic eligibility is independent of visibility, title, app name and pixel content.
-/// Independently implemented: ordinary and unknown windows fail open; only positive
-/// auxiliary evidence removes a previously published destination.
+/// Ordinary and unknown windows fail open; only positive auxiliary evidence
+/// removes a previously published destination.
 struct WindowEligibilityFacts {
     var layer: Int?
     var main: Bool?

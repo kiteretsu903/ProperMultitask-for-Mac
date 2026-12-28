@@ -16,6 +16,7 @@ final class WorkAreaPermit: @unchecked Sendable {
     private var inFlight = Set<WindowIdentity>()
     private var expediteTokens: [WindowIdentity: UInt] = [:]
     private let expediteQueue = DispatchQueue(label: "app.mactaskbar.work-area-expedite", qos: .userInteractive)
+    private var draggedSincePress = false
     private var lastEnabled = false
     private var generation = 0
     private(set) var adjustmentCount = 0
@@ -34,6 +35,7 @@ final class WorkAreaPermit: @unchecked Sendable {
         inFlight.removeAll()
         attempts = WorkAreaAttempts()
         actions = WorkAreaActions()
+        draggedSincePress = false
     }
     func stop() { reset() }
     func configure(enabled: Bool) {
@@ -41,9 +43,17 @@ final class WorkAreaPermit: @unchecked Sendable {
         else { cancel() }
     }
 
-    @discardableResult func pointerChanged(down: Bool) -> Bool {
-        if down { cancel() }
-        return actions.pointerChanged(down: down)
+    @discardableResult func pointerChanged(down: Bool, dragged: Bool) -> Bool {
+        guard lastEnabled else { return false }
+        if down {
+            cancel()
+            if dragged { draggedSincePress = true }
+        }
+        let changed = actions.pointerChanged(down: down, dragged: draggedSincePress)
+        guard !down else { return false }
+        defer { draggedSincePress = false }
+        // A drag can finish before its geometry notification arrives.
+        return changed || draggedSincePress
     }
 
     func expediteNativeTile(
@@ -171,9 +181,9 @@ final class WorkAreaPermit: @unchecked Sendable {
         guard lastEnabled else { cancel(); return }
         let now = ProcessInfo.processInfo.systemUptime
         let ids = Set(controller.windows.map(\.identity))
-        attempts.retain(ids); actions.retain(ids); inFlight.formIntersection(ids)
+        attempts.retain(ids); actions.retain(ids, now: now); inFlight.formIntersection(ids)
         expediteTokens = expediteTokens.filter { ids.contains($0.key) || ProcessLaunch.kernelTime($0.key.pid) == $0.key.launched }
-        actions.pointerChanged(down: NSEvent.pressedMouseButtons != 0)
+        actions.pointerChanged(down: NSEvent.pressedMouseButtons != 0, dragged: draggedSincePress)
         for w in freshWindows {
             guard let owner = Geometry.owner(of: w.frame,displays: controller.displays.map(\.geometry)),
                   let display = controller.displays.first(where: { $0.geometry.id == owner.id }) else { continue }

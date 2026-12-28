@@ -1263,7 +1263,7 @@ final class ShelfTile: NSView {
     var openSettings: (() -> Void)?
     private var folderHover = ShelfFolderHover()
     private var insertionKey: String?
-    private var insertionBegan = 0.0
+    private var insertionDeadline = 0.0
     private var insertionRegion = NSRect.zero
     private var acceptedInsertion: ShelfDropProposal?
     private var acceptedInsertionPlan: [ShelfGrid.Position]?
@@ -2135,6 +2135,7 @@ final class ShelfTile: NSView {
     func setOffset(_ value: Double) {
         scroll.contentView.layer?.removeAnimation(forKey:Self.inputKey)
         applyOffset(value)
+        if let latestDrag, offset == Double(targetPage) { _ = dragUpdate(latestDrag) }
     }
     func reapplyOffset() { applyOffset(offset) }
     private func applyOffset(_ value: Double) {
@@ -2449,6 +2450,7 @@ final class ShelfTile: NSView {
         DispatchQueue.main.asyncAfter(deadline:.now()+motion.duration) { [weak self] in
             guard let self, self.contentMotionEnd === finishItem else { return }
             finishItem.perform()
+            if let info = self.latestDrag { _ = self.dragUpdate(info) }
             if let window = self.window, window.isVisible {
                 self.updatePointerLight(at: window.mouseLocationOutsideOfEventStream)
             }
@@ -2846,6 +2848,7 @@ final class ShelfTile: NSView {
         contextMenuPresenter.popUp(menu,with:event,for:self)
     }
     private var dragEnteredFolder = false
+    override func wantsPeriodicDraggingUpdates() -> Bool { false }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard validDrag(sender) else { return [] }
         let point = convert(sender.draggingLocation,from: nil)
@@ -2858,7 +2861,7 @@ final class ShelfTile: NSView {
     }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { draggingEntered(sender) }
     override func draggingExited(_ sender: NSDraggingInfo?) {
-        dismissFolderIfDragLeftCanvas(sender)
+        dragExited(sender)
     }
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
         validDrag(sender) && !folderPresented && activeContentFrame.contains(convert(sender.draggingLocation,from: nil))
@@ -2866,7 +2869,7 @@ final class ShelfTile: NSView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard prepareForDragOperation(sender) else { return false }
         // A release can arrive before AppKit retargets the newly exposed content.
-        _ = dragUpdate(sender,allowEdgeScroll:false); return drop(sender)
+        return drop(sender)
     }
     private func updateFolderPlate() {
         let tile = folderPresented ? folderMorph?.sourceTile : nil
@@ -3017,21 +3020,23 @@ final class ShelfTile: NSView {
         return true
     }
     func dragBack() { dragEnteredFolder = false; clearDrop(); dragBackAction?() }
-    func dragUpdate(_ info: NSDraggingInfo, allowEdgeScroll: Bool = true) -> NSDragOperation {
-        guard validDrag(info) else { clearDrop(); return [] }
-        latestDrag = info
-        if dropTimer == nil {
-            let timer = Timer(timeInterval: 0.05,repeats: true) { [weak self] _ in MainActor.assumeIsolated { if let info = self?.latestDrag { _ = self?.updateDrop(info) } } }
-            dropTimer = timer; RunLoop.main.add(timer,forMode: .common)
-        }
-        return updateDrop(info,allowEdgeScroll:allowEdgeScroll)
-    }
-    private func updateDrop(_ info: NSDraggingInfo, allowEdgeScroll: Bool = true) -> NSDragOperation {
+    func dragUpdate(_ info: NSDraggingInfo) -> NSDragOperation {
         guard validDrag(info), let source = info.draggingPasteboard.string(forType:Self.dragType) else { clearDrop(); return [] }
-        let point = content.convert(info.draggingLocation,from:nil), now = ProcessInfo.processInfo.systemUptime
-        return updateDrop(source:source,point:point,time:now,allowEdgeScroll:allowEdgeScroll)
+        latestDrag = info
+        return updateDrop(source:source,point:content.convert(info.draggingLocation,from:nil),time:ProcessInfo.processInfo.systemUptime)
     }
-    /// Same resolver for native motion, hover ticks and the final mouse release.
+    private func scheduleDropCheck(at deadline: Double?) {
+        dropTimer?.invalidate(); dropTimer = nil
+        guard let deadline, latestDrag != nil else { return }
+        let timer = Timer(timeInterval:max(0, deadline - ProcessInfo.processInfo.systemUptime),repeats:false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let info = self.latestDrag else { return }
+                _ = self.dragUpdate(info)
+            }
+        }
+        dropTimer = timer; RunLoop.main.add(timer,forMode:.common)
+    }
+    /// Same resolver for native motion, dwell deadlines and the final mouse release.
     @discardableResult func updateDrop(source: String, point: NSPoint, time: Double, allowEdgeScroll: Bool = true) -> NSDragOperation {
         dropProposal = nil
         let local = scroll.convert(point,from:content)
@@ -3042,8 +3047,16 @@ final class ShelfTile: NSView {
         }
         if allowEdgeScroll {
             let direction = inside ? (local.x < 24 ? -1 : local.x > scroll.bounds.width-24 ? 1 : 0) : 0
-            if let step = dragEdge.update(direction:direction,time:time) { navigate?(targetPage+step) }
+            if let step = dragEdge.update(direction:direction,time:time), (0..<pages).contains(targetPage+step) {
+                resetDropFeedback()
+                // setOffset resolves the new page, synchronously with Reduce Motion.
+                // Never resume with the old page's point or replace its new deadline.
+                navigate?(targetPage+step)
+                return .move
+            }
         }
+        var deadline = dragEdge.deadline
+        defer { if allowEdgeScroll { scheduleDropCheck(at:deadline) } }
         guard inside, abs(offset-Double(targetPage)) <= 0.01, !contentMotionActive else { resetDropFeedback(); return [] }
         let point = dragVisualCenter(source:source,pointer:point)
         let sourceIsFolder = dragSourceIsFolder?(source) == true
@@ -3080,8 +3093,18 @@ final class ShelfTile: NSView {
             // Keep the visible preview in place while accepting the folder. The
             // same positions are committed atomically with the folder operation.
             if let plan = spatialPlan { folderPreviewPlan = Dictionary(uniqueKeysWithValues:zip(items.map(\.id),plan)) }
-            if target?.folder == true && folderHover.shouldOpen(at:time) {
-                clearDrop(); activate?(folder); return []
+            if target?.folder == true {
+                let open = folderHover.openDeadline
+                if time >= open {
+                    let drag = latestDrag
+                    clearDrop()
+                    activate?(folder)
+                    // Projection clears the root proposal. Folder settlement still needs the drag.
+                    if scope == folder { latestDrag = drag }
+                    deadline = nil
+                    return []
+                }
+                deadline = min(deadline ?? open, open)
             }
             dropProposal = ShelfDropProposal(source:source,identities:items.map(\.id),scope:scope,page:targetPage,action:.folder(folder))
             return .move
@@ -3135,9 +3158,9 @@ final class ShelfTile: NSView {
         pendingInsertionOffsets = reflowOffsets
         reflowOffsets = previousOffsets
         calculatingInsertion = false
-        if insertionKey != key { insertionKey = key; insertionBegan = time }
+        if insertionKey != key { insertionKey = key; insertionDeadline = time + 0.2 }
         let proposed = ShelfDropProposal(source:source,identities:items.map(\.id),scope:scope,page:targetPage,action:action)
-        if time-insertionBegan >= 0.2 {
+        if time >= insertionDeadline {
             applyReflow(pendingInsertionOffsets)
             acceptedInsertion = proposed
             acceptedInsertionPlan = spatialPlan
@@ -3155,6 +3178,7 @@ final class ShelfTile: NSView {
             if let gap { insertionRegion = insertionRegion.union(gap) }
             dropProposal = proposed
         } else {
+            deadline = min(deadline ?? insertionDeadline, insertionDeadline)
             // An early release keeps the last displayed insertion, never an
             // unseen collision result. With no preview yet it is a no-op.
             spatialPlan = acceptedInsertionPlan
@@ -3392,7 +3416,7 @@ final class ShelfTile: NSView {
     }
     func drop(_ info: NSDraggingInfo) -> Bool {
         guard validDrag(info), let id = info.draggingPasteboard.string(forType:Self.dragType) else { clearDrop(); return false }
-        _ = updateDrop(info,allowEdgeScroll:false)
+        updateDrop(source:id,point:content.convert(info.draggingLocation,from:nil),time:ProcessInfo.processInfo.systemUptime,allowEdgeScroll:false)
         return commitPreparedDrop(source:id)
     }
     func commitPreparedDrop(source: String) -> Bool {

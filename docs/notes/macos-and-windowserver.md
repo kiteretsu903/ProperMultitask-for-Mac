@@ -12,10 +12,12 @@ Non-derivable OS and WindowServer behaviors distilled from project investigation
 
 ## Concurrency and Resource Ownership
 
-- System AX notification calls and ScreenCaptureKit/SkyLight captures can block indefinitely inside OS RPCs; keep notification registration off the serial AX scan queue and keep logical request timeouts/cancellations separate from physical concurrency slots (wait for slots to drain rather than reusing them early).
+- System AX notification calls and ScreenCaptureKit captures can block indefinitely inside OS RPCs; keep notification registration off the serial AX scan queue and keep logical request timeouts/cancellations separate from physical concurrency slots (wait for slots to drain rather than reusing them early).
 - Keep unknown evidence distinct from empty evidence: incomplete AX scans cannot retire windows, unknown Space membership is not a confirmed move, and stale scan generations must never overwrite newer ones.
 
 ## Spaces, Fullscreen, and Stage Manager
+
+- On macOS 27.3, SkyLight connection events 1325/1326/1508 accompanied Mission Control transitions only after subscribing a window. One hidden panel sufficed. These signals also fire outside Mission Control and did not cover thumbnail reflow after closing a different window. Confirm via AX and recheck live geometry while open.
 
 - Reusing a single ordinary panel across Spaces caused late/incorrect content flashes on Space arrival; keep one prepared persistent panel per ordinary Space and keep fullscreen overlays separate.
 - Do not set `.canJoinAllSpaces` on `ShelfPanel`: WindowServer composites `.canJoinAllSpaces` windows onto both outgoing and incoming Spaces during a Space slide (duplicating the App Panel) and drops behind-window blur when fading mid-slide. Keep `[.fullScreenAuxiliary, .ignoresCycle]` at rest, apply `.moveToActiveSpace` in `ShelfPanel.orderFrontRegardless()` when hidden or off-Space, and restore on a subsequent main-loop turn (synchronous restoration can defeat the Space move).

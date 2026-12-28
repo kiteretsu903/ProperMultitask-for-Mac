@@ -101,13 +101,12 @@ extension ShelfGrid {
 /// One page per edge visit. Dwell must restart after leaving the edge.
 public struct ShelfDragEdge: Sendable {
     private var edge = 0
-    private var enteredAt = 0.0
-    private var fired = false
+    public private(set) var deadline: Double?
     public init() {}
     public mutating func update(direction: Int, time: Double) -> Int? {
-        if direction != edge { edge = direction; enteredAt = time; fired = false }
-        guard edge != 0, !fired, time-enteredAt >= 0.8 else { return nil }
-        fired = true; return edge
+        if direction != edge { edge = direction; deadline = direction == 0 ? nil : time + 0.8 }
+        guard let deadline, time >= deadline else { return nil }
+        self.deadline = nil; return edge
     }
 }
 

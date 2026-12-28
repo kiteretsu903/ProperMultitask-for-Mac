@@ -108,15 +108,11 @@ private final class DockBadgeCacheBox: @unchecked Sendable {
         if running != observedPID || (observedPID != 0 && runningKernelTime != observedKernelTime) {
             invalidateDockCache()
         }
-        let runningBundles = NSWorkspace.shared.runningApplications.compactMap { app -> (url: String, name: String, id: String)? in
-            guard let id = app.bundleIdentifier, let url = app.bundleURL?.standardizedFileURL.path else { return nil }
-            return (url, app.localizedName ?? "", id)
-        }
         let targetIDs = bundleIDs
         let generationSnapshot = generationBox.snapshot()
         let workerCache = workerCache
         queue.async { [weak self] in
-            let scan = Self.readDockBadges(dockPID: running, runningApps: runningBundles,
+            let scan = Self.readDockBadges(dockPID: running,
                                            targetBundleIDs: targetIDs, generation: generationSnapshot, cache: workerCache)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -218,7 +214,6 @@ private final class DockBadgeCacheBox: @unchecked Sendable {
 
     nonisolated private static func readDockBadges(
         dockPID: pid_t?,
-        runningApps: [(url: String, name: String, id: String)],
         targetBundleIDs: Set<String>?,
         generation: UInt64,
         cache: DockBadgeCacheBox
@@ -228,7 +223,7 @@ private final class DockBadgeCacheBox: @unchecked Sendable {
             return ([:], [])
         }
         if cache.dockPID != dockPID || cache.generation != generation || cache.lists.isEmpty {
-            rebuildDockCache(dockPID: dockPID, runningApps: runningApps, generation: generation, cache: cache)
+            rebuildDockCache(dockPID: dockPID, generation: generation, cache: cache)
         }
         do {
             var result: [String: String] = [:]
@@ -252,7 +247,7 @@ private final class DockBadgeCacheBox: @unchecked Sendable {
             if !needsRebuild {
                 return (result, cache.lists)
             }
-            rebuildDockCache(dockPID: dockPID, runningApps: runningApps, generation: generation, cache: cache)
+            rebuildDockCache(dockPID: dockPID, generation: generation, cache: cache)
         }
         var result: [String: String] = [:]
         let keys = targetBundleIDs.map { Array($0) } ?? Array(cache.itemsByBundle.keys)
@@ -271,7 +266,6 @@ private final class DockBadgeCacheBox: @unchecked Sendable {
 
     nonisolated private static func rebuildDockCache(
         dockPID: pid_t,
-        runningApps: [(url: String, name: String, id: String)],
         generation: UInt64,
         cache: DockBadgeCacheBox
     ) {
@@ -282,6 +276,10 @@ private final class DockBadgeCacheBox: @unchecked Sendable {
               let children = rawChildren as? [AXUIElement] else {
             cache.dockPID = dockPID; cache.lists = []; cache.itemsByBundle = [:]; cache.generation = generation
             return
+        }
+        let runningApps = NSWorkspace.shared.runningApplications.compactMap { app -> (url: String, name: String, id: String)? in
+            guard let id = app.bundleIdentifier, let url = app.bundleURL?.standardizedFileURL.path else { return nil }
+            return (url, app.localizedName ?? "", id)
         }
         var urlToBundle: [String: String] = [:]
         for app in runningApps { urlToBundle[app.url] = app.id }

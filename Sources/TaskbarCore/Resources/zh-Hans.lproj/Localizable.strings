@@ -505,6 +505,8 @@
 "Middle Right Ninth" = "中右 1/9 屏";
 "Middle Right Twelfth" = "中右 1/12 屏";
 "Middle Third" = "中 1/3 屏";
+"Show app icons in Mission Control" = "在调度中心显示应用图标";
+"Hover over a window to show its close button." = "将指针移到窗口上时显示关闭按钮。";
 "Middle-click to close window" = "中键点击关闭窗口";
 "Minimize" = "最小化";
 "Minimize %@" = "最小化 %@";

@@ -8,8 +8,8 @@ import TaskbarCore
     static func enabled() -> Bool { defaults?.object(forKey:"GloballyEnabled") as? Bool ?? false }
 }
 
-/// WindowServer vs AX dimension checks. Work on logical
-/// server/AX sizes, not output pixels, so Retina and quality scaling agree.
+/// Compare logical WindowServer bounds against AX dimensions, not output
+/// pixels, so Retina and quality scaling agree.
 enum StageManagerPreviewGuard {
     static func hasNormalGeometry(server: CGSize?, accessibility: CGSize?) -> Bool {
         guard let server, let accessibility,

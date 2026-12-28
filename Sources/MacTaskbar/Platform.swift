@@ -233,12 +233,8 @@ final class WindowService {
     private let notificationTransport = WindowNotificationTransport()
     private(set) var startupTickets: [Int32:UUID] = [:] // Main-thread owned.
     private var startupPollWork: [Int32:DispatchWorkItem] = [:] // Main-thread owned.
-    private var startupFallbackWork: [Int32:[DispatchWorkItem]] = [:] // Main-thread owned.
     deinit {
         for work in startupPollWork.values { work.cancel() }
-        for works in startupFallbackWork.values {
-            for work in works { work.cancel() }
-        }
     }
     var onInventoryEvent: ((InventoryEvent) -> Void)?
     var onlyPID: Int32?
@@ -301,14 +297,13 @@ final class WindowService {
 
     static func launchWatchInterval(elapsed: TimeInterval) -> TimeInterval? {
         if elapsed < 0.4 { return 0.04 }
-        if elapsed < 1.2 { return 0.06 }
-        if elapsed < 3.0 { return 0.10 }
+        if elapsed < 1.2 { return 0.10 }
         if elapsed < 8.0 { return 0.20 }
         return nil
     }
 
     private static func visibleOrdinaryWindowIDs(for pid: Int32) -> Set<UInt32> {
-        guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+        guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [NSDictionary] else {
             return []
         }
         var ids = Set<UInt32>()
@@ -343,20 +338,15 @@ final class WindowService {
             // AXWindows may contain only the active Space during native full screen.
             // The server's all-window list keeps omitted, still-existing windows distinct
             // from closed windows without inventing AX references or dropping inventory.
-            let serverRows = CGWindowListCopyWindowInfo(.optionAll,kCGNullWindowID) as? [[String:Any]]
-            let serverIDs = serverRows.map {
-                Set($0.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value })
-            }
-            var serverEvidence: [NativeWindowKey:WindowServerEvidence] = [:]
-            var windowServerRows: [UInt32:[String:Any]] = [:]
+            // Index the native rows once. Decode admission evidence only for AX candidates.
+            let serverRows = CGWindowListCopyWindowInfo(.optionAll,kCGNullWindowID) as? [NSDictionary]
+            var windowServerRows: [UInt32:NSDictionary] = [:]
             for row in serverRows ?? [] {
-                guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
-                      let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value else { continue }
-                windowServerRows[id] = row
-                serverEvidence[NativeWindowKey(.init(pid: pid,launched: 0,windowID: id))] =
-                    WindowServerEvidence(alpha: (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue,
-                                         onScreen: (row[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue)
+                if let id = (row[kCGWindowNumber] as? NSNumber)?.uint32Value {
+                    windowServerRows[id] = row
+                }
             }
+            let serverIDs = serverRows == nil ? nil : Set(windowServerRows.keys)
             let regularPIDs = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.map(\.processIdentifier))
             let surfaces = (CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]]).map { rows in
                 rows.compactMap { row -> FullscreenSurface? in
@@ -411,16 +401,11 @@ final class WindowService {
                     let identity = WindowIdentity(pid: pid, launched: launched, windowID: id)
                     // AX enumeration happens after the bulk CG snapshot. A newly created
                     // popup may not exist in that snapshot; refresh this ID before deciding.
-                    let serverRow = windowServerRows[id] ??
-                        (CGWindowListCopyWindowInfo(.optionIncludingWindow,id) as? [[String:Any]])?.first {
-                            ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id &&
-                            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
-                        }
-                    if windowServerRows[id] == nil, let row = serverRow {
-                        windowServerRows[id] = row
-                        serverEvidence[NativeWindowKey(identity)] = WindowServerEvidence(
-                            alpha:(row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue,
-                            onScreen:(row[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue)
+                    let serverRow = windowServerRows[id].flatMap { row in
+                        (row[kCGWindowOwnerPID] as? NSNumber)?.int32Value == pid ? row : nil
+                    } ?? (CGWindowListCopyWindowInfo(.optionIncludingWindow,id) as? [NSDictionary])?.first {
+                        ($0[kCGWindowNumber] as? NSNumber)?.uint32Value == id &&
+                        ($0[kCGWindowOwnerPID] as? NSNumber)?.int32Value == pid
                     }
                     let layer = (serverRow?[kCGWindowLayer as String] as? NSNumber)?.intValue
                     guard WindowEligibility.hasMinimumSize(frame.size) else {
@@ -470,7 +455,11 @@ final class WindowService {
                     self.elements[identity] = w
                     observed.append((identity, w))
                     let minimized = AX.bool(w,kAXMinimizedAttribute)
-                    guard self.admission.includes(identity,evidence: serverEvidence[NativeWindowKey(identity)],
+                    let evidence = serverRow.map {
+                        WindowServerEvidence(alpha: ($0[kCGWindowAlpha] as? NSNumber)?.doubleValue,
+                                             onScreen: ($0[kCGWindowIsOnscreen] as? NSNumber)?.boolValue)
+                    }
+                    guard self.admission.includes(identity,evidence: evidence,
                                                   minimized: minimized,appHidden: app.isHidden,
                                                   now: ProcessInfo.processInfo.systemUptime) else {
                         withheld.insert(pid)
@@ -500,7 +489,7 @@ final class WindowService {
                             hasEmptyChildren: { (AX.value(w, kAXChildrenAttribute) as? [AnyObject])?.isEmpty == true }
                         )
                         let decision = self.contentAdmission.includes(identity,suspect: suspect,
-                            onScreen: serverEvidence[NativeWindowKey(identity)]?.onScreen,hidden: app.isHidden,
+                            onScreen: evidence?.onScreen,hidden: app.isHidden,
                             minimized: minimized,now: ProcessInfo.processInfo.systemUptime)
                         if let token = decision.request { self.enqueueContentCapture(identity,token: token) }
                         if !decision.include {
@@ -803,9 +792,6 @@ final class WindowService {
     private func cancelStartupWatch(_ pid: Int32) {
         startupTickets[pid] = nil
         startupPollWork.removeValue(forKey: pid)?.cancel()
-        if let fallbacks = startupFallbackWork.removeValue(forKey: pid) {
-            for work in fallbacks { work.cancel() }
-        }
     }
 
     private func ensureApplicationObserver(_ pid: Int32) {
@@ -958,20 +944,6 @@ final class WindowService {
         startupTickets[pid] = ticket
         scheduleLaunchWatchPoll(pid: pid, ticket: ticket, kernel: kernel, startedAt: startedAt,
                                 seenVisibleIDs: [], lastTriggerAt: -.infinity)
-        var fallbacks: [DispatchWorkItem] = []
-        for delay in [0.15, 0.5, 1.5] {
-            let work = DispatchWorkItem { [weak self] in
-                guard let self, self.startupTickets[pid] == ticket,
-                      !self.hasAdmittedWindow(pid),
-                      NSRunningApplication(processIdentifier: pid)?.isTerminated == false,
-                      kernel == nil || kernel == ProcessLaunch.kernelTime(pid) else { return }
-                self.ensureApplicationObserver(pid)
-                self.emit(.init(.launch, pid: pid))
-            }
-            fallbacks.append(work)
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-        }
-        startupFallbackWork[pid] = fallbacks
     }
 
     private func scheduleLaunchWatchPoll(pid: Int32, ticket: UUID, kernel: TimeInterval?,
@@ -1004,16 +976,20 @@ final class WindowService {
                     return
                 }
                 let now = ProcessInfo.processInfo.systemUptime
+                RefreshDiagnostics.shared.record("launch.surface-check", fields: ["pid": pid, "visible": visibleIDs.count])
                 var nextSeen = seenVisibleIDs
                 var nextTrigger = lastTriggerAt
-                if !visibleIDs.isEmpty {
-                    let hasNewSurface = !visibleIDs.isSubset(of: seenVisibleIDs)
-                    if hasNewSurface || now - lastTriggerAt >= 0.4 {
-                        nextSeen.formUnion(visibleIDs)
-                        nextTrigger = now
-                        self.wakeApplicationObservers(pid)
-                        self.emit(.init(.launch, pid: pid))
-                    }
+                // Fold the no-surface fallbacks into the same watch. A new surface
+                // always takes priority, even immediately after an AX-only probe.
+                let newSurface = !visibleIDs.isSubset(of: seenVisibleIDs)
+                let fallbackDue = [0.15, 0.5, 1.5].contains { lastTriggerAt < startedAt + $0 && now >= startedAt + $0 }
+                if newSurface || (!visibleIDs.isEmpty && now - lastTriggerAt >= 0.4) ||
+                    (visibleIDs.isEmpty && fallbackDue) {
+                    nextSeen.formUnion(visibleIDs)
+                    nextTrigger = now
+                    if visibleIDs.isEmpty { self.ensureApplicationObserver(pid) }
+                    else { self.wakeApplicationObservers(pid) }
+                    self.emit(.init(.launch, pid: pid))
                 }
                 self.scheduleLaunchWatchPoll(pid: pid, ticket: ticket, kernel: kernel, startedAt: startedAt,
                                              seenVisibleIDs: nextSeen, lastTriggerAt: nextTrigger)
@@ -2021,10 +1997,6 @@ final class WindowService {
         let logicalSize = size ?? windowSizes[id]
         let backend = WindowSnapshotBackend.select(majorVersion:ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
                                                     nativeFullscreen:nativeFullscreenWindows.contains(id))
-        if backend == .skyLight && !liveCaptureVerified {
-            guard let cg = await WindowSnapshotProvider.shared.capture(id,quality:quality), !Task.isCancelled else { return nil }
-            return NSImage(cgImage:cg,size:logicalSize ?? CGSize(width:cg.width,height:cg.height))
-        }
         let hadRecentContent = content != nil && now().timeIntervalSince(contentDate) <= 2
         if content == nil || now().timeIntervalSince(contentDate) > 2 {
             if contentRequest == nil {
@@ -2051,7 +2023,8 @@ final class WindowService {
                 }
             }
         }
-        guard !Task.isCancelled else { return nil }
+        guard !Task.isCancelled, let owner = NSRunningApplication(processIdentifier: id.pid),
+              ProcessLaunch.matches(id, app: owner) else { return nil }
         guard let window = content?.windows.first(where: { $0.windowID == id.windowID && $0.owningApplication?.processID == id.pid }) else {
             // A newly opened window can be absent from the two-second list cache.
             if hadRecentContent && retryMissing {
@@ -2079,21 +2052,23 @@ final class WindowService {
         config.width = Int(pixels.width); config.height = Int(pixels.height)
         config.showsCursor = false; config.ignoreShadowsSingleWindow = true
         let cg: CGImage
-        if liveCaptureVerified && backend != .sampleBuffer {
-            do {
+        do {
+            if liveCaptureVerified && backend != .sampleBuffer {
                 cg = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config)
                 guard !Task.isCancelled, PreviewImageValidation.hasUsableImage(cg) else { return nil }
-            } catch {
-                if let error = error as? SCStreamError, error.code == .userDeclined {
-                    liveCaptureVerified = false
-                    clearCachedImages()
-                }
-                return nil
+            } else {
+                guard let image = try await WindowSnapshotCapture.capture(window:window,configuration:config,backend:backend), permitted, !Task.isCancelled else { return nil }
+                cg = image
             }
-        } else {
-            guard let image = await WindowSnapshotCapture.capture(window:window,configuration:config,backend:backend), permitted, !Task.isCancelled else { return nil }
-            cg = image
+        } catch {
+            if let error = error as? SCStreamError, error.code == .userDeclined {
+                liveCaptureVerified = false
+                clearCachedImages()
+            }
+            return nil
         }
+        guard let current = NSRunningApplication(processIdentifier: id.pid),
+              ProcessLaunch.matches(id, app: current) else { return nil }
         updateIdleClear()
         return NSImage(cgImage:cg,size:baseLogical)
     }

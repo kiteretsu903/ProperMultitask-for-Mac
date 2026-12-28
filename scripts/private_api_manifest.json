@@ -24,8 +24,29 @@
       "symbol": "CGSMainConnectionID",
       "kind": "cgs",
       "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift", "Sources/MacTaskbar/ShelfDesktopMode.swift", "Vendor/GenieWarpMesh/Sources/CGSPrivate/CGSPrivate.c"],
-      "failure_behavior": "Missing symbol returns nil/0; Space, capture, transform, or CGS warp operations fail closed.",
+      "failure_behavior": "Missing symbol returns nil/0; Space, transform, or CGS warp operations fail closed.",
       "last_verified_macos": "27.2"
+    },
+    {
+      "symbol": "SLSRegisterConnectionNotifyProc",
+      "kind": "cgs",
+      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
+      "failure_behavior": "Missing symbol or failed registration keeps AX detection active and removes partial registrations.",
+      "last_verified_macos": "27.3"
+    },
+    {
+      "symbol": "SLSRemoveConnectionNotifyProc",
+      "kind": "cgs",
+      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
+      "failure_behavior": "Missing symbol prevents registration. Callbacks after teardown have no active recipient.",
+      "last_verified_macos": "27.3"
+    },
+    {
+      "symbol": "SLSRequestNotificationsForWindows",
+      "kind": "cgs",
+      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
+      "failure_behavior": "Missing symbol or failed window subscription keeps AX detection active.",
+      "last_verified_macos": "27.3"
     },
     {
       "symbol": "_AXUIElementGetWindow",
@@ -60,13 +81,6 @@
       "kind": "cgs",
       "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
       "failure_behavior": "Missing symbol no-ops panel Space removal.",
-      "last_verified_macos": "27.2"
-    },
-    {
-      "symbol": "WindowSnapshotCaptureList",
-      "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
-      "failure_behavior": "Missing symbol returns nil on macOS <26 SkyLight capture path.",
       "last_verified_macos": "27.2"
     },
     {

@@ -32,17 +32,7 @@ enum CGSSpaceType {
     static let fullscreen = 4
 }
 
-/// Bitmask for window snapshot capture options.
-struct WindowCaptureOptions: OptionSet {
-    let rawValue: UInt32
-    static let bestResolution = WindowCaptureOptions(rawValue: 1 << 8)
-    static let ignoreGlobalClipShape = WindowCaptureOptions(rawValue: 1 << 11)
-    // Prevents Stage Manager from returning a scaled sidebar surface.
-    static let fullSize = WindowCaptureOptions(rawValue: 1 << 19)
-    static let taskbarPreview: WindowCaptureOptions = [.ignoreGlobalClipShape, .bestResolution, .fullSize]
-}
-
-// Signatures and Space membership parsing for WindowServer Space membership and AX window IDs.
+// Dynamic dlopen/dlsym lookup for WindowServer Space membership and AX window IDs.
 // Dynamic lookup and optional results are deliberate: a changed private API disables filtering,
 // rather than crashing the bar or treating a failed query as an empty desktop.
 // All function pointers are resolved eagerly in init() so `shared` is immutable and Sendable.
@@ -53,8 +43,13 @@ final class PrivateWindowAPI: @unchecked Sendable {
     typealias Spaces = @convention(c) (UInt32, UInt64, CFArray) -> Unmanaged<CFArray>?
     typealias Displays = @convention(c) (UInt32) -> Unmanaged<CFArray>?
     typealias WindowSpaces = @convention(c) (UInt32, CFArray, CFArray) -> Void
-    typealias CaptureWindows = @convention(c) (UInt32, UnsafeMutablePointer<CGWindowID>, UInt32, UInt32) -> Unmanaged<CFArray>?
 
+    private typealias NotifyProc = @convention(c) (UInt32, UnsafeMutableRawPointer?, Int, UnsafeMutableRawPointer?, UInt32) -> Void
+    private typealias Observe = @convention(c) (UInt32, NotifyProc, UInt32, UnsafeMutableRawPointer?) -> Int32
+    private typealias Subscribe = @convention(c) (UInt32, UnsafePointer<UInt32>, Int32) -> Int32
+    private let register: Observe?
+    private let unregister: Observe?
+    private let subscribe: Subscribe?
     private let handle: UnsafeMutableRawPointer?
     private let connection: Connection?
     private let getID: WindowID?
@@ -62,7 +57,6 @@ final class PrivateWindowAPI: @unchecked Sendable {
     private let getDisplays: Displays?
     private let addWindowSpaces: WindowSpaces?
     private let removeWindowSpaces: WindowSpaces?
-    private let captureWindows: CaptureWindows?
 
     private init() {
         let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
@@ -72,13 +66,48 @@ final class PrivateWindowAPI: @unchecked Sendable {
             guard let p = skyLight.flatMap({ dlsym($0, name) }) ?? processHandle.flatMap({ dlsym($0, name) }) else { return nil }
             return unsafeBitCast(p, to: type)
         }
+        self.register = symbol("SLSRegisterConnectionNotifyProc", Observe.self)
+        self.unregister = symbol("SLSRemoveConnectionNotifyProc", Observe.self)
+        self.subscribe = symbol("SLSRequestNotificationsForWindows", Subscribe.self)
         self.connection = symbol("CGSMainConnectionID", Connection.self)
         self.getID = symbol("_AXUIElementGetWindow", WindowID.self)
         self.getSpaces = symbol("CGSCopySpacesForWindows", Spaces.self)
         self.getDisplays = symbol("CGSCopyManagedDisplaySpaces", Displays.self)
         self.addWindowSpaces = symbol("CGSAddWindowsToSpaces", WindowSpaces.self)
         self.removeWindowSpaces = symbol("CGSRemoveWindowsFromSpaces", WindowSpaces.self)
-        self.captureWindows = symbol("WindowSnapshotCaptureList", CaptureWindows.self)
+    }
+
+    // Space membership and menu bar changes are wakeups, never proof of Exposé.
+    // The connection needs one subscribed window even for these global signals.
+    private static let spaceSignals: [UInt32] = [1325, 1326, 1508]
+    @MainActor private var wake: AsyncStream<Void>.Continuation?
+    private static let notify: NotifyProc = { _, _, _, _, _ in
+        DispatchQueue.main.async { _ = PrivateWindowAPI.shared.wake?.yield(()) }
+    }
+
+    @MainActor func startSpaceSignals(windowNumber: Int, wake: AsyncStream<Void>.Continuation) -> Bool {
+        guard let connection, let register, let unregister, let subscribe,
+              var window = UInt32(exactly: windowNumber), window != 0 else { return false }
+        let cid = connection()
+        guard subscribe(cid, &window, 1) == 0 else { return false }
+        for (index, event) in Self.spaceSignals.enumerated() {
+            guard register(cid, Self.notify, event, nil) == 0 else {
+                for previous in Self.spaceSignals.prefix(index) { _ = unregister(cid, Self.notify, previous, nil) }
+                _ = subscribe(cid, &window, 0)
+                return false
+            }
+        }
+        self.wake = wake
+        return true
+    }
+
+    @MainActor func stopSpaceSignals() {
+        guard wake != nil, let connection, let unregister, let subscribe else { return }
+        wake = nil
+        let cid = connection()
+        for event in Self.spaceSignals { _ = unregister(cid, Self.notify, event, nil) }
+        var window: UInt32 = 0
+        _ = subscribe(cid, &window, 0)
     }
 
     func attachToFullscreenSpace(windowNumber: Int, space: UInt64) {
@@ -120,13 +149,6 @@ final class PrivateWindowAPI: @unchecked Sendable {
         guard let connection, let getSpaces,
               let result = getSpaces(connection(), CGSSpaceMask.allSpaces.rawValue, [NSNumber(value: id)] as CFArray)?.takeRetainedValue() as? [NSNumber] else { return nil }
         return result.map(\.uint64Value)
-    }
-
-    func captureWindowImage(_ windowID: CGWindowID, options: WindowCaptureOptions = .taskbarPreview) -> CGImage? {
-        guard let connection, let captureWindows else { return nil }
-        var id = windowID
-        let images = captureWindows(connection(), &id, 1, options.rawValue)?.takeRetainedValue() as? [CGImage]
-        return images?.first
     }
 
     func activeSpaces() -> [String: UInt64] {

@@ -40,6 +40,7 @@ import TaskbarCore
     private let allowSystemIntegration: Bool
     let writeStatusFile: Bool
     let globalGesture = ShelfGlobalGesture()
+    private lazy var missionControl = MissionControlOverlay(controller: self)
     let windowGesture = WindowGlobalGesture()
     lazy var windowSwitcher = WindowSwitcher(controller:self)
     let globalShortcut: GlobalShortcutManager
@@ -70,7 +71,6 @@ import TaskbarCore
         writer.onFailure = { [weak self] error in self?.notice = L10n.fmt("Could not save taskbar order: %@", error.localizedDescription) }
         return writer
     }()
-    private var deferredFullscreenCheck = false
     private(set) lazy var motionWork: MotionWorkGate = {
         let gate = MotionWorkGate()
         gate.shouldDefer = { [weak self] in self?.shelf.presentationAnimating == true }
@@ -216,7 +216,14 @@ import TaskbarCore
         snapshots.maximumCacheBytes = (!settings.appPanelOnlyMode && settings.previewImageCaching) ? SnapshotService.defaultMaximumCacheBytes : 0
         fileDragProbe.changed = { [weak self] in self?.updateMousePassthrough() }
         preview.onRequestPermission = { [weak self] in self?.permissionGuide.begin(.previews) }
-        preview.onActivityChanged = { [weak self] in self?.syncPreviewCacheActivity() }
+        preview.onActivityChanged = { [weak self] in
+            self?.syncPreviewCacheActivity()
+            self?.previewInteractionChanged()
+        }
+        preview.onGeometryChanged = { [weak self] in
+            self?.preview.reconcileFullSizeHover()
+            self?.previewInteractionChanged()
+        }
         service.scanPublication.shouldDefer = { [weak self] in self?.shelf.presentationDefersInventory == true }
         shelf.onSettings = { [weak self] in self?.showSettings(page: .general) }
         shelf.openerContextMenu = { [weak self] in self?.appsContextMenu() }
@@ -471,6 +478,7 @@ import TaskbarCore
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.trackingMenu = active
+                    if active && !self.preview.fullSize.selectionHeld { self.preview.fullSize.cancel() }
                     self.pointerDidMove()
                     if !active && !self.settings.appPanelOnlyMode { self.resumeDesktopPreparationIfNeeded() }
                 }
@@ -515,6 +523,7 @@ import TaskbarCore
                 guard let self, !self.inventoryStopped else { return }
                 self.windowGesture.refreshEngineStateIfChanged()
                 guard !self.settings.appPanelOnlyMode else { return }
+                if self.settings.missionControlOverlays { self.missionControl.refreshHosts() }
                 // Menu-bar apps can change a pin without a window or a launch notification.
                 let current = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
                 let previous = self.runningBundleIDs
@@ -603,7 +612,7 @@ import TaskbarCore
         guard !inventoryStopped else { removeMouseMonitors(); return }
         if !settings.appPanelOnlyMode {
             if mouseMonitorsScopedToShelf { removeMouseMonitors() }
-            installMouseMonitors(events: [.mouseMoved,.leftMouseDown,.rightMouseDown,.leftMouseDragged,.rightMouseDragged,.leftMouseUp,.rightMouseUp], scopedToShelf: false)
+            installMouseMonitors(events: [.mouseMoved,.leftMouseDown,.rightMouseDown,.leftMouseDragged,.rightMouseDragged,.leftMouseUp,.rightMouseUp,.otherMouseDown,.otherMouseUp], scopedToShelf: false)
         } else if shelf.intent.wantsVisible {
             if !mouseMonitorsScopedToShelf { removeMouseMonitors() }
             installMouseMonitors(events: [.mouseMoved], scopedToShelf: true)
@@ -663,7 +672,6 @@ import TaskbarCore
         admissionFollowup?.cancel(); admissionFollowup = nil; admissionFollowupPIDs = nil
         for state in pendingAXRetries.values { state.work?.cancel() }
         pendingAXRetries.removeAll()
-        deferredFullscreenCheck = false
         focusFeedbackProbe?.cancel(); focusFeedbackProbe = nil; focusFeedback = nil
         capsuleActionPermit.cancel(); capsuleActionRevision &+= 1
         motionWork.cancelPending()
@@ -772,6 +780,7 @@ import TaskbarCore
     func stopOpeningInputs() {
         openingInputsStopped = true; shortcutRecording = false
         wakeInputRetryWork?.cancel(); wakeInputRetryWork = nil; pendingWakeInputRetries = []
+        missionControl.configure(enabled: false)
         windowSwitcher.configure(enabled:false)
         globalShortcut.stop(); globalGesture.stop(); windowGesture.stop()
     }
@@ -865,8 +874,10 @@ import TaskbarCore
         startWatchdogIfNeeded()
     }
     private func configureSwitcher() {
-        windowSwitcher.configure(enabled:allowSystemIntegration && !settings.appPanelOnlyMode &&
-            !openingInputsStopped && !openingInputSuspended && !shortcutRecording && settings.shortcutSettings.replaceCommandTab)
+        let enabled = allowSystemIntegration && !settings.appPanelOnlyMode &&
+            !openingInputsStopped && !openingInputSuspended && !shortcutRecording
+        missionControl.configure(enabled: enabled && settings.missionControlOverlays && WindowControlPermission.granted)
+        windowSwitcher.configure(enabled: enabled && settings.shortcutSettings.replaceCommandTab)
         snapshots.configureFirstFrames(enabled:allowSystemIntegration && !settings.appPanelOnlyMode &&
             settings.shortcutSettings.replaceCommandTab && settings.previewImageCaching,windows:windows)
     }
@@ -1521,9 +1532,8 @@ import TaskbarCore
             DispatchQueue.main.asyncAfter(deadline: .now()+delay,execute: item)
         }
     }
-    func refresh(fullscreenCheck: Bool = false) {
+    func refresh() {
         guard !inventoryStopped, !settings.appPanelOnlyMode else { return }
-        if fullscreenCheck { deferredFullscreenCheck = true }
         refreshSchedule.enqueue(.init(.calibration),now: ProcessInfo.processInfo.systemUptime)
         executeScheduledRefresh()
     }
@@ -1533,7 +1543,6 @@ import TaskbarCore
             return
         }
         guard WindowControlPermission.granted else {
-            deferredFullscreenCheck = false
             debounce?.cancel(); debounce = nil
             _ = refreshSchedule.begin()
             loginLaunch.refresh()
@@ -1548,8 +1557,6 @@ import TaskbarCore
             }
             fullscreenDetector.reset(); fullscreenFollowup?.cancel(); updateFullscreenReveal(renderChanges: false); render(); writeStatus(); return
         }
-        let requiresFullscreenCheck = deferredFullscreenCheck
-        deferredFullscreenCheck = false
         debounce?.cancel(); debounce = nil
         guard let batch = refreshSchedule.begin() else { return }
         let started = ProcessInfo.processInfo.systemUptime
@@ -1573,7 +1580,7 @@ import TaskbarCore
             guard let self else { return }
             self.scanInFlight = false; self.scanCount += 1
             let commit = ProcessInfo.processInfo.systemUptime
-            let accepted = self.acceptScan(result,spaceRevision: revision,fullscreenCheck: requiresFullscreenCheck,inventoryRevision: inventory,feedbackRevision: feedback)
+            let accepted = self.acceptScan(result,spaceRevision: revision,inventoryRevision: inventory,feedbackRevision: feedback)
             RefreshDiagnostics.shared.record(accepted ? "scan.published" : "scan.discarded",
                 elapsed: ProcessInfo.processInfo.systemUptime-commit)
             RefreshDiagnostics.shared.record("scan.completed",elapsed: ProcessInfo.processInfo.systemUptime-started)
@@ -1584,7 +1591,7 @@ import TaskbarCore
         }
     }
     @discardableResult
-    func acceptScan(_ result: WindowScan, spaceRevision revision: UInt64, fullscreenCheck: Bool = false,
+    func acceptScan(_ result: WindowScan, spaceRevision revision: UInt64,
                     inventoryRevision: UInt64? = nil, feedbackRevision: Int? = nil) -> Bool {
         guard !settings.appPanelOnlyMode else { return false }
         // The scan may contain focus, geometry and fullscreen evidence from the
@@ -1790,7 +1797,22 @@ import TaskbarCore
             // when an inconclusive scan could not recreate the detector's state.
             let delay = pendingSpaceTransitions.isEmpty ? fullscreenDetector.followupInterval :
                 min(0.5,fullscreenDetector.followupInterval)
-            let work = DispatchWorkItem { [weak self] in self?.refresh(fullscreenCheck: true) }
+            // Only settled checks can narrow AX discovery. A partial scan may
+            // have missed a new presenter on another display entirely.
+            let settled = pendingSpaceTransitions.isEmpty && delay == FullscreenDetector.confirmedCheckInterval
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                guard settled else {
+                    self.refresh()
+                    return
+                }
+                // The scoped scan still reads the entire server stack for occlusion.
+                let now = ProcessInfo.processInfo.systemUptime
+                for pid in Set(self.fullscreenDetector.fullscreenWindows.map(\.pid)) {
+                    self.refreshSchedule.enqueue(.init(.validation, pid: pid), now: now, immediate: true)
+                }
+                self.executeScheduledRefresh()
+            }
             fullscreenFollowup = work
             DispatchQueue.main.asyncAfter(deadline: .now()+delay,execute: work)
         }
@@ -2117,6 +2139,9 @@ import TaskbarCore
         p.presentationSettled = { [weak self] in
             self?.updateMousePassthrough(); self?.writeStatus(); self?.scheduleDesktopPreparation()
             self?.updateTaskbarPointerLight(at: NSEvent.mouseLocation)
+            if let self, self.settings.autoHideTaskbar || !self.fullscreenHiddenDisplays.isEmpty {
+                self.reconcilePreviewHover()
+            }
         }
         p.shelfButton.enter = { [weak self] in self?.reconcilePreviewHover() }
         p.shelfButton.context = { [weak self] in self?.appsContextMenu() ?? AppMenu() }
@@ -2378,6 +2403,10 @@ import TaskbarCore
                         leavingFullscreen: leavingFullscreen,reorderFrom: reorderFrom[display.geometry.id])
         }
         updateMousePassthrough()
+        if preview.panel != nil || preview.isPreparing {
+            reconcilePreviewHover()
+            schedulePreviewDismiss()
+        }
         scheduleBadgeTimerIfNeeded()
         settingsWindow?.updateStatus()
         scheduleDesktopPreparation()
@@ -2580,6 +2609,9 @@ import TaskbarCore
                     if !origins.isEmpty { bar.animateReorder(from:origins) }
                 }
                 self.updateMousePassthrough()
+                if self.settings.autoHideTaskbar || !self.fullscreenHiddenDisplays.isEmpty {
+                    self.updateFullscreenReveal()
+                }
                 self.resumeDesktopPreparationIfNeeded()
             }
         }
@@ -2880,39 +2912,57 @@ import TaskbarCore
         }
         if let event, [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp].contains(event) {
             recordActivity()
-            triggerValidityBurst()
             scheduleBadgeTimerIfNeeded()
         }
         let point = NSEvent.mouseLocation
-        let overRunningAppsButton = settings.runningAppsEnabled && panels.values.contains { panel in
-            panel.isVisible && panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending &&
-                !panel.runningAppsButton.isHidden && screenRect(panel.runningAppsButton).contains(point)
+        // A background close can miss AX destruction without changing focus.
+        // Probe only windows under the release, once the app has handled it.
+        if event == .leftMouseUp {
+            let location = CGPoint(x: point.x, y: DisplayState.primaryHeight - point.y)
+            let hits = windows.filter { !$0.minimized && !$0.appHidden && $0.frame.contains(location) }.map(\.identity)
+            if !hits.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                    guard let self, !self.inventoryStopped, !self.systemAsleep, !self.settings.appPanelOnlyMode else { return }
+                    self.service.checkValidity(hits)
+                }
+            }
         }
-        runningApps.pointerEvent(event, at: point, overButton: overRunningAppsButton,
-                                 trackingMenu: trackingMenu, hideDelay: settings.previewHideDelay / 1000)
-        let overStickiesButton = settings.stickiesEnabled && panels.values.contains { panel in
-            panel.isVisible && panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending &&
-                !panel.stickiesButton.isHidden && screenRect(panel.stickiesButton).contains(point)
+        if runningApps.isVisible {
+            let overRunningAppsButton = settings.runningAppsEnabled && panels.values.contains { panel in
+                panel.isVisible && panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending &&
+                    !panel.runningAppsButton.isHidden && screenRect(panel.runningAppsButton).contains(point)
+            }
+            runningApps.pointerEvent(event, at: point, overButton: overRunningAppsButton,
+                                     trackingMenu: trackingMenu, hideDelay: settings.previewHideDelay / 1000)
         }
-        stickies.pointerEvent(event, at: point, overButton: overStickiesButton,
-                              trackingMenu: trackingMenu, hideDelay: settings.previewHideDelay / 1000)
+        if stickies.isVisible {
+            let overStickiesButton = settings.stickiesEnabled && panels.values.contains { panel in
+                panel.isVisible && panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending &&
+                    !panel.stickiesButton.isHidden && screenRect(panel.stickiesButton).contains(point)
+            }
+            stickies.pointerEvent(event, at: point, overButton: overStickiesButton,
+                                  trackingMenu: trackingMenu, hideDelay: settings.previewHideDelay / 1000)
+        }
         preview.pointerEvent(event,at:point)
         fileDragProbe.observe(event:event,pressed:NSEvent.pressedMouseButtons != 0,internalDrag:reorderDisplayID != nil)
         updatePreviewHoverSuppression(at: point)
         updateUtilityHoverSuppression(at: point)
-        if workArea.pointerChanged(down: NSEvent.pressedMouseButtons != 0) { scheduleRefresh() }
-        updateFullscreenReveal()
+        if workArea.pointerChanged(down: NSEvent.pressedMouseButtons != 0,
+                                   dragged: event == .leftMouseDragged || event == .rightMouseDragged) {
+            scheduleRefresh()
+        }
+        if !fullscreenHiddenDisplays.isEmpty || settings.autoHideTaskbar { updateFullscreenReveal() }
         preview.updateMousePassthrough(at: point)
         stickies.updateMousePassthrough(at: point)
         runningApps.updateMousePassthrough(at: point)
         preview.reconcileFullSizeHover()
         updateMousePassthrough()
         reconcilePreviewHover()
+        schedulePreviewDismiss()
         updateTaskbarPointerLight(at: point)
-        if trackingMenu {
-            shelf.suspendPointerLight()
-        } else {
-            shelf.updatePointerLight(at: point)
+        if shelf.occupied {
+            if trackingMenu { shelf.suspendPointerLight() }
+            else { shelf.updatePointerLight(at: point) }
         }
     }
     private func updateStickiesButtonSelection() {
@@ -2951,6 +3001,8 @@ import TaskbarCore
         let hidden = settings.autoHideTaskbar ? Set(displays.map { $0.geometry.id }) : fullscreenHiddenDisplays
         let point = NSEvent.mouseLocation, now = ProcessInfo.processInfo.systemUptime
         var changed = false
+        var nextDeadline = preview.isWithinPostActionGrace && preview.panel?.isVisible == true && !hidden.isEmpty
+            ? preview.postActionGraceUntil : TimeInterval.infinity
         for display in displays {
             let id = display.geometry.id, frame = display.screen.frame
             let atEdge = point.x >= frame.minX && point.x < frame.maxX && point.y >= frame.minY && point.y <= frame.minY+2
@@ -2970,19 +3022,19 @@ import TaskbarCore
                          now: now,delay: settings.fullscreenRevealDelay)
             fullscreenReveal[id] = state
             changed = changed || previous != state.revealed
+            if let deadline = state.nextDeadline { nextDeadline = min(nextDeadline, deadline) }
         }
-        let needsRevealTimer = !hidden.isEmpty && !systemAsleep && displays.contains { display in
-            guard let state = fullscreenReveal[display.geometry.id] else { return false }
-            return state.revealed || state.edgeSince != nil
-        }
-        if !needsRevealTimer {
+        if !nextDeadline.isFinite || systemAsleep {
             fullscreenPointerTimer?.invalidate(); fullscreenPointerTimer = nil
-        } else if fullscreenPointerTimer == nil {
-            // Pointer dwell sampling does no AX scans and runs only while auto-hide is revealing or active.
-            let timer = Timer(timeInterval: 0.05,repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.pointerDidMove() }
+        } else if let timer = fullscreenPointerTimer {
+            timer.fireDate = Date(timeIntervalSinceNow: nextDeadline - now)
+        } else {
+            let timer = Timer(timeInterval: nextDeadline - now, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.fullscreenPointerTimer = nil
+                    self?.updateFullscreenReveal()
+                }
             }
-            timer.tolerance = 0.01
             fullscreenPointerTimer = timer; RunLoop.main.add(timer,forMode: .common)
         }
         if changed && renderChanges {
@@ -3154,11 +3206,14 @@ import TaskbarCore
         guard !shelf.occupied, !stickies.isLockedOpen, !runningApps.isLockedOpen,
               !trackingMenu, reorderDisplayID == nil,
               NSEvent.pressedMouseButtons == 0 else { return }
-        let candidatePanel = panels.values.first {
+        guard let panel = panels.values.first(where: {
             $0.isVisible && $0.targetPresented && !$0.isSliding && !$0.desktopArrivalPending &&
                 $0.frame.insetBy(dx: -4, dy: -4).contains(point)
+        }) else {
+            if previewHoverButton != nil && !preview.containsPreparingBridgePoint(point) { cancelPreviewHover() }
+            return
         }
-        if settings.runningAppsEnabled, let panel = candidatePanel, !panel.runningAppsButton.isHidden,
+        if settings.runningAppsEnabled, !panel.runningAppsButton.isHidden,
            screenRect(panel.runningAppsButton).contains(point) {
             if settings.runningAppsOpenTrigger == .hover {
                 if !runningApps.isVisible,
@@ -3170,7 +3225,7 @@ import TaskbarCore
             }
             return
         }
-        if settings.stickiesEnabled, let panel = candidatePanel, !panel.stickiesButton.isHidden,
+        if settings.stickiesEnabled, !panel.stickiesButton.isHidden,
            screenRect(panel.stickiesButton).contains(point) {
             if settings.stickiesOpenTrigger == .hover {
                 if !stickies.isVisible,
@@ -3186,7 +3241,7 @@ import TaskbarCore
         guard settings.previews else { return }
         // When transparent preview padding changes mouse passthrough, an enter
         // may be missed. The existing mouse monitor can recover the actual target.
-        let button = candidatePanel?.buttons.first { !$0.isHidden && screenRect($0).contains(point) }
+        let button = panel.buttons.first { !$0.isHidden && screenRect($0).contains(point) }
         if let button {
             if previewHoverButton !== button { button.enter?() }
         } else if previewHoverButton != nil && !preview.containsPreparingBridgePoint(point) { cancelPreviewHover() }
@@ -3278,7 +3333,7 @@ import TaskbarCore
                                            hovered:{ [weak self,weak card] in
                 guard let self, let card else { return false }
                 guard !self.shelf.occupied && !self.trackingMenu && self.preview.cards.contains(where:{ $0 === card }) &&
-                    card.pointerInside,
+                    NSEvent.pressedMouseButtons == 0, card.pointerInside,
                     let current = self.windows.first(where:{ $0.identity == target.identity }),
                     !(current.focused && !current.minimized && !current.appHidden) else { return false }
                 return true
@@ -3398,54 +3453,34 @@ import TaskbarCore
         }
         scheduleRefresh(.init(.state, pid: window.identity.pid))
     }
-    private func handoffPreviewIfOverUtilityHoverButton(at point: NSPoint) -> Bool {
-        guard !shelf.occupied, !stickies.isLockedOpen, !runningApps.isLockedOpen,
-              !trackingMenu, reorderDisplayID == nil,
-              NSEvent.pressedMouseButtons == 0 else { return false }
-        guard let candidatePanel = panels.values.first(where: {
-            $0.isVisible && $0.targetPresented && !$0.isSliding && !$0.desktopArrivalPending &&
-                $0.frame.insetBy(dx: -4, dy: -4).contains(point)
-        }) else { return false }
-        if settings.runningAppsEnabled, settings.runningAppsOpenTrigger == .hover,
-           !candidatePanel.runningAppsButton.isHidden,
-           screenRect(candidatePanel.runningAppsButton).contains(point) {
-            if !runningApps.isVisible { candidatePanel.runningAppsButton.enter?() }
-            return true
-        }
-        if settings.stickiesEnabled, settings.stickiesOpenTrigger == .hover,
-           !candidatePanel.stickiesButton.isHidden,
-           screenRect(candidatePanel.stickiesButton).contains(point) {
-            if !stickies.isVisible { candidatePanel.stickiesButton.enter?() }
-            return true
-        }
-        return false
+    private func previewInteractionChanged() {
+        schedulePreviewDismiss()
+        if settings.autoHideTaskbar || !fullscreenHiddenDisplays.isEmpty { updateFullscreenReveal() }
     }
-
     func schedulePreviewDismiss() {
-        guard previewDismissTimer == nil, preview.panel != nil || preview.isPreparing else { return }
-        previewOutsideSince = nil
-        let timer = Timer(timeInterval: 0.02,repeats: true) { [weak self] timer in
+        guard preview.panel != nil || preview.isPreparing || previewOutsideSince != nil else { return }
+        let point = NSEvent.mouseLocation
+        guard !trackingMenu, preview.panel != nil || preview.isPreparing,
+              !preview.containsHoverPoint(point),
+              !panels.values.contains(where: { $0.isVisible && $0.containsBar(at: point) }) else {
+            previewDismissTimer?.invalidate(); previewDismissTimer = nil; previewOutsideSince = nil
+            return
+        }
+        guard previewDismissTimer == nil else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let left = previewOutsideSince ?? now
+        let deadline = max(left + settings.previewHideDelay / 1000, preview.postActionGraceUntil)
+        // Recheck the live plate and action grace at the deadline, including after reflow.
+        if previewOutsideSince != nil && now >= deadline {
+            previewOutsideSince = nil
+            preview.hide()
+            return
+        }
+        previewOutsideSince = left
+        let timer = Timer(timeInterval: max(0, deadline - now), repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
-            guard let self, self.preview.panel != nil || self.preview.isPreparing else {
-                timer.invalidate(); self?.previewDismissTimer = nil; self?.previewOutsideSince = nil
-                return
-            }
-            let point = NSEvent.mouseLocation
-            if self.trackingMenu {
-                self.previewOutsideSince = nil
-                return
-            }
-            if self.handoffPreviewIfOverUtilityHoverButton(at: point) { return }
-            if self.dismissPreviewOverAppPanel(at: point) { return }
-            if self.preview.containsHoverPoint(point) || self.panels.values.contains(where: { $0.isVisible && $0.containsBar(at:point) }) {
-                self.previewOutsideSince = nil
-                return
-            }
-            let now = ProcessInfo.processInfo.systemUptime
-            if self.previewOutsideSince == nil { self.previewOutsideSince = now }
-            if now >= self.preview.postActionGraceUntil && now - self.previewOutsideSince! >= self.settings.previewHideDelay / 1000 {
-                self.preview.hide(); timer.invalidate(); self.previewDismissTimer = nil; self.previewOutsideSince = nil
-            }
+                self?.previewDismissTimer = nil
+                self?.schedulePreviewDismiss()
             }
         }
         previewDismissTimer = timer

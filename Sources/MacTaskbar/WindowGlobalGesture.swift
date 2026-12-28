@@ -367,6 +367,7 @@ final class WindowGestureRuntime: @unchecked Sendable {
     func refreshEngineStateIfChanged() {
         let state = engineState(for: requestedSettings.snapMode)
         if state != lastObserved { refreshEngineState(state) }
+        else { lastEngineCheck = ProcessInfo.processInfo.systemUptime }
     }
 
     func refreshEngineState() {
@@ -376,6 +377,7 @@ final class WindowGestureRuntime: @unchecked Sendable {
     private func refreshEngineState(_ state: EngineState) {
         lastEngineCheck = ProcessInfo.processInfo.systemUptime
         lastObserved = state
+        RefreshDiagnostics.shared.record("gesture.engine-refresh", fields: ["rectangleRunning": state.running])
         guard requestedSettings.enabled else { changed?(); return }
         if state.engine == .rectangle { refreshRectangleIgnoredApps() }
         reconfigure(state: state)
@@ -391,6 +393,7 @@ final class WindowGestureRuntime: @unchecked Sendable {
         if desktopObserving { desktop.check() }
         let now = ProcessInfo.processInfo.systemUptime
         if now - lastEngineCheck >= 5 {
+            RefreshDiagnostics.shared.record("gesture.engine-check")
             refreshEngineStateIfChanged()
         }
         if now - lastSettingsRead >= 15 {

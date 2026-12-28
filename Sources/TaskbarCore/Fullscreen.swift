@@ -39,7 +39,8 @@ public struct FullscreenDetector {
     public private(set) var unconfirmedDisplays = Set<UInt32>()
     public private(set) var reasons: [UInt32: String] = [:]
     public private(set) var needsFollowup = false
-    public private(set) var followupInterval: TimeInterval = 1
+    public static let confirmedCheckInterval: TimeInterval = 2
+    public private(set) var followupInterval = Self.confirmedCheckInterval
     public init() {}
     public mutating func reset() { self = Self() }
 
@@ -52,7 +53,7 @@ public struct FullscreenDetector {
         var next: [WindowIdentity: State] = [:]
         let fresh = Dictionary(uniqueKeysWithValues: windows.map { ($0.identity, $0) })
         hiddenDisplays = []; fullscreenWindows = []; unconfirmedDisplays = []
-        reasons = [:]; needsFollowup = false; followupInterval = 1
+        reasons = [:]; needsFollowup = false; followupInterval = Self.confirmedCheckInterval
         for id in Set(fresh.keys).union(states.keys) where runningPIDs.contains(id.pid) && !closed.contains(id) {
             if let launched = processLaunches[id.pid], launched != id.launched { continue }
             let w = fresh[id]
