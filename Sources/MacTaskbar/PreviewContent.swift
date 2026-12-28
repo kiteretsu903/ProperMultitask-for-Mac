@@ -18,7 +18,7 @@ final class PreviewWindowList {
     }
 }
 
-struct PreviewCardGeometry {
+struct PreviewCardGeometry: Equatable {
     static let capsuleHeight: CGFloat = 28
     static let capsuleRadius: CGFloat = capsuleHeight / 2
     static let capsuleInset: CGFloat = 12
@@ -66,7 +66,7 @@ struct PreviewCardGeometry {
 
 @MainActor final class PreviewCard: ObservableObject {
     let identity: WindowIdentity
-    let geometry: PreviewCardGeometry
+    @Published private(set) var geometry: PreviewCardGeometry
     let list: PreviewWindowList?
     let icon: NSImage?
     var frame: CGRect
@@ -227,6 +227,11 @@ struct PreviewCardGeometry {
         guard windowState != window else { return }
         windowState = window
     }
+    func updateGeometry(frame newFrame: CGRect, imageHeight: CGFloat?) {
+        frame = newFrame
+        let updated = PreviewCardGeometry(size: newFrame.size, imageHeight: imageHeight)
+        if geometry != updated { geometry = updated }
+    }
     func applyStyle(_ value: TaskbarStyle) { if style != value { style = value } }
     init(window: TrackedWindow, status: String, style: TaskbarStyle, size: CGSize, imageHeight: CGFloat?,
          list: PreviewWindowList?, icon: NSImage?) {
@@ -291,7 +296,6 @@ struct PreviewCardGeometry {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil { cancelPress() }
-        else { card?.container?.observeScrollViewIfNeeded() }
     }
 }
 
@@ -718,70 +722,185 @@ private struct TrafficLightGlyph: View {
     }
 }
 
-@MainActor private struct PreviewScene: View {
+@MainActor private struct PreviewPermissionFooterScene: View {
     @ObservedObject var state: PreviewSceneState
     var body: some View {
-        VStack(spacing:0) {
-            rows
-            if let list = state.cards.first?.list, let hint = list.hint {
-                VStack(alignment:.leading,spacing:0) {
-                    HStack(spacing:8) {
-                        Image(systemName:"rectangle.on.rectangle")
-                            .font(.system(size:15,weight:.medium))
-                            .foregroundStyle(state.style.dark ? Color.cyan : Color.blue)
-                        Text(L10n.tr("Enable Window Previews")).font(.system(size:13,weight:.semibold))
-                    }.frame(height:19)
-                    Text(L10n.tr("Allow Screen Recording to see window thumbnails."))
-                        .font(.system(size:12)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal:false,vertical:true).padding(.top,5)
-                    HStack(spacing:12) {
-                        Button(action:hint.openSettings) {
-                            Text(L10n.tr("Open Settings")).padding(.horizontal,14).frame(height:26)
-                                .foregroundStyle(.white).background(Color.blue.gradient,in:Capsule())
-                        }
-                        Button(L10n.tr("Don’t Show Again"),action:hint.dismiss)
-                    }.font(.system(size:12,weight:.medium)).buttonStyle(PreviewActionStyle()).padding(.top,12)
-                }
-                .padding(12)
-                .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
-                .background(.primary.opacity(state.style.dark ? 0.10 : 0.06),in:RoundedRectangle(cornerRadius:18))
-                .overlay(RoundedRectangle(cornerRadius:18).strokeBorder(.primary.opacity(0.14),lineWidth:0.5))
-                .padding(.top,5)
-                .frame(height:list.footerHeight)
-            }
-        }
-        .padding(CGFloat(PreviewLayout.chromeInset))
-        .frame(maxWidth:.infinity,maxHeight:.infinity)
-    }
-    private var rows: some View {
-        let showsAppIcon = state.cards.first?.list != nil && state.cards.contains {
-            $0.windowState.bundleID != state.cards.first?.windowState.bundleID
-        }
-        return ScrollView(.vertical) {
+        if let list = state.cards.first?.list, let hint = list.hint {
             VStack(alignment:.leading,spacing:0) {
-                ForEach(Array(state.rows.enumerated()),id:\.offset) { rowIndex,row in
-                    HStack(alignment:.top,spacing:0) {
-                        ForEach(Array(row.enumerated()),id:\.element.identity) { index,card in
-                            Group {
-                                if card.list != nil { PreviewListRow(showsAppIcon:showsAppIcon,card:card) }
-                                else { PreviewCardContent(card:card) }
-                            }.id(card.identity)
-                                .padding(.leading,card.frame.minX-(index == 0 ? 0 : row[index-1].frame.maxX))
-                        }
-                    }.padding(.top,rowIndex == 0 ? state.documentSize.height-row[0].frame.maxY : state.rows[rowIndex-1][0].frame.minY-row[0].frame.maxY)
-                }
-            }.frame(width:state.documentSize.width,height:state.documentSize.height,alignment:.topLeading)
-        }.scrollIndicators(.automatic)
+                HStack(spacing:8) {
+                    Image(systemName:"rectangle.on.rectangle")
+                        .font(.system(size:15,weight:.medium))
+                        .foregroundStyle(state.style.dark ? Color.cyan : Color.blue)
+                    Text(L10n.tr("Enable Window Previews")).font(.system(size:13,weight:.semibold))
+                }.frame(height:19)
+                Text(L10n.tr("Allow Screen Recording to see window thumbnails."))
+                    .font(.system(size:12)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal:false,vertical:true).padding(.top,5)
+                HStack(spacing:12) {
+                    Button(action:hint.openSettings) {
+                        Text(L10n.tr("Open Settings")).padding(.horizontal,14).frame(height:26)
+                            .foregroundStyle(.white).background(Color.blue.gradient,in:Capsule())
+                    }
+                    Button(L10n.tr("Don’t Show Again"),action:hint.dismiss)
+                }.font(.system(size:12,weight:.medium)).buttonStyle(PreviewActionStyle()).padding(.top,12)
+            }
+            .padding(12)
+            .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
+            .background(.primary.opacity(state.style.dark ? 0.10 : 0.06),in:RoundedRectangle(cornerRadius:18))
+            .overlay(RoundedRectangle(cornerRadius:18).strokeBorder(.primary.opacity(0.14),lineWidth:0.5))
+            .padding(.top,5)
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
+        }
     }
 }
 
-/// Window/CA boundary only; SwiftUI owns the material, scroll view and all cards.
+@MainActor private struct PreviewCardsScene: View {
+    @ObservedObject var state: PreviewSceneState
+    var body: some View {
+        let showsAppIcon = state.cards.first?.list != nil && state.cards.contains {
+            $0.windowState.bundleID != state.cards.first?.windowState.bundleID
+        }
+        VStack(alignment:.leading,spacing:0) {
+            ForEach(Array(state.rows.enumerated()),id:\.offset) { rowIndex,row in
+                HStack(alignment:.top,spacing:0) {
+                    ForEach(Array(row.enumerated()),id:\.element.identity) { index,card in
+                        Group {
+                            if card.list != nil { PreviewListRow(showsAppIcon:showsAppIcon,card:card) }
+                            else { PreviewCardContent(card:card) }
+                        }.id(card.identity)
+                            .padding(.leading,card.frame.minX-(index == 0 ? 0 : row[index-1].frame.maxX))
+                    }
+                }.padding(.top,rowIndex == 0 ? state.documentSize.height-row[0].frame.maxY : state.rows[rowIndex-1][0].frame.minY-row[0].frame.maxY)
+            }
+        }.frame(width:state.documentSize.width,height:state.documentSize.height,alignment:.topLeading)
+    }
+}
+
+@MainActor final class PreviewScrollView: NSScrollView {
+    private let edgeMask = CAGradientLayer()
+    var horizontalScrollEnabled = false {
+        didSet {
+            hasHorizontalScroller = false
+            if horizontalScrollEnabled { hasVerticalScroller = false }
+            updateEdgeFades()
+        }
+    }
+    var maxScrollX: CGFloat {
+        guard let doc = documentView else { return 0 }
+        return max(0, doc.bounds.width - contentView.bounds.width)
+    }
+    var maxScrollY: CGFloat {
+        guard let doc = documentView else { return 0 }
+        return max(0, doc.bounds.height - contentView.bounds.height)
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        drawsBackground = false
+        borderType = .noBorder
+        automaticallyAdjustsContentInsets = false
+        scrollerStyle = .overlay
+        autohidesScrollers = true
+        hasHorizontalScroller = false
+        hasVerticalScroller = false
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        updateEdgeFades()
+    }
+
+    override func reflectScrolledClipView(_ clipView: NSClipView) {
+        super.reflectScrolledClipView(clipView)
+        updateEdgeFades()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard horizontalScrollEnabled, maxScrollX > 0.5 else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let dx = event.scrollingDeltaX
+        let dy = event.scrollingDeltaY
+        if abs(dx) >= abs(dy), dx != 0 {
+            super.scrollWheel(with: event)
+            return
+        }
+        guard dy != 0 else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let step = event.hasPreciseScrollingDeltas ? -dy : -dy * 3
+        let current = contentView.bounds.origin
+        let nextX = min(maxScrollX, max(0, current.x + step))
+        guard abs(nextX - current.x) > 0.01 else { return }
+        contentView.scroll(to: NSPoint(x: nextX, y: current.y))
+        reflectScrolledClipView(contentView)
+    }
+
+    func scrollToInitialX(_ x: CGFloat) {
+        let clamped = min(maxScrollX, max(0, x))
+        contentView.scroll(to: NSPoint(x: clamped, y: 0))
+        reflectScrolledClipView(contentView)
+    }
+
+    func clampScrollIfNeeded() {
+        let current = contentView.bounds.origin
+        let clamped = NSPoint(
+            x: min(maxScrollX, max(0, current.x)),
+            y: min(maxScrollY, max(0, current.y))
+        )
+        if abs(clamped.x - current.x) > 0.5 || abs(clamped.y - current.y) > 0.5 {
+            contentView.scroll(to: clamped)
+            reflectScrolledClipView(contentView)
+        } else {
+            updateEdgeFades()
+        }
+    }
+
+    func updateEdgeFades() {
+        guard horizontalScrollEnabled, maxScrollX > 0.5, bounds.width > 1 else {
+            layer?.mask = nil
+            return
+        }
+        let scrollX = contentView.bounds.minX
+        let leftFade = scrollX > 1
+        let rightFade = scrollX < maxScrollX - 1
+        guard leftFade || rightFade else {
+            layer?.mask = nil
+            return
+        }
+        let fadeFraction = min(22, bounds.width / 4) / bounds.width
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        edgeMask.frame = CGRect(origin: .zero, size: bounds.size)
+        edgeMask.startPoint = CGPoint(x: 0, y: 0.5)
+        edgeMask.endPoint = CGPoint(x: 1, y: 0.5)
+        edgeMask.locations = [
+            0,
+            NSNumber(value: Double(fadeFraction)),
+            NSNumber(value: Double(1 - fadeFraction)),
+            1
+        ]
+        let opaque = NSColor.black.cgColor
+        let clear = NSColor.clear.cgColor
+        edgeMask.colors = [leftFade ? clear : opaque, opaque, opaque, rightFade ? clear : opaque]
+        layer?.mask = edgeMask
+        CATransaction.commit()
+    }
+}
+
+/// Window/CA boundary and scroll container; SwiftUI owns the material, cards, and permission footer.
 @MainActor final class PreviewChrome: NSView {
     static let shadowInset: CGFloat = 32
     private let state: PreviewSceneState
     private let plateHost: NSHostingView<PreviewPlateScene>
-    private let contentHost: NSHostingView<PreviewScene>
-    private weak var observedClipView: NSClipView?
+    private let contentContainer = NSView()
+    let scrollView = PreviewScrollView()
+    private let documentHost: NSHostingView<PreviewCardsScene>
+    private let footerHost: NSHostingView<PreviewPermissionFooterScene>
     private var scrollObserver: NSObjectProtocol?
     var onScrollReconcile: (() -> Void)?
     var viewportScreenRect: CGRect? {
@@ -794,15 +913,33 @@ private struct TrafficLightGlyph: View {
         }
         return window.convertToScreen(convert(viewport,to:nil))
     }
-    init(frame:CGRect,style:TaskbarStyle,cards:[PreviewCard],documentSize:CGSize) {
+    init(frame:CGRect,style:TaskbarStyle,cards:[PreviewCard],documentSize:CGSize,initialScrollX:CGFloat = 0) {
         state = PreviewSceneState(cards:cards,documentSize:documentSize,style:style)
         plateHost = NSHostingView(rootView:PreviewPlateScene(state:state)); plateHost.sizingOptions = []
-        contentHost = NSHostingView(rootView:PreviewScene(state:state)); contentHost.sizingOptions = []
+        documentHost = NSHostingView(rootView:PreviewCardsScene(state:state)); documentHost.sizingOptions = []
+        footerHost = NSHostingView(rootView:PreviewPermissionFooterScene(state:state)); footerHost.sizingOptions = []
         super.init(frame:frame); setAccessibilityElement(false); clipsToBounds = false
-        plateHost.wantsLayer = true; plateHost.clipsToBounds = false; plateHost.frame = bounds; plateHost.autoresizingMask = [.width,.height]
-        contentHost.wantsLayer = true; contentHost.clipsToBounds = false; contentHost.frame = bounds.insetBy(dx:Self.shadowInset,dy:Self.shadowInset); contentHost.autoresizingMask = [.width,.height]
-        addSubview(plateHost); addSubview(contentHost)
+        plateHost.wantsLayer = true; plateHost.clipsToBounds = false; plateHost.autoresizingMask = [.width,.height]
+        contentContainer.wantsLayer = true; contentContainer.clipsToBounds = false; contentContainer.autoresizingMask = [.width,.height]
+        documentHost.wantsLayer = true
+        footerHost.wantsLayer = true
+        scrollView.documentView = documentHost
+        contentContainer.addSubview(scrollView)
+        contentContainer.addSubview(footerHost)
+        addSubview(plateHost); addSubview(contentContainer)
         cards.forEach { $0.container = self }
+        layoutSubviews()
+        scrollView.scrollToInitialX(initialScrollX)
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        scrollObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: nil
+        ) { [weak self] _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.reconcileHoverOnScroll() }
+            } else {
+                Task { @MainActor [weak self] in self?.reconcileHoverOnScroll() }
+            }
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
     deinit {
@@ -812,29 +949,26 @@ private struct TrafficLightGlyph: View {
     }
     override func layout() {
         super.layout()
-        observeScrollViewIfNeeded()
+        layoutSubviews()
+        scrollView.clampScrollIfNeeded()
     }
-    func observeScrollViewIfNeeded() {
-        guard let clipView = findScrollView(in: contentHost)?.contentView, clipView !== observedClipView else { return }
-        if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
-        observedClipView = clipView
-        clipView.postsBoundsChangedNotifications = true
-        scrollObserver = NotificationCenter.default.addObserver(
-            forName: NSView.boundsDidChangeNotification, object: clipView, queue: nil
-        ) { [weak self] _ in
-            if Thread.isMainThread {
-                MainActor.assumeIsolated { self?.reconcileHoverOnScroll() }
-            } else {
-                Task { @MainActor [weak self] in self?.reconcileHoverOnScroll() }
-            }
+    private func layoutSubviews() {
+        plateHost.frame = bounds
+        contentContainer.frame = bounds.insetBy(dx: Self.shadowInset, dy: Self.shadowInset)
+        let inset = CGFloat(PreviewLayout.chromeInset)
+        let footerHeight = state.cards.first?.list?.footerHeight ?? 0
+        let viewportWidth = max(0, contentContainer.bounds.width - 2 * inset)
+        let viewportHeight = max(0, contentContainer.bounds.height - 2 * inset - footerHeight)
+        scrollView.frame = CGRect(x: inset, y: inset + footerHeight, width: viewportWidth, height: viewportHeight)
+        footerHost.frame = CGRect(x: inset, y: inset, width: viewportWidth, height: footerHeight)
+        footerHost.isHidden = footerHeight <= 0
+        if !documentHost.frame.size.equalTo(state.documentSize) {
+            documentHost.frame = CGRect(origin: .zero, size: state.documentSize)
         }
-    }
-    private func findScrollView(in view: NSView) -> NSScrollView? {
-        if let scrollView = view as? NSScrollView { return scrollView }
-        for subview in view.subviews {
-            if let found = findScrollView(in: subview) { return found }
-        }
-        return nil
+        let isList = state.cards.first?.list != nil
+        scrollView.horizontalScrollEnabled = !isList
+        scrollView.hasVerticalScroller = isList && state.documentSize.height > viewportHeight + 0.5
+        scrollView.updateEdgeFades()
     }
     func reconcileHover() {
         let point = NSEvent.mouseLocation
@@ -847,25 +981,28 @@ private struct TrafficLightGlyph: View {
         onScrollReconcile?()
     }
     private func reconcileHoverOnScroll() {
+        scrollView.updateEdgeFades()
         reconcileHover()
     }
-    func update(frame:CGRect,style:TaskbarStyle,cards:[PreviewCard],documentSize:CGSize,resetScroll:Bool = true) {
+    func update(frame:CGRect,style:TaskbarStyle,cards:[PreviewCard],documentSize:CGSize,
+                initialScrollX:CGFloat = 0,resetScroll:Bool = true) {
         state.cards.forEach { $0.container = nil }
         self.frame = frame
-        plateHost.frame = bounds
-        contentHost.frame = bounds.insetBy(dx:Self.shadowInset,dy:Self.shadowInset)
         state.update(cards:cards,documentSize:documentSize,style:style)
         cards.forEach { $0.container = self }
-        if resetScroll, let clipView = observedClipView ?? findScrollView(in: contentHost)?.contentView {
-            clipView.scroll(to: .zero)
+        layoutSubviews()
+        if resetScroll {
+            scrollView.scrollToInitialX(initialScrollX)
+        } else {
+            scrollView.clampScrollIfNeeded()
         }
         needsLayout = true
     }
     func animateCrossHandoffContentFadeIn() {
-        HoverPopoverMotion.animateContentHandoffFadeIn(on: contentHost.layer)
+        HoverPopoverMotion.animateContentHandoffFadeIn(on: contentContainer.layer)
     }
     func clearCrossHandoffContentFade() {
-        HoverPopoverMotion.clearContentHandoffFade(on: contentHost.layer)
+        HoverPopoverMotion.clearContentHandoffFade(on: contentContainer.layer)
     }
     func applyStyle(_ style:TaskbarStyle) { state.updateStyle(style); state.cards.forEach { $0.applyStyle(style) } }
 }

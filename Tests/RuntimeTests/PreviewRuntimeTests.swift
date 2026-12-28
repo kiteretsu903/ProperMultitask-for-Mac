@@ -662,4 +662,134 @@ import XCTest
         try XCTUnwrap(singleMenu.items.first { $0.title == L10n.tr("Close Window") }).perform()
         XCTAssertNil(c.preview.panel)
     }
+
+    func testHorizontalOverflowFocusedScrollEdgeFadesHoverStabilityAndAutomaticTwoRows() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+
+        // Use enough windows to overflow horizontally even after automatic two-row wrapping at 100pt.
+        let count = max(24, Int(ceil(screen.visibleFrame.width / 80)) * 2)
+        let windows = (1...count).map { index -> TrackedWindow in
+            var w = makeWindow(UInt32(800 + index))
+            w.frame = NSRect(x: 100, y: 100, width: 1600, height: 1000)
+            w.focused = index == count - 1
+            return w
+        }
+        let image = NSImage(size: NSSize(width: 1600, height: 1000))
+        let snapshots = SnapshotService(captureImage: { _, _ in image }, permission: { true }, stageManagerEnabled: { false })
+        for w in windows { _ = await snapshots.capture(w.identity) }
+
+        // firstViewport targets the initial scrolled viewport containing the focused window.
+        let viewportWindows = PreviewController.firstViewport(windows, screen: screen, snapshots: snapshots, height: 240)
+        XCTAssertTrue(viewportWindows.contains(where: { $0.identity == windows[count - 2].identity }))
+        XCTAssertFalse(viewportWindows.contains(where: { $0.identity == windows[0].identity }))
+
+        let preview = PreviewController()
+        defer { preview.hide(animated: false) }
+        let anchor = NSRect(x: screen.frame.midX - 50, y: screen.frame.minY + 40, width: 100, height: 30)
+        preview.show(windows: windows, anchor: anchor, screen: screen, snapshots: snapshots,
+                     style: TaskbarStyle(layout: .floating), previewHeight: 240,
+                     isStillValid: { true }, canCreateWindow: { _ in false }, choose: { _ in }, perform: { _, _ in })
+        try await waitSettled(preview)
+
+        let panel = try XCTUnwrap(preview.panel)
+        let chrome = try XCTUnwrap(panel.contentView as? PreviewChrome)
+        let scrollView = chrome.scrollView
+        let distinctRows = Set(preview.cards.map { Int($0.frame.minY.rounded()) })
+        XCTAssertEqual(distinctRows.count, 2)
+        XCTAssertEqual(preview.cards[0].geometry.image.height, CGFloat(PreviewLayout.automaticMinimumHeight), accuracy: 0.5)
+        let initialX = scrollView.contentView.bounds.origin.x
+        XCTAssertGreaterThan(initialX, 0)
+        XCTAssertTrue(scrollView.layer?.mask is CAGradientLayer)
+
+        // Hover and style/opacity changes must not auto-scroll.
+        preview.cards[count - 2].setCardHovered(true)
+        preview.applyStyle(TaskbarStyle(layout: .floating, tintOpacity: 0.55))
+        panel.layoutIfNeeded()
+        XCTAssertEqual(scrollView.contentView.bounds.origin.x, initialX, accuracy: 0.5)
+
+        // Vertical mouse wheel scrolls horizontally when overflowing.
+        let wheelCG = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 4, wheel2: 0, wheel3: 0))
+        let wheelEvent = try XCTUnwrap(NSEvent(cgEvent: wheelCG))
+        scrollView.scrollWheel(with: wheelEvent)
+        XCTAssertLessThan(scrollView.contentView.bounds.origin.x, initialX)
+
+        // Reflowing to fewer windows enlarges cards back up from 100pt to a single row and clears horizontal overflow.
+        preview.syncWindows(Array(windows.prefix(2)))
+        try await waitSettled(preview)
+        XCTAssertEqual(preview.cards.count, 2)
+        XCTAssertEqual(Set(preview.cards.map { Int($0.frame.minY.rounded()) }).count, 1)
+        XCTAssertEqual(preview.cards[0].geometry.image.height, 240, accuracy: 0.5)
+        XCTAssertNil(scrollView.layer?.mask)
+    }
+
+    func testUpdateAnchorRepositionsWithoutResizingAfterThumbnailAspectChange() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let displayID = try XCTUnwrap((screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value)
+        let wideImage = NSImage(size: NSSize(width: 1600, height: 1000))
+        let narrowImage = NSImage(size: NSSize(width: 240, height: 1200))
+
+        // Non-overflowing pair: anchor move after thumbnail aspect change shifts origin without shrinking plate or clipping cards.
+        let pair = [makeWindow(901), makeWindow(902)].map { w -> TrackedWindow in
+            var copy = w; copy.frame = NSRect(x: 100, y: 100, width: 1600, height: 1000); return copy
+        }
+        let snapshots = SnapshotService(captureImage: { _, _ in wideImage }, permission: { true }, stageManagerEnabled: { false })
+        for w in pair { _ = await snapshots.capture(w.identity) }
+
+        let preview = PreviewController()
+        defer { preview.hide(animated: false) }
+        let anchor = NSRect(x: screen.frame.minX + 300, y: screen.frame.minY + 40, width: 100, height: 30)
+        preview.show(windows: pair, anchor: anchor, screen: screen, snapshots: snapshots,
+                     style: TaskbarStyle(layout: .floating), previewHeight: 200,
+                     isStillValid: { true }, canCreateWindow: { _ in false }, choose: { _ in }, perform: { _, _ in })
+        try await waitSettled(preview)
+
+        let panel = try XCTUnwrap(preview.panel)
+        let chrome = try XCTUnwrap(panel.contentView as? PreviewChrome)
+        let initialFrame = panel.frame
+        let initialCardFrames = preview.cards.map(\.frame)
+        let initialImageSizes = preview.cards.map(\.geometry.image.size)
+        let initialDocSize = try XCTUnwrap(chrome.scrollView.documentView?.frame.size)
+
+        for card in preview.cards { card.thumbnail = narrowImage }
+        preview.updateAnchor(anchor.offsetBy(dx: 120, dy: 0), on: displayID)
+        try await waitSettled(preview)
+
+        XCTAssertEqual(panel.frame.size, initialFrame.size)
+        XCTAssertNotEqual(panel.frame.origin.x, initialFrame.origin.x)
+        XCTAssertEqual(preview.cards.map(\.frame), initialCardFrames)
+        XCTAssertEqual(preview.cards.map(\.geometry.image.size), initialImageSizes)
+        XCTAssertEqual(chrome.scrollView.documentView?.frame.size, initialDocSize)
+
+        // Overflowing strip: anchor move after aspect change preserves viewport, document size, and scroll offset.
+        let count = max(24, Int(ceil(screen.visibleFrame.width / 80)) * 2)
+        let strip = (1...count).map { index -> TrackedWindow in
+            var w = makeWindow(UInt32(950 + index))
+            w.frame = NSRect(x: 100, y: 100, width: 1600, height: 1000)
+            w.focused = index == count - 1
+            return w
+        }
+        for w in strip { _ = await snapshots.capture(w.identity) }
+        preview.show(windows: strip, anchor: anchor, screen: screen, snapshots: snapshots,
+                     style: TaskbarStyle(layout: .floating), previewHeight: 240,
+                     isStillValid: { true }, canCreateWindow: { _ in false }, choose: { _ in }, perform: { _, _ in })
+        try await waitSettled(preview)
+
+        let stripPanel = try XCTUnwrap(preview.panel)
+        let stripChrome = try XCTUnwrap(stripPanel.contentView as? PreviewChrome)
+        let stripInitialFrame = stripPanel.frame
+        let stripInitialDoc = try XCTUnwrap(stripChrome.scrollView.documentView?.frame.size)
+        let stripInitialScrollX = stripChrome.scrollView.contentView.bounds.origin.x
+        XCTAssertGreaterThan(stripInitialScrollX, 0)
+
+        for card in preview.cards { card.thumbnail = narrowImage }
+        preview.updateAnchor(anchor.offsetBy(dx: 0, dy: 24), on: displayID)
+        try await waitSettled(preview)
+
+        XCTAssertEqual(stripPanel.frame.size, stripInitialFrame.size)
+        XCTAssertEqual(stripPanel.frame.origin.y, stripInitialFrame.origin.y + 24, accuracy: 1)
+        XCTAssertEqual(stripChrome.scrollView.documentView?.frame.size, stripInitialDoc)
+        XCTAssertEqual(stripChrome.scrollView.contentView.bounds.origin.x, stripInitialScrollX, accuracy: 0.5)
+    }
 }

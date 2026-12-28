@@ -69,7 +69,8 @@ public enum TaskbarAppDisplayOverride: String, Codable, CaseIterable, Sendable {
     public var title: String { self == .alwaysMerge ? L10n.tr("Always Merge") : L10n.tr("Icon Only") }
 }
 public enum LayoutEngine {
-    public static let minimumLabeledWidth: CGFloat = 76
+    public static let minimumLabeledWidth: CGFloat = 84
+    public static let whenFullMergeWidth: CGFloat = 92
 
     public static func layout(
         _ input: [LayoutItem],
@@ -89,6 +90,7 @@ public enum LayoutEngine {
     ) -> BarLayout {
         let width = buttonWidth.isFinite ? max(1, buttonWidth) : 164
         let minLabeled = min(width, Self.minimumLabeledWidth)
+        let mergeThreshold = min(width, Self.whenFullMergeWidth)
         let gap = spacing.isFinite ? max(0, spacing) : 0
         let room = available.isFinite ? available : 0
         let reserve = dividerReserve.isFinite ? max(0, dividerReserve) : 0
@@ -114,30 +116,28 @@ public enum LayoutEngine {
         func isInherentlyCompact(_ item: LayoutItem, groups: Set<String>) -> Bool {
             item.windows.isEmpty || iconOnlyApps.contains(item.app) || (groups.contains(item.app) && !showMergedAppName)
         }
-        func fullWidth(for item: LayoutItem, groups: Set<String>) -> CGFloat {
-            isInherentlyCompact(item, groups: groups) ? compactWidth(for: item) : width
-        }
         func hasDivider(for items: [LayoutItem]) -> Bool {
             reserve > 0 && items.contains { pinnedApps.contains($0.app) } && items.contains { !pinnedApps.contains($0.app) }
         }
         func overhead(for items: [LayoutItem]) -> CGFloat {
             max(0, CGFloat(items.count - 1)) * gap + (hasDivider(for: items) ? reserve : 0)
         }
-        func required(_ items: [LayoutItem], groups: Set<String>) -> CGFloat {
-            items.reduce(0) { $0 + fullWidth(for: $1, groups: groups) } + overhead(for: items)
+        func requiredAtMergeThreshold(_ items: [LayoutItem], groups: Set<String>) -> CGFloat {
+            items.reduce(0) { $0 + (isInherentlyCompact($1, groups: groups) ? compactWidth(for: $1) : mergeThreshold) } + overhead(for: items)
         }
 
         let epsilon: CGFloat = 1e-6
 
-        // Stage 1: Merge multi-window apps under When Full (keeping a spare slot before unmerging to avoid churn).
+        // Stage 1: Under When Full, compress labeled items down to mergeThreshold before merging multi-window apps
+        // (keeping a spare slot at mergeThreshold before unmerging to avoid churn).
         let forcedItems = make(forced)
-        if mode == .whenFull && required(forcedItems, groups: forced) + (forcedItems.isEmpty ? 0 : gap) + width <= room + epsilon {
+        if mode == .whenFull && requiredAtMergeThreshold(forcedItems, groups: forced) + (forcedItems.isEmpty ? 0 : gap) + mergeThreshold <= room + epsilon {
             groups = forced
         }
         let candidates = Dictionary(grouping: input.filter { !$0.windows.isEmpty }, by: \.app)
             .filter { $0.value.count > 1 && !forced.contains($0.key) }
             .sorted { $0.value.count == $1.value.count ? $0.key < $1.key : $0.value.count > $1.value.count }
-        for candidate in candidates where mode == .whenFull && required(make(groups), groups: groups) > room + epsilon {
+        for candidate in candidates where mode == .whenFull && requiredAtMergeThreshold(make(groups), groups: groups) > room + epsilon {
             groups.insert(candidate.key)
         }
 

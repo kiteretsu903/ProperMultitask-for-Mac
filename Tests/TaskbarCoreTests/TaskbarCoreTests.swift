@@ -9,19 +9,60 @@ final class TaskbarCoreTests: XCTestCase {
 
     func testWhenFullMergingHysteresisAndForcedMergedOverride() {
         let items = [item("a", "a1"), item("a", "a2"), item("b", "b1")]
-        // Unmerged needs 498 > 400; merging "a" fits at 331 without compressing.
-        let merged = LayoutEngine.layout(items, available: 400, spacing: 3, buttonWidth: 164, mergeMode: .whenFull)
+        // Under When Full, labeled items compress uniformly down to 92pt before auto-merging (3*92 + 2*3 = 282).
+        let compressed = LayoutEngine.layout(items, available: 400, spacing: 3, buttonWidth: 164, mergeMode: .whenFull)
+        XCTAssertTrue(compressed.collapsedApps.isEmpty)
+        XCTAssertEqual(compressed.items.map(\.windows), [["a1"], ["a2"], ["b1"]])
+        XCTAssertEqual(compressed.widths.count, 3)
+        XCTAssertEqual(compressed.widths[0], (400 - 6) / 3, accuracy: 0.001)
+        XCTAssertFalse(compressed.collapsedToIcons)
+        XCTAssertTrue(compressed.overflow.isEmpty)
+
+        let atThreshold = LayoutEngine.layout(items, available: 282, spacing: 3, buttonWidth: 164, mergeMode: .whenFull)
+        XCTAssertTrue(atThreshold.collapsedApps.isEmpty)
+        XCTAssertEqual(atThreshold.widths, [92, 92, 92])
+
+        // Dropping below the 92pt threshold merges "a", then compresses remaining labeled items down to 84pt before icon fallback.
+        let merged = LayoutEngine.layout(items, available: 281, spacing: 3, buttonWidth: 164, mergeMode: .whenFull)
         XCTAssertEqual(merged.collapsedApps, ["a"])
         XCTAssertEqual(merged.items.map(\.windows), [["a1", "a2"], ["b1"]])
-        XCTAssertEqual(merged.widths, [164, 164])
+        XCTAssertEqual(merged.widths, [139, 139])
         XCTAssertFalse(merged.collapsedToIcons)
         XCTAssertTrue(merged.overflow.isEmpty)
 
-        // Hysteresis holds the merge until a spare button slot (498 + 3 + 164 = 665) fits.
-        XCTAssertEqual(LayoutEngine.layout(items, available: 550, previousGroups: ["a"], spacing: 3, buttonWidth: 164, mergeMode: .whenFull).collapsedApps, ["a"])
-        let recovered = LayoutEngine.layout(items, available: 665, previousGroups: ["a"], spacing: 3, buttonWidth: 164, mergeMode: .whenFull)
+        let postMergeFloor = LayoutEngine.layout(items, available: 171, spacing: 3, buttonWidth: 164, mergeMode: .whenFull)
+        XCTAssertEqual(postMergeFloor.collapsedApps, ["a"])
+        XCTAssertEqual(postMergeFloor.widths, [84, 84])
+        XCTAssertFalse(postMergeFloor.collapsedToIcons)
+        let postMergeIcons = LayoutEngine.layout(items, available: 170, spacing: 3, buttonWidth: 164, mergeMode: .whenFull)
+        XCTAssertEqual(postMergeIcons.collapsedApps, ["a"])
+        XCTAssertTrue(postMergeIcons.collapsedToIcons)
+        XCTAssertEqual(postMergeIcons.widths, [32, 32])
+
+        // Merge only as many multi-window apps as needed to fit at the 92pt threshold.
+        let multi = [item("a", "a1"), item("a", "a2"), item("a", "a3"), item("b", "b1"), item("b", "b2"), item("c", "c1")]
+        let partialMerge = LayoutEngine.layout(multi, available: 400, spacing: 3, buttonWidth: 164, mergeMode: .whenFull)
+        XCTAssertEqual(partialMerge.collapsedApps, ["a"])
+        XCTAssertEqual(partialMerge.items.map(\.windows), [["a1", "a2", "a3"], ["b1"], ["b2"], ["c1"]])
+        XCTAssertEqual(partialMerge.widths, [97.75, 97.75, 97.75, 97.75])
+        XCTAssertEqual(LayoutEngine.layout(multi, available: 376, spacing: 3, buttonWidth: 164, mergeMode: .whenFull).collapsedApps, ["a", "b"])
+
+        // Hysteresis holds the merge until a spare slot at the 92pt threshold (282 + 3 + 92 = 377) fits.
+        let held = LayoutEngine.layout(items, available: 376, previousGroups: ["a"], spacing: 3, buttonWidth: 164, mergeMode: .whenFull)
+        XCTAssertEqual(held.collapsedApps, ["a"])
+        XCTAssertEqual(held.widths, [164, 164])
+        let recovered = LayoutEngine.layout(items, available: 377, previousGroups: ["a"], spacing: 3, buttonWidth: 164, mergeMode: .whenFull)
         XCTAssertTrue(recovered.collapsedApps.isEmpty)
         XCTAssertEqual(recovered.items.map(\.windows), [["a1"], ["a2"], ["b1"]])
+        XCTAssertEqual(recovered.widths[0], (377 - 6) / 3, accuracy: 0.001)
+
+        // Configured buttonWidth below 92pt caps both the merge threshold and spare-slot hysteresis (3*88 + 6 = 270; + 3 + 88 = 361).
+        XCTAssertTrue(LayoutEngine.layout(items, available: 270, spacing: 3, buttonWidth: 88, mergeMode: .whenFull).collapsedApps.isEmpty)
+        let narrowMerged = LayoutEngine.layout(items, available: 269, spacing: 3, buttonWidth: 88, mergeMode: .whenFull)
+        XCTAssertEqual(narrowMerged.collapsedApps, ["a"])
+        XCTAssertEqual(narrowMerged.widths, [88, 88])
+        XCTAssertEqual(LayoutEngine.layout(items, available: 360, previousGroups: ["a"], spacing: 3, buttonWidth: 88, mergeMode: .whenFull).collapsedApps, ["a"])
+        XCTAssertTrue(LayoutEngine.layout(items, available: 361, previousGroups: ["a"], spacing: 3, buttonWidth: 88, mergeMode: .whenFull).collapsedApps.isEmpty)
 
         // Forced-merged apps override groupByApp == false and .whenFull recovery.
         let paired = items + [item("b", "b2")]
@@ -58,13 +99,13 @@ final class TaskbarCoreTests: XCTestCase {
         let stubs = (0..<4).map { item("p\($0)") }
         let labeledSix = (0..<6).map { item("u\($0)", "w\($0)") }
         let pinnedSet = Set(stubs.map(\.app))
-        let exactFloor = LayoutEngine.layout(stubs + labeledSix, available: 619.8, spacing: 2.6, buttonWidth: 164, mergeMode: .whenFull, defaultCompactWidth: 32, pinnedApps: pinnedSet, dividerReserve: 12.4)
+        let exactFloor = LayoutEngine.layout(stubs + labeledSix, available: 667.8, spacing: 2.6, buttonWidth: 164, mergeMode: .whenFull, defaultCompactWidth: 32, pinnedApps: pinnedSet, dividerReserve: 12.4)
         XCTAssertFalse(exactFloor.collapsedToIcons)
         XCTAssertEqual(exactFloor.widths, Array(repeating: CGFloat(32), count: 4) + Array(repeating: LayoutEngine.minimumLabeledWidth, count: 6))
-        XCTAssertTrue(LayoutEngine.layout(stubs + labeledSix, available: 619.7, spacing: 2.6, buttonWidth: 164, mergeMode: .whenFull, defaultCompactWidth: 32, pinnedApps: pinnedSet, dividerReserve: 12.4).collapsedToIcons)
+        XCTAssertTrue(LayoutEngine.layout(stubs + labeledSix, available: 667.7, spacing: 2.6, buttonWidth: 164, mergeMode: .whenFull, defaultCompactWidth: 32, pinnedApps: pinnedSet, dividerReserve: 12.4).collapsedToIcons)
         XCTAssertTrue(LayoutEngine.layout(stubs + labeledSix, available: 355.8, spacing: 2.6, buttonWidth: 164, mergeMode: .whenFull, defaultCompactWidth: 32, pinnedApps: pinnedSet, dividerReserve: 12.4).overflow.isEmpty)
 
-        // Button width below minimumLabeledWidth (76) uses buttonWidth as floor.
+        // Button width below minimumLabeledWidth (84) uses buttonWidth as floor.
         let five = (0..<5).map { item("app\($0)", "w\($0)") }
         XCTAssertFalse(LayoutEngine.layout(five, available: 332, spacing: 3, buttonWidth: 64, mergeMode: .whenFull).collapsedToIcons)
         XCTAssertTrue(LayoutEngine.layout(five, available: 320, spacing: 3, buttonWidth: 64, mergeMode: .whenFull).collapsedToIcons)
@@ -72,17 +113,17 @@ final class TaskbarCoreTests: XCTestCase {
         XCTAssertEqual(neverNarrow.widths, [64, 64, 64])
         XCTAssertEqual(neverNarrow.overflow.count, 2)
 
-        // .always/.whenFull collapse uniformly below 76pt; .never and ungrouped hold 76pt and overflow.
+        // .always/.whenFull collapse uniformly below 84pt; .never and ungrouped hold 84pt and overflow.
         let four = Array(five.prefix(4))
         for mode in [AppMergeMode.whenFull, .always] {
-            let collapsed = LayoutEngine.layout(four, available: 300, spacing: 3, buttonWidth: 164, mergeMode: mode, compactWidths: ["app0": 48])
+            let collapsed = LayoutEngine.layout(four, available: 320, spacing: 3, buttonWidth: 164, mergeMode: mode, compactWidths: ["app0": 48])
             XCTAssertTrue(collapsed.collapsedToIcons)
             XCTAssertEqual(collapsed.widths, [48, 32, 32, 32])
         }
         for (grouped, mode) in [(true, AppMergeMode.never), (false, AppMergeMode.always), (false, AppMergeMode.whenFull)] {
-            let held = LayoutEngine.layout(four, available: 300, spacing: 3, buttonWidth: 164, groupByApp: grouped, mergeMode: mode)
+            let held = LayoutEngine.layout(four, available: 320, spacing: 3, buttonWidth: 164, groupByApp: grouped, mergeMode: mode)
             XCTAssertFalse(held.collapsedToIcons)
-            XCTAssertEqual(held.widths, [76, 76, 76])
+            XCTAssertEqual(held.widths, [84, 84, 84])
             XCTAssertEqual(held.overflow.map(\.app), ["app3"])
         }
 
@@ -173,5 +214,56 @@ final class TaskbarCoreTests: XCTestCase {
         XCTAssertTrue(SpaceFilter.includes(windowSpaces: [], activeSpace: nil, allSpaces: true))
         XCTAssertTrue(SpaceFilter.includes(windowSpaces: [10, 20], activeSpace: 20, allSpaces: false))
         XCTAssertFalse(SpaceFilter.includes(windowSpaces: [10], activeSpace: 20, allSpaces: false))
+    }
+
+    func testHoverPreviewLayoutSingleRowShrinkTwoRowBalanceAndInitialScroll() {
+        let wide = CGSize(width: 1600, height: 1000)
+        let tall = CGSize(width: 600, height: 1200)
+
+        // Fits at configured max height in a single row.
+        let spacious = PreviewLayout(windowSizes: [wide, wide], height: 240, availableWidth: 1400, availableHeight: 800)
+        XCTAssertEqual(spacious.imageHeight, 240)
+        XCTAssertEqual(spacious.rowCount, 1)
+        XCTAssertFalse(spacious.overflowsHorizontally)
+        XCTAssertEqual(spacious.initialScrollX(focusedIndex: 1), 0)
+
+        // Shrinks uniformly preserving aspect ratios and minimumCardWidth before wrapping.
+        let shrunk = PreviewLayout(windowSizes: [wide, wide, wide, wide, tall], height: 240, availableWidth: 1100, availableHeight: 800)
+        XCTAssertEqual(shrunk.rowCount, 1)
+        XCTAssertFalse(shrunk.overflowsHorizontally)
+        XCTAssertLessThan(shrunk.imageHeight, 240)
+        XCTAssertGreaterThanOrEqual(shrunk.imageHeight, PreviewLayout.automaticMinimumHeight)
+        XCTAssertEqual(shrunk.frames.last?.width, CGFloat(PreviewLayout.minimumCardWidth))
+
+        // Automatically wraps to two balanced contiguous rows at 100pt when overflowing at 100pt and vertically fits, never enlarging.
+        let mixed = [CGSize(width: 2400, height: 1000), tall, tall, tall, tall]
+        let twoRows = PreviewLayout(windowSizes: mixed, height: 240, availableWidth: 800, availableHeight: 800)
+        XCTAssertEqual(twoRows.imageHeight, PreviewLayout.automaticMinimumHeight)
+        XCTAssertEqual(twoRows.rowCount, 2)
+        XCTAssertFalse(twoRows.overflowsHorizontally)
+        let topY = twoRows.frames[0].minY
+        let topRow = twoRows.frames.filter { $0.minY == topY }
+        let bottomRow = twoRows.frames.filter { $0.minY != topY }
+        XCTAssertEqual(topRow.count, 2)
+        XCTAssertEqual(bottomRow.count, 3)
+        XCTAssertLessThan(topRow[0].minX, topRow[1].minX)
+        XCTAssertLessThan(bottomRow[0].minX, bottomRow[1].minX)
+
+        // Overflows horizontally across automatic two rows when even two rows exceed available width.
+        let fourteenWide = Array(repeating: wide, count: 14)
+        let twoRowOverflow = PreviewLayout(windowSizes: fourteenWide, height: 240, availableWidth: 900, availableHeight: 800)
+        XCTAssertEqual(twoRowOverflow.imageHeight, PreviewLayout.automaticMinimumHeight)
+        XCTAssertEqual(twoRowOverflow.rowCount, 2)
+        XCTAssertTrue(twoRowOverflow.overflowsHorizontally)
+        XCTAssertEqual(twoRowOverflow.size.width, 900)
+        XCTAssertGreaterThan(twoRowOverflow.documentSize.width, twoRowOverflow.size.width)
+        XCTAssertEqual(twoRowOverflow.initialScrollX(focusedIndex: nil), 0)
+        XCTAssertGreaterThan(twoRowOverflow.initialScrollX(focusedIndex: 12), 0)
+
+        // Two-row wrap is suppressed when two rows at 100pt do not vertically fit.
+        let shortScreen = PreviewLayout(windowSizes: fourteenWide, height: 240, availableWidth: 900, availableHeight: 300)
+        XCTAssertEqual(shortScreen.rowCount, 1)
+        XCTAssertEqual(shortScreen.imageHeight, PreviewLayout.automaticMinimumHeight)
+        XCTAssertTrue(shortScreen.overflowsHorizontally)
     }
 }

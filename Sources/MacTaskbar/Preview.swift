@@ -67,6 +67,7 @@ enum PreviewAction: CaseIterable, Hashable {
         let plateFrame: NSRect
         let finalFrame: NSRect
         let documentSize: CGSize
+        let initialScrollX: CGFloat
     }
     private(set) var panel: PreviewPanel?
     private(set) var cards: [PreviewCard] = []
@@ -255,8 +256,20 @@ enum PreviewAction: CaseIterable, Hashable {
         return presentationScreen ?? panel?.screen ?? NSScreen.main
     }
 
-    private func computeLayout(windowSizes: [CGSize], list: PreviewWindowList?, anchor: NSRect, screen: NSScreen, height: CGFloat) -> ComputedPreviewLayout {
-        let frames: [CGRect], imageHeight: CGFloat?, size: CGSize
+    private func positionedPlateFrame(size: CGSize, anchor: NSRect, screen: NSScreen) -> NSRect {
+        // PanelMotion integralizes the destination. Align the origin first so
+        // odd preview widths cannot gain an extra point of right-hand padding.
+        NSRect(
+            x: min(max(anchor.midX - size.width / 2, screen.frame.minX + 8), screen.frame.maxX - size.width - 8).rounded(),
+            y: min(anchor.maxY + HoverPopoverMotion.anchorGap, screen.frame.maxY - size.height - 8).rounded(),
+            width: size.width,
+            height: size.height
+        )
+    }
+
+    private func computeLayout(windowSizes: [CGSize], list: PreviewWindowList?, anchor: NSRect, screen: NSScreen,
+                               height: CGFloat, focusedIndex: Int?) -> ComputedPreviewLayout {
+        let frames: [CGRect], imageHeight: CGFloat?, size: CGSize, documentSize: CGSize, initialScrollX: CGFloat
         if let list {
             let rowHeight: CGFloat = 36
             let inset = PreviewLayout.chromeInset
@@ -265,29 +278,26 @@ enum PreviewAction: CaseIterable, Hashable {
             }
             imageHeight = nil
             size = CGSize(width:list.width,height:CGFloat(windowSizes.count)*rowHeight+2*inset)
+            documentSize = CGSize(
+                width: size.width - 2 * CGFloat(PreviewLayout.chromeInset),
+                height: size.height - 2 * CGFloat(PreviewLayout.chromeInset)
+            )
+            initialScrollX = 0
         } else {
             let layout = PreviewLayout(windowSizes:windowSizes,height:height,
                                        availableWidth:screen.visibleFrame.width-16,availableHeight:screen.visibleFrame.height-80)
             frames = layout.frames
             imageHeight = layout.imageHeight
             size = layout.size
+            documentSize = layout.documentSize
+            initialScrollX = layout.initialScrollX(focusedIndex: focusedIndex)
         }
         let width = size.width
         let clampedHeight = min(size.height + (list?.footerHeight ?? 0), screen.visibleFrame.height - 80)
-        // PanelMotion integralizes the destination. Align the origin first so
-        // odd preview widths cannot gain an extra point of right-hand padding.
-        let plateFrame = NSRect(
-            x: min(max(anchor.midX - width / 2, screen.frame.minX + 8), screen.frame.maxX - width - 8).rounded(),
-            y: min(anchor.maxY + HoverPopoverMotion.anchorGap, screen.frame.maxY - clampedHeight - 8).rounded(),
-            width: width,
-            height: clampedHeight
-        )
+        let plateFrame = positionedPlateFrame(size: CGSize(width: width, height: clampedHeight), anchor: anchor, screen: screen)
         let finalFrame = plateFrame.insetBy(dx: -PreviewChrome.shadowInset, dy: -PreviewChrome.shadowInset)
-        let documentSize = CGSize(
-            width: width - 2 * CGFloat(PreviewLayout.chromeInset),
-            height: size.height - 2 * CGFloat(PreviewLayout.chromeInset)
-        )
-        return ComputedPreviewLayout(frames: frames, imageHeight: imageHeight, plateFrame: plateFrame, finalFrame: finalFrame, documentSize: documentSize)
+        return ComputedPreviewLayout(frames: frames, imageHeight: imageHeight, plateFrame: plateFrame, finalFrame: finalFrame,
+                                     documentSize: documentSize, initialScrollX: initialScrollX)
     }
 
     private func reconcileHoverAfterReflow() {
@@ -301,7 +311,7 @@ enum PreviewAction: CaseIterable, Hashable {
         activeChrome = chrome
         if updateCards {
             for (card, frame) in zip(cards, computed.frames) {
-                card.frame = frame
+                card.updateGeometry(frame: frame, imageHeight: computed.imageHeight)
             }
         }
         let targetFrame = computed.finalFrame.integral
@@ -384,14 +394,19 @@ enum PreviewAction: CaseIterable, Hashable {
         let previousAnchor = anchorRect
         anchorRect = anchor
         guard !previousAnchor.equalTo(anchor), let screen = resolvedScreen(for: display) else { return }
-        let computed = computeLayout(
-            windowSizes: cards.map { CGSize(width: $0.geometry.image.width, height: $0.geometry.image.height) }, list: cards.first?.list,
-            anchor: anchor,
-            screen: screen,
-            height: presentationHeight
-        )
         let currentTarget = motionDestinations[p.windowNumber] ?? p.frame.integral
-        guard !currentTarget.equalTo(computed.finalFrame.integral) else { return }
+        let plateSize = currentTarget.insetBy(dx: PreviewChrome.shadowInset, dy: PreviewChrome.shadowInset).size
+        let plateFrame = positionedPlateFrame(size: plateSize, anchor: anchor, screen: screen)
+        let finalFrame = plateFrame.insetBy(dx: -PreviewChrome.shadowInset, dy: -PreviewChrome.shadowInset)
+        guard !currentTarget.equalTo(finalFrame.integral) else { return }
+        let computed = ComputedPreviewLayout(
+            frames: [],
+            imageHeight: nil,
+            plateFrame: plateFrame,
+            finalFrame: finalFrame,
+            documentSize: activeChrome?.scrollView.documentView?.frame.size ?? plateSize,
+            initialScrollX: 0
+        )
         animateReflow(panel: p, computed: computed, updateCards: false)
     }
 
@@ -442,8 +457,16 @@ enum PreviewAction: CaseIterable, Hashable {
         let layout = PreviewLayout(windowSizes:windows.map { snapshots.cached($0.identity)?.size ?? $0.frame.size },
                                    height:height,availableWidth:screen.visibleFrame.width-16,
                                    availableHeight:screen.visibleFrame.height-80)
-        let bottom = max(0,layout.size.height-min(layout.size.height,screen.visibleFrame.height-80)-16)
-        return zip(windows,layout.frames).filter { $0.1.maxY > bottom }.map { $0.0 }
+        let viewportWidth = layout.size.width - 2 * CGFloat(PreviewLayout.chromeInset)
+        let viewportHeight = layout.size.height - 2 * CGFloat(PreviewLayout.chromeInset)
+        let initialX = layout.initialScrollX(focusedIndex: windows.firstIndex(where: \.focused))
+        let visibleRect = CGRect(
+            x: initialX,
+            y: max(0, layout.documentSize.height - viewportHeight),
+            width: viewportWidth,
+            height: viewportHeight
+        )
+        return zip(windows,layout.frames).filter { $0.1.intersects(visibleRect) }.map { $0.0 }
     }
     static func prefetch(_ windows: [TrackedWindow], screen: NSScreen, snapshots: SnapshotService,
                          height: CGFloat) async {
@@ -512,11 +535,14 @@ enum PreviewAction: CaseIterable, Hashable {
     }
     private func reflowCards() {
         guard let p = panel, let screen = resolvedScreen(for: displayID) else { return }
+        let isList = cards.first?.list != nil
         let computed = computeLayout(
-            windowSizes: cards.map { $0.geometry.image.size }, list: cards.first?.list,
+            windowSizes: cards.map { isList ? $0.windowState.frame.size : ($0.thumbnail?.size ?? $0.windowState.frame.size) },
+            list: cards.first?.list,
             anchor: anchorRect,
             screen: screen,
-            height: presentationHeight
+            height: presentationHeight,
+            focusedIndex: nil
         )
         animateReflow(panel: p, computed: computed, updateCards: true)
     }
@@ -765,7 +791,8 @@ enum PreviewAction: CaseIterable, Hashable {
             windowSizes: windows.map { snapshots.cached($0.identity)?.size ?? $0.frame.size }, list: nil,
             anchor: anchor,
             screen: screen,
-            height: previewHeight
+            height: previewHeight,
+            focusedIndex: windows.firstIndex(where: \.focused)
         )
         preparingAnchorRect = anchor
         preparingPlateFrame = pendingComputed.plateFrame
@@ -823,6 +850,7 @@ enum PreviewAction: CaseIterable, Hashable {
             list = PreviewWindowList(width:width,hint:hint)
         }
         if panel != nil && displayID == destinationID &&
+            presentationHeight == previewHeight &&
             cards.first?.list?.footerHeight == list?.footerHeight && cards.first?.list?.width == list?.width &&
             cards.map(\.identity) == currentWindows.map(\.identity) {
             anchorRect = anchor
@@ -866,7 +894,8 @@ enum PreviewAction: CaseIterable, Hashable {
             windowSizes: currentWindows.map { list == nil ? snapshots.cached($0.identity)?.size ?? $0.frame.size : $0.frame.size }, list: list,
             anchor: anchor,
             screen: screen,
-            height: previewHeight
+            height: previewHeight,
+            focusedIndex: list == nil ? currentWindows.firstIndex(where: \.focused) : nil
         )
         let plateFrame = computed.plateFrame
         let finalFrame = computed.finalFrame
@@ -939,17 +968,20 @@ enum PreviewAction: CaseIterable, Hashable {
         let chrome: PreviewChrome
         let needsReplacementChrome: Bool
         if let existingChrome = existing?.contentView as? PreviewChrome {
-            existingChrome.update(frame:NSRect(origin:.zero,size:finalFrame.size),style:style,cards:cards,documentSize:documentSize)
+            existingChrome.update(frame:NSRect(origin:.zero,size:finalFrame.size),style:style,cards:cards,
+                                  documentSize:documentSize,initialScrollX:computed.initialScrollX)
             chrome = existingChrome
             needsReplacementChrome = false
         } else {
-            chrome = PreviewChrome(frame:NSRect(origin:.zero,size:finalFrame.size),style:style,cards:cards,documentSize:documentSize)
+            chrome = PreviewChrome(frame:NSRect(origin:.zero,size:finalFrame.size),style:style,cards:cards,
+                                   documentSize:documentSize,initialScrollX:computed.initialScrollX)
             chrome.identifier = NSUserInterfaceItemIdentifier("preview-content")
             needsReplacementChrome = true
         }
         chrome.onScrollReconcile = { [weak self] in self?.reconcileFullSizeHover() }
         let wasNil = panel == nil
-        panel = p; activeChrome = chrome; displayID = destinationID; presentationScreen = screen; presentationHeight = previewHeight; anchorRect = anchor
+        panel = p; activeChrome = chrome; displayID = destinationID; presentationScreen = screen
+        presentationHeight = previewHeight; anchorRect = anchor
         if wasNil { onActivityChanged?() }
         if list == nil { startLiveRefresh(snapshots:snapshots) }
         p.ignoresMouseEvents = !plateFrame.contains(NSEvent.mouseLocation)
