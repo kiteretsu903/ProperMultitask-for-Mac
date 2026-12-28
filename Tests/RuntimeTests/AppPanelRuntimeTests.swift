@@ -164,6 +164,46 @@ final class AppPanelRuntimeTests: XCTestCase {
     }
 
     @MainActor
+    func testHiddenPanelDiscoversChangesUnderNewApplicationRoot() async throws {
+        let dir = tempDir()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // FSEvents reports the physical /private/var path, not the /var alias.
+        let path = try XCTUnwrap((dir as NSURL).fileReferenceURL()?.path)
+        let root = URL(fileURLWithPath: path).appendingPathComponent("Applications")
+        let portal = ShelfPortal(directory: dir, catalogueProvider: ApplicationIndex(directory: dir, roots: [root]))
+        portal.start()
+        try await waitUntil("Startup scan") { portal.categoryControlsReady }
+        let app = try makeAppBundle(in: root.appendingPathComponent("Tools"), id: "test.new", name: "New")
+        try await waitUntil("Install while hidden") { portal.categoryApplications.map(\.id) == ["test.new"] }
+        try FileManager.default.removeItem(at: app)
+        try await waitUntil("Remove while hidden") { portal.categoryApplications.isEmpty }
+
+        let external = dir.appendingPathComponent("External")
+        let target = try makeAppBundle(in: external, id: "test.link", name: "Linked")
+        let link = root.appendingPathComponent("Alias.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        try await waitUntil("Linked install") { portal.categoryApplications.map(\.id) == ["test.link"] }
+        try FileManager.default.moveItem(at: target, to: external.appendingPathComponent("Old.app"))
+        try await waitUntil("Target removed while link remains") { portal.categoryApplications.isEmpty }
+        try makeAppBundle(in: external, id: "test.replacement", name: "Linked")
+        try await waitUntil("Replace target without touching the link") { portal.categoryApplications.map(\.id) == ["test.replacement"] }
+
+        // A version manager can switch an intermediate link without writing
+        // to either the Applications directory or the previous app bundle.
+        let current = external.appendingPathComponent("current")
+        try FileManager.default.createSymbolicLink(at: current, withDestinationURL: external.appendingPathComponent("Old.app"))
+        try FileManager.default.removeItem(at: link)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: current)
+        try await waitUntil("Versioned install") { portal.categoryApplications.map(\.id) == ["test.link"] }
+        try FileManager.default.removeItem(at: current)
+        try FileManager.default.createSymbolicLink(at: current, withDestinationURL: target)
+        portal.toggle(at: .zero, on: try XCTUnwrap(NSScreen.main), style: .init())
+        try await waitUntil("Switch version outside the watched roots") { portal.categoryApplications.map(\.id) == ["test.replacement"] }
+        try await portal.stop()
+    }
+
+    @MainActor
     func testCategoryStoreSaveRetryFailedScanAndRemovalValidation() async throws {
         let dir = tempDir("store-rt-"); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -202,8 +242,8 @@ final class AppPanelRuntimeTests: XCTestCase {
         let fault = Fault(), index = ApplicationIndex(directory: dir, roots: [layoutURL])
         let portal = ShelfPortal(directory: dir, catalogueProvider: index, storage: ShelfSnapshotWriter(url: layoutURL, fail: { try fault.check($0) }))
         portal.start(); try await waitUntil("Load") { portal.persistenceState.loaded }
-        try await Task.sleep(for: .milliseconds(150))
-        let scanComplete = await index.lastScanComplete; XCTAssertFalse(scanComplete)
+        let scan = await index.scan()
+        XCTAssertFalse(scan.complete)
         XCTAssertTrue(portal.change(.move("a", folder: nil, index: 2)))
         await portal.drainSaves(); XCTAssertNotNil(portal.persistenceState.error)
         do { try await portal.stop(); XCTFail("Expected save error") } catch {}

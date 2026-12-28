@@ -162,6 +162,7 @@ import TaskbarCore
     private var appearanceObserver: NSKeyValueObservation?
     private var runningBundleIDs = Set<String>()
     var globalMouseMonitor: Any?
+    private var globalMotionMonitor: Any?
     var localMouseMonitor: Any?
     private var mouseMonitorsScopedToShelf = false
     private var appliedRenderingMode: SurfaceRenderingMode = .normal
@@ -288,6 +289,7 @@ import TaskbarCore
         }
         stickies.onPresentationChanged = { [weak self] in
             guard let self else { return }
+            self.syncGlobalMotion(at: NSEvent.mouseLocation)
             self.updateFullscreenReveal(renderChanges: false)
             if self.settings.autoHideTaskbar || !self.fullscreenHiddenDisplays.isEmpty {
                 self.render()
@@ -322,6 +324,7 @@ import TaskbarCore
         }
         runningApps.onPresentationChanged = { [weak self] in
             guard let self else { return }
+            self.syncGlobalMotion(at: NSEvent.mouseLocation)
             self.updateFullscreenReveal(renderChanges: false)
             if self.settings.autoHideTaskbar || !self.fullscreenHiddenDisplays.isEmpty {
                 self.render()
@@ -622,8 +625,8 @@ import TaskbarCore
     }
     private func installMouseMonitors(events: NSEvent.EventTypeMask, scopedToShelf: Bool) {
         mouseMonitorsScopedToShelf = scopedToShelf
-        if globalMouseMonitor == nil {
-            globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] event in
+        if !scopedToShelf, globalMouseMonitor == nil {
+            globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: events.subtracting(.mouseMoved)) { [weak self] event in
                 MainActor.assumeIsolated { self?.pointerDidMove(event: event.type) }
             }
         }
@@ -632,9 +635,31 @@ import TaskbarCore
                 MainActor.assumeIsolated { self?.pointerDidMove(event: event.type) }; return event
             }
         }
+        syncGlobalMotion(at: NSEvent.mouseLocation)
+    }
+    private func syncGlobalMotion(at point: NSPoint) {
+        guard localMouseMonitor != nil else { return }
+        // The bar's tracking area wakes us even over click-through gaps.
+        // Hidden edges and open surfaces still need motion outside our windows.
+        let needed = mouseMonitorsScopedToShelf || shelf.occupied || windowSwitcher.active ||
+            preview.panel != nil || preview.isPreparing || stickies.isVisible || runningApps.isVisible ||
+            !fullscreenHiddenDisplays.isEmpty || settings.autoHideTaskbar ||
+            panels.values.contains { $0.isVisible && $0.frame.contains(point) }
+        if needed, globalMotionMonitor == nil {
+            globalMotionMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+                MainActor.assumeIsolated { self?.pointerDidMove(event: event.type) }
+            }
+        } else if !needed, let monitor = globalMotionMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalMotionMonitor = nil
+        }
     }
     private func removeMouseMonitors() {
         mouseMonitorsScopedToShelf = false
+        if let monitor = globalMotionMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalMotionMonitor = nil
+        }
         if let monitor = globalMouseMonitor {
             NSEvent.removeMonitor(monitor)
             globalMouseMonitor = nil
@@ -2131,6 +2156,7 @@ import TaskbarCore
     }
     func makePanel(display: DisplayState) -> BarPanel {
         let p = BarPanel(display: display,separateSpaces: separateSpaces)
+        p.pointerCrossed = { [weak self] in self?.pointerDidMove() }
         p.background.contextMenuProvider = { [weak self] in self?.taskbarContextMenu() }
         p.background.reorderDestination = { [weak self,weak p] source,x,commit in
             guard let self, let p else { return false }
@@ -3072,6 +3098,7 @@ import TaskbarCore
             guard !hasHighlighted, fileDragProbe.containsFiles else { return }
         }
         let point = NSEvent.mouseLocation
+        syncGlobalMotion(at: point)
         for panel in panels.values {
             let ignores = pendingSpaceTransitions[panel.displayID] == .unknown || panel.desktopArrivalPending || !panel.targetPresented || panel.isSliding ||
                 panel.passesThrough(at:point)
@@ -3080,6 +3107,7 @@ import TaskbarCore
     }
     func screenRect(_ view: NSView) -> NSRect { view.window?.convertToScreen(view.convert(view.bounds,to: nil)) ?? .zero }
     func syncPreviewCacheActivity() {
+        syncGlobalMotion(at: NSEvent.mouseLocation)
         if !preview.isPreparing && preview.panel == nil {
             previewAnchorButton = nil
         }

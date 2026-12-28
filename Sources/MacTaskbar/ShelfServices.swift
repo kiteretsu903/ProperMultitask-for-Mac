@@ -1,4 +1,5 @@
 import AppKit
+import CoreServices
 import TaskbarCore
 
 struct ShelfApplication: Codable, Equatable, Sendable {
@@ -14,6 +15,12 @@ struct ShelfApplication: Codable, Equatable, Sendable {
 }
 
 actor ApplicationIndex {
+    struct Scan {
+        var apps: [ShelfApplication]
+        var complete = false
+        var linkedPaths = Set<String>()
+        let eventID = FSEventsGetCurrentEventId()
+    }
     private struct CachedBundle {
         let modified: TimeInterval
         let infoModified: TimeInterval
@@ -28,10 +35,10 @@ actor ApplicationIndex {
         let removalKind: ShelfRemovalKind
     }
     private var last: [ShelfApplication] = []
-    private(set) var lastScanComplete = false
     private let cache: URL
     private let scanRoots: [URL]?
     private var bundleCache: [URL: CachedBundle] = [:]
+    private var linkTargets: [URL: String] = [:]
     private var cachedLanguages: [String] = []
     nonisolated var watchedRoots: [URL] {
         scanRoots ?? [URL(fileURLWithPath: "/Applications"), URL(fileURLWithPath: "/System/Applications"),
@@ -47,14 +54,19 @@ actor ApplicationIndex {
         return last
     }
     func completeScan() throws -> [ShelfApplication] {
-        let values = scan()
-        guard lastScanComplete else {
+        let result = scan()
+        guard result.complete else {
             throw ShelfDataError.invalid(L10n.tr("The installed app scan did not finish. Try again when all app locations are available."))
         }
-        return values
+        return result.apps
     }
-    func scan() -> [ShelfApplication] {
-        lastScanComplete = false
+    func linkedAppMoved() -> Bool {
+        // FSEvents follows the final bundle. A version manager can instead
+        // retarget an intermediate link without touching that bundle.
+        linkTargets.contains { link, path in link.resolvingSymlinksInPath().standardizedFileURL.path != path }
+    }
+    func scan() -> Scan {
+        var scan = Scan(apps: last)
         let fm = FileManager.default
         let roots = watchedRoots
         let ownBundleID = Bundle.main.bundleIdentifier
@@ -66,14 +78,27 @@ actor ApplicationIndex {
         }
         var candidates: [String:[(String,URL,String,[String],String?,ShelfRemovalKind)]] = [:]
         var seenBundleURLs = Set<URL>()
+        var targets: [URL: String] = [:]
         var failed = false
         for root in roots where fm.fileExists(atPath: root.path) {
-            guard let iterator = fm.enumerator(at: root,includingPropertiesForKeys: [.isDirectoryKey,.contentModificationDateKey],options: [.skipsHiddenFiles],errorHandler: { _,_ in failed = true; return true }) else { failed = true; continue }
+            guard let iterator = fm.enumerator(at: root,includingPropertiesForKeys: [.isSymbolicLinkKey,.contentModificationDateKey],options: [.skipsHiddenFiles],errorHandler: { _,_ in failed = true; return true }) else { failed = true; continue }
             for case let url as URL in iterator {
-                if Task.isCancelled { return last }
+                if Task.isCancelled { return scan }
                 if url.pathExtension.lowercased() == "app" {
                     iterator.skipDescendants()
+                    guard let linked = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink else { failed = true; continue }
                     let canonical = url.resolvingSymlinksInPath().standardizedFileURL
+                    if linked { targets[url] = canonical.path }
+                    if linked, canonical.path == url.path {
+                        // The target is absent during replacement. Watch its exact
+                        // location so a later install is visible without a reopen.
+                        guard let destination = try? fm.destinationOfSymbolicLink(atPath: url.path) else { failed = true; continue }
+                        let target = URL(fileURLWithPath: destination, relativeTo: url.deletingLastPathComponent()).absoluteURL
+                        let parent = target.deletingLastPathComponent()
+                        let directory = (parent as NSURL).fileReferenceURL() ?? parent
+                        scan.linkedPaths.insert(directory.appendingPathComponent(target.lastPathComponent).path)
+                        continue
+                    }
                     // Bundle caches even incomplete installations by path. Read
                     // current metadata so later scans can see a completed copy
                     // or an app update without restarting the process.
@@ -85,9 +110,14 @@ actor ApplicationIndex {
                     let metadataRoot = structured ? contents : payload
                     let platformInfo = metadataRoot.appendingPathComponent("Info-macos.plist")
                     let infoURL = fm.fileExists(atPath:platformInfo.path) ? platformInfo : metadataRoot.appendingPathComponent("Info.plist")
-                    let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
+                    if linked, canonical.pathExtension.lowercased() == "app" || fm.fileExists(atPath: infoURL.path) {
+                        // Use the physical bundle path even when the copy is still in progress.
+                        guard let path = (canonical as NSURL).fileReferenceURL()?.path else { failed = true; continue }
+                        scan.linkedPaths.insert(path)
+                    }
+                    let modified = (try? (linked ? canonical : url).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
                     let infoModified = (try? infoURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
-                    if let cached = bundleCache[canonical],
+                    if !linked, let cached = bundleCache[canonical],
                        cached.modified == modified,
                        cached.infoModified == infoModified,
                        cached.infoPath == infoURL.path,
@@ -129,7 +159,8 @@ actor ApplicationIndex {
                 } else if ["bundle","framework","plugin"].contains(url.pathExtension.lowercased()) { iterator.skipDescendants() }
             }
         }
-        if failed { return last }
+        if failed { return scan }
+        linkTargets = targets
         bundleCache = bundleCache.filter { seenBundleURLs.contains($0.key) }
         let result = candidates.map { id, values -> ShelfApplication in
             let choices = values.sorted { $0.1.path < $1.1.path }; let first = choices[0]
@@ -139,8 +170,9 @@ actor ApplicationIndex {
             last = result
             if let data = try? JSONEncoder().encode(result) { try? data.write(to: cache,options: .atomic) }
         }
-        lastScanComplete = true
-        return result
+        scan.apps = result
+        scan.complete = true
+        return scan
     }
     private static func nameValue(_ key: String, localized: [String:Any], info: [String:Any]) -> String? {
         (localized[key+"-macos"] as? String) ?? (localized[key] as? String) ?? (info[key] as? String)

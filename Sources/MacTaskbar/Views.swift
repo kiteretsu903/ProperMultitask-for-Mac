@@ -446,6 +446,7 @@ final class BarPanel: NSPanel {
     private(set) var isFadingFullscreen = false
     var fullscreenActive = false
     var presentationSettled: (() -> Void)?
+    var pointerCrossed: (() -> Void)?
     private var hasPresented = false
     private(set) var targetPresented = true
     var hiddenProgress: Double {
@@ -821,6 +822,7 @@ final class BarPanel: NSPanel {
         viewport.wantsLayer = true; viewport.layer?.masksToBounds = true; viewport.clipsToBounds = true
         background.frame = viewport.bounds; background.wantsLayer = true
         viewport.addSubview(background); contentView = viewport
+        viewport.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
         background.controls.wantsLayer = true
         shelfButton.icon = NSImage(systemSymbolName: "square.grid.3x3.fill",accessibilityDescription: L10n.tr("App Panel"))
         shelfButton.isLaunchpadGrid = true
@@ -1035,6 +1037,8 @@ final class BarPanel: NSPanel {
         cancelLayoutMotion()
         cancelSlide()
     }
+    override func mouseEntered(with event: NSEvent) { pointerCrossed?() }
+    override func mouseExited(with event: NSEvent) { pointerCrossed?() }
     func containsLauncher(at point: NSPoint) -> Bool {
         guard !shelfButton.isHidden else { return false }
         let rect = convertToScreen(shelfButton.convert(shelfButton.bounds,to:nil))

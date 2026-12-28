@@ -282,6 +282,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var durable: UInt64 = 0
     private var saveTail: Task<Void,Never>?
     private var discovery: Task<Void,Never>?
+    private var scanNeedsRetry = false
     private var queryWork: DispatchWorkItem?
     private var rescanWork: DispatchWorkItem?
     private var idleReclaimWork: DispatchWorkItem?
@@ -600,6 +601,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard intent.lifecycle == .stopped else { return }
         categoryCatalogueReady = false
         intent.start(); artwork.resume(); onPresenceChange?(presence)
+        startAppRootWatcher()
         let generation = intent.generation
         artwork.shouldDefer = { [weak self] in self?.presentationAnimating == true }
         artwork.delivered = { [weak self] keys in self?.applyPreparedArtwork(keys) }
@@ -657,8 +659,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
             let scanned = await scan
             guard intent.generation == generation, intent.lifecycle == .running else { return }
-            discovery = nil; applyCatalogue(scanned,applyPreset: true,confirmed: await index.lastScanComplete)
-            if scanAgain { scanAgain = false; requestScan() }
+            finishDiscovery(scanned)
         }
         let workspace = NSWorkspace.shared.notificationCenter
         observe(workspace,NSWorkspace.activeSpaceDidChangeNotification) { [weak self] in self?.dismiss(.spaceChanged) }
@@ -686,9 +687,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if let appID = self.usageAppID(for: note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication) {
                 self.recordUsage(appID: appID)
             }
-            self.requestScan()
+            if self.appRootStream == nil { self.requestScan() }
         }
-        for name in [NSWorkspace.didTerminateApplicationNotification,NSWorkspace.didMountNotification,NSWorkspace.didUnmountNotification] {
+        for name in [NSWorkspace.didMountNotification,NSWorkspace.didUnmountNotification] {
             observe(workspace,name) { [weak self] in self?.requestScan() }
         }
         observe(workspace,NSWorkspace.accessibilityDisplayOptionsDidChangeNotification) { [weak self] in
@@ -736,11 +737,17 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self.discovery = Task(priority: .utility) { [weak self] in
                 guard let self else { return }; let values = await self.index.scan()
                 guard self.intent.generation == generation, self.intent.lifecycle == .running else { return }
-                self.discovery = nil; self.applyCatalogue(values,applyPreset: true,confirmed: await self.index.lastScanComplete)
-                if self.scanAgain { self.scanAgain = false; self.requestScan() }
+                self.finishDiscovery(values)
             }
         }
         rescanWork = work; DispatchQueue.main.asyncAfter(deadline: .now()+0.4,execute: work)
+    }
+    private func finishDiscovery(_ scan: ApplicationIndex.Scan) {
+        discovery = nil
+        scanNeedsRetry = !scan.complete
+        if scan.complete { startAppRootWatcher(scan) }
+        applyCatalogue(scan.apps,applyPreset: true,confirmed: scan.complete)
+        if scanAgain { scanAgain = false; requestScan() }
     }
     func applyCatalogue(_ incoming: [ShelfApplication], applyPreset: Bool = false, confirmed: Bool = false) {
         defer { if applyPreset || !incoming.isEmpty || gestureWarmupTarget != nil { scheduleHiddenPreparation() } }
@@ -1576,7 +1583,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // downgrade for the lifetime of the app. Keep the current session's
             // CA fallback intact through rapid reversals and its closing path.
             if !wasOccupied { genieFailed = false; layerGenieFailed = false }
-            measureGesturePreparation("scan") { requestScan() }
             // Only a completed flat reveal or an unused prewarmed window is
             // clean. Never carry a native warp into the next session.
             measureGesturePreparation("window") {
@@ -2427,8 +2433,16 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if event.keyCode == 53 { self.escape(); return nil }
             return event
         }
-        startAppRootWatcher()
-        requestScan()
+        if appRootStream == nil {
+            startAppRootWatcher()
+            requestScan()
+        } else if scanNeedsRetry {
+            requestScan()
+        } else {
+            Task(priority: .utility) { [weak self, index] in
+                if await index.linkedAppMoved() { self?.requestScan() }
+            }
+        }
         if notificationBadgesEnabled { requestBadgeRefresh?() }
         onRefreshSetupAlerts?()
     }
@@ -2494,7 +2508,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         sessionMostUsedIDs = nil
         for monitor in [localMonitor,globalMonitor,keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         localMonitor = nil; globalMonitor = nil; keyMonitor = nil
-        stopAppRootWatcher()
         cancelNavigation(); canvas?.finishSearchHeaderResize(); canvas?.endNativeListScroll(); canvas?.clearDrop(); invalidateBrowseSceneCache()
         if endedSession, intent.lifecycle == .running, !intent.wantsVisible { scheduleIdleReclamation() }
     }
@@ -3807,7 +3820,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         cancelGesturePreparation()
         hiddenPreparation?.cancel(); hiddenPreparation = nil
         categoryCatalogueReady = false
-        deferredCatalogue = nil; scanAgain = false
+        deferredCatalogue = nil; scanAgain = false; scanNeedsRetry = false
         catalogueAdmissionOrder.removeAll()
         usageSeedToken &+= 1
         usageSeedTask?.cancel(); usageSeedTask = nil
@@ -3859,9 +3872,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             deferredBadgeProjection = true
         }
     }
-    private func startAppRootWatcher() {
-        guard appRootStream == nil else { return }
-        let paths = index.watchedRoots.filter { FileManager.default.fileExists(atPath: $0.path) }.map(\.path)
+    private func startAppRootWatcher(_ scan: ApplicationIndex.Scan? = nil) {
+        // WatchRoot also reports creation of a previously absent ~/Applications.
+        let paths = Set(index.watchedRoots.map(\.path)).union(scan?.linkedPaths ?? [])
+        if let stream = appRootStream {
+            if let current = FSEventStreamCopyPathsBeingWatched(stream) as? [String], Set(current) == paths { return }
+            stopAppRootWatcher()
+        }
         guard !paths.isEmpty else { return }
         let box = WeakShelfPortalBox(self)
         var context = FSEventStreamContext(
@@ -3878,14 +3895,16 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             },
             copyDescription: nil
         )
-        let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
-            guard let info else { return }
+        // Replay changes since discovery began when adding a target. The
+        // history-complete marker itself does not represent a change.
+        let callback: FSEventStreamCallback = { _, info, count, _, flags, _ in
+            guard let info, (0..<count).contains(where: { flags[$0] != kFSEventStreamEventFlagHistoryDone }) else { return }
             let box = Unmanaged<WeakShelfPortalBox>.fromOpaque(info).takeUnretainedValue()
             MainActor.assumeIsolated { box.portal?.requestScan() }
         }
         let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagWatchRoot)
-        guard let stream = FSEventStreamCreate(nil, callback, &context, paths as CFArray,
-                                               FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5, flags) else {
+        let since = scan?.eventID ?? FSEventStreamEventId(kFSEventStreamEventIdSinceNow)
+        guard let stream = FSEventStreamCreate(nil, callback, &context, Array(paths) as CFArray, since, 0.5, flags) else {
             Unmanaged<WeakShelfPortalBox>.fromOpaque(context.info!).release()
             return
         }
