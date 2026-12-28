@@ -17,6 +17,7 @@ ProperTaskbar is unreleased. Never add or retain compatibility layers: replace o
 - Use non-optional or `unowned` references when ownership is guaranteed. Avoid duplicate `Settings` clamps/normalization, redundant `refresh()` calls, and unreachable fallbacks or errors.
 - Avoid speculative seams: do not add injectable clock/pointer/service closures (e.g. `() -> TimeInterval` or `() -> NSPoint`), optional DI `init` parameters, unused default arguments, single-conformer protocols, or helpers without an active production or existing-test caller.
 - No per-launch backups. Require explicit opt-in for tracing, `status.json` writes and diagnostics (`--status-file`, `--refresh-trace`).
+- Scope listeners to data or interaction lifetimes.
 - Prefer events and one-shot deadlines. Poll only when events cannot reliably confirm state or completion. Limit scope and duration.
 
 ## Animation, testing, and review
