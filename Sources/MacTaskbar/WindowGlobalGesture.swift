@@ -220,6 +220,7 @@ final class WindowGestureRuntime: @unchecked Sendable {
 
     private(set) var systemSettings = ShelfGestureSystemSettings()
     private(set) var status = L10n.tr("Off")
+    private(set) var settingsFeedback: GestureSettingsFeedback = .none
     private(set) var registered = false
     private(set) var captureFailed = false
     private(set) var awaitingPermission = false
@@ -231,6 +232,12 @@ final class WindowGestureRuntime: @unchecked Sendable {
     var rectangleInstalled: Bool { rectangleInstalledProvider() }
     var rectangleRunning: Bool { rectangleRunningProvider() }
     var resolvedEngine: WindowSnapResolvedEngine { engineState(for: requestedSettings.snapMode).engine }
+
+    private var partialRectangleStatus: String {
+        requestedSettings.snapMode == .macOS
+            ? L10n.tr("Some mapped actions require Rectangle. Switch Snap with to Automatic or Rectangle.")
+            : L10n.tr("Ready (some actions require Rectangle)")
+    }
 
     private func engineState(for mode: WindowGestureSnapMode) -> EngineState {
         let installed = rectangleInstalled, running = rectangleRunning
@@ -259,11 +266,6 @@ final class WindowGestureRuntime: @unchecked Sendable {
         requestedSettings.enabled && !paused && !awaitingPermission && !systemConflict
             && !needsEngineAlert && requestedSettings.hasExecutableAction(with: resolvedEngine)
             && (captureFailed || (registered && !runtime.healthy))
-    }
-
-    var needsAttention: Bool {
-        guard requestedSettings.enabled else { return false }
-        return !registered || deviceCount == 0 || systemConflict || needsEngineAlert || desktopMode != .normal
     }
 
     var engineSummary: String {
@@ -320,9 +322,6 @@ final class WindowGestureRuntime: @unchecked Sendable {
             guard let self, self.activeSettings != nil else { return }
             if !self.runtime.healthy {
                 self.runtime.recheck(accessibilityTrusted: self.permission())
-            }
-            if self.runtime.healthy {
-                self.captureFailed = false
             }
             self.updateRuntimeStatus(engine: self.resolvedEngine)
         }
@@ -402,8 +401,10 @@ final class WindowGestureRuntime: @unchecked Sendable {
         guard registered else { return }
         guard permission() else {
             teardownRuntime()
+            captureFailed = false
             awaitingPermission = true
             status = L10n.fmt("%@ permission required.", WindowControlPermission.name)
+            settingsFeedback = .warning(status)
             changed?()
             return
         }
@@ -413,9 +414,9 @@ final class WindowGestureRuntime: @unchecked Sendable {
                 teardownRuntime()
                 captureFailed = true
                 status = L10n.tr("Gesture capture stopped.")
+                settingsFeedback = .warning(status)
                 changed?()
             } else if captureFailed {
-                captureFailed = false
                 updateRuntimeStatus(engine: resolvedEngine)
             }
         }
@@ -435,6 +436,7 @@ final class WindowGestureRuntime: @unchecked Sendable {
         actionEpoch.bump()
         teardownRuntime()
         status = L10n.tr("Off")
+        settingsFeedback = .none
         changed?()
     }
 
@@ -475,13 +477,17 @@ final class WindowGestureRuntime: @unchecked Sendable {
             systemConflict = false
             teardownRuntime()
             status = L10n.tr("Off")
+            settingsFeedback = .none
             changed?()
             return
         }
         guard !paused else {
             systemConflict = false
             teardownRuntime()
-            status = L10n.tr("Paused")
+            if !captureFailed {
+                status = L10n.tr("Paused")
+                settingsFeedback = .none
+            }
             changed?()
             return
         }
@@ -497,36 +503,48 @@ final class WindowGestureRuntime: @unchecked Sendable {
         lastEngineCheck = ProcessInfo.processInfo.systemUptime
         lastObserved = current
         let engine = current.engine
-        var blocked: String?
-        if shelfVisible {
-            blocked = L10n.tr("Paused while App Panel is open.")
-        } else if !permission() {
-            captureFailed = false
+        let partialEngineFeedback: GestureSettingsFeedback = (engine == .macOS && requestedSettings.hasRectangleOnlyAction)
+            ? .warning(partialRectangleStatus) : .none
+        var blocked: (status: String, feedback: GestureSettingsFeedback)?
+        if !permission() {
             awaitingPermission = true
-            blocked = L10n.fmt("%@ permission required.", WindowControlPermission.name)
+            let message = L10n.fmt("%@ permission required.", WindowControlPermission.name)
+            blocked = (message, .warning(message))
         } else if systemConflict {
-            captureFailed = false
-            blocked = requestedSettings.fingers == 3
+            let message = requestedSettings.fingers == 3
                 ? L10n.tr("macOS is using three-finger gestures. Choose four fingers or change Trackpad settings.")
                 : L10n.tr("macOS is using four-finger gestures. Choose three fingers or change Trackpad settings.")
+            blocked = (message, .warning(message))
         } else if !runtime.available {
-            blocked = L10n.tr("Trackpad gestures are unavailable on this system.")
-        } else if !requestedSettings.hasAnyAction {
-            captureFailed = false
-            blocked = L10n.tr("Choose an action for at least one direction.")
+            let message = L10n.tr("Trackpad gestures are unavailable on this system.")
+            blocked = (message, .warning(message))
         } else if case .unavailable(let message) = engine {
-            captureFailed = false
-            blocked = message
+            blocked = (message, .warning(message))
+        } else if !requestedSettings.hasAnyAction {
+            let message = L10n.tr("Choose an action for at least one direction.")
+            blocked = (message, .note(message))
         } else if !requestedSettings.hasExecutableAction(with: engine) {
-            captureFailed = false
-            blocked = requestedSettings.snapMode == .macOS
+            let message = requestedSettings.snapMode == .macOS
                 ? L10n.tr("Mapped actions require Rectangle. Switch Snap with to Automatic or Rectangle.")
                 : L10n.tr("Mapped actions require Rectangle.")
+            blocked = (message, .warning(message))
         }
 
         if let blocked {
+            captureFailed = false
             teardownRuntime()
-            status = blocked
+            status = blocked.status
+            settingsFeedback = blocked.feedback
+            changed?()
+            return
+        }
+
+        if shelfVisible {
+            teardownRuntime()
+            if !captureFailed {
+                status = L10n.tr("Paused while App Panel is open.")
+                settingsFeedback = partialEngineFeedback
+            }
             changed?()
             return
         }
@@ -539,7 +557,10 @@ final class WindowGestureRuntime: @unchecked Sendable {
         }
         if desktop.mode != .normal {
             teardownRuntime(keepDesktopObserver: true)
-            updateDesktopModeStatus()
+            if !captureFailed {
+                updateDesktopModeStatus()
+                settingsFeedback = partialEngineFeedback
+            }
             changed?()
             return
         }
@@ -551,6 +572,7 @@ final class WindowGestureRuntime: @unchecked Sendable {
                 pendingReconfigure = false
                 captureFailed = true
                 status = L10n.tr("Trackpad monitoring unavailable.")
+                settingsFeedback = .warning(status)
                 changed?()
                 return
             }
@@ -574,17 +596,16 @@ final class WindowGestureRuntime: @unchecked Sendable {
                 pendingReconfigure = false
                 captureFailed = true
                 status = L10n.tr("Gesture capture unavailable.")
+                settingsFeedback = .warning(status)
                 changed?()
                 return
             }
-            captureFailed = !runtime.healthy
             activeSettings = requestedSettings
             activeOccupiedFingers = occupied
             registered = true
         } else {
             runtime.updateEngine(engine)
             runtime.recheck(accessibilityTrusted: true)
-            captureFailed = !runtime.healthy
         }
         updateRuntimeStatus(engine: engine)
     }
@@ -617,16 +638,19 @@ final class WindowGestureRuntime: @unchecked Sendable {
 
     private func updateRuntimeStatus(engine: WindowSnapResolvedEngine) {
         guard activeSettings != nil else { return }
-        if runtime.deviceCount == 0 {
-            status = L10n.tr("No trackpad connected")
-        } else if !runtime.healthy {
+        captureFailed = !runtime.healthy
+        if captureFailed {
             status = L10n.tr("Gesture capture is unavailable. Gestures are paused.")
+            settingsFeedback = .warning(status)
         } else if engine == .macOS && requestedSettings.hasRectangleOnlyAction {
-            status = requestedSettings.snapMode == .macOS
-                ? L10n.tr("Some mapped actions require Rectangle. Switch Snap with to Automatic or Rectangle.")
-                : L10n.tr("Ready (some actions require Rectangle)")
+            status = partialRectangleStatus
+            settingsFeedback = .warning(status)
+        } else if runtime.deviceCount == 0 {
+            status = L10n.tr("No trackpad connected")
+            settingsFeedback = .note(status)
         } else {
             status = L10n.tr("Ready")
+            settingsFeedback = .none
         }
         changed?()
     }

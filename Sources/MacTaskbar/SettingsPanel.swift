@@ -204,13 +204,20 @@ struct ShelfCategoryManagerData {
         controller.shortcutNeedsRecovery
     }
 
+    var windowGestureFeedback: GestureSettingsFeedback {
+        settings.windowGestureSettings.enabled ? controller.windowGesture.settingsFeedback : .none
+    }
+
+    var shelfGestureFeedback: GestureSettingsFeedback {
+        settings.shelfGestureEnabled ? controller.globalGesture.settingsFeedback : .none
+    }
+
     var windowGestureShowsWarning: Bool {
-        let wg = controller.windowGesture
-        return settings.windowGestureSettings.enabled && (wg.needsAttention || (wg.status != L10n.tr("Ready") && wg.status != L10n.tr("Off")))
+        windowGestureFeedback.isWarning
     }
 
     var shelfGestureShowsWarning: Bool {
-        settings.shelfGestureEnabled && controller.globalGesture.needsAttention
+        shelfGestureFeedback.isWarning
     }
 
     var accessibilityRequired: Bool {
@@ -289,8 +296,8 @@ struct ShelfCategoryManagerData {
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)|\(s.autoRestartRectangle)|\(rectangleExternalChange)|\(rectangleCanReapply)|\(controller.rectangle.layoutHelperUrlEnabled)|\(rectangleLayoutHelperAvailable)|\(rectangleLayoutHelperNeedsMaster)|\(rectangleLayoutHelperRestartAvailable)|\(rectangleRestarting)|\(rectangleLayoutHelperError)|\(controller.rectangle.running != nil)",
             rectangleSummary, status, controller.loginLaunch.status,
             "\(s.shortcutSettings.fingerprint)|\(controller.windowSwitcher.failed)|\(controller.globalShortcut.statusFingerprint)|\(controller.canRetryShortcuts)",
-            "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.globalGesture.needsAttention)|\(controller.canRetryOpeningGesture)",
-            "\(s.windowGestureSettings)|\(controller.windowGesture.status)|\(controller.windowGesture.engineSummary)|\(controller.windowGesture.registered)|\(controller.windowGesture.needsAttention)|\(controller.windowGesture.systemConflict)|\(controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted().map(String.init).joined(separator: ","))",
+            "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.globalGesture.settingsFeedback)|\(controller.canRetryOpeningGesture)",
+            "\(s.windowGestureSettings)|\(controller.windowGesture.status)|\(controller.windowGesture.engineSummary)|\(controller.windowGesture.registered)|\(controller.windowGesture.settingsFeedback)|\(controller.windowGesture.systemConflict)|\(controller.windowGestureNeedsRecovery)|\(controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted().map(String.init).joined(separator: ","))",
             "\(s.stickiesEnabled)|\(s.stickiesOpenTrigger.rawValue)|\(s.stickiesCardSize.rawValue)|\(String(describing:s.stickiesCardHeight))|\(controller.stickies.noteCount)|\(controller.stickies.loadError ?? "")|\(controller.stickies.saveError ?? "")|\(controller.stickies.statusMessage)",
             "\(s.runningAppsEnabled)|\(s.runningAppsOpenTrigger.rawValue)|\(s.runningAppsShowCountBadge)|\(s.stopBackgroundOnQuit)|\(s.excludedQuitAllApps.joined(separator: "|"))",
         ]
@@ -600,17 +607,16 @@ struct ShelfCategoryManagerData {
                 HStack {
                     Text(L10n.tr("App Panel gesture"))
                     Spacer()
-                    Text(model.controller.globalGesture.status).foregroundStyle(.secondary)
+                    Text(model.shelfGestureFeedback.summary(enabled: settings.shelfGestureEnabled)).foregroundStyle(.secondary)
                 }
                 .accessibilityIdentifier("runtime-gesture")
                 HStack {
                     Text(L10n.tr("Window gestures"))
                     Spacer()
-                    Text(model.controller.windowGesture.status).foregroundStyle(.secondary)
+                    Text(model.windowGestureFeedback.summary(enabled: settings.windowGestureSettings.enabled)).foregroundStyle(.secondary)
                 }
                 .accessibilityIdentifier("runtime-window-gesture")
-                let gestureNeedsConfig = (settings.shelfGestureEnabled && model.controller.globalGesture.needsAttention) ||
-                    (settings.windowGestureSettings.enabled && model.controller.windowGesture.needsAttention)
+                let gestureNeedsConfig = model.windowGestureShowsWarning || model.shelfGestureShowsWarning
                 if model.shortcutNeedsRecovery || gestureNeedsConfig {
                     HStack(spacing: 8) {
                         Spacer()
@@ -1240,8 +1246,14 @@ struct ShelfCategoryManagerData {
                 .disabled(!settings.shelfGestureEnabled)
                 .accessibilityIdentifier("shelf-gesture-display")
 
-                if model.shelfGestureShowsWarning {
-                    appPanelPinchWarningBanner
+                switch model.shelfGestureFeedback {
+                case .none:
+                    EmptyView()
+                case .note(let message):
+                    note(message)
+                        .accessibilityIdentifier("shelf-gesture-status")
+                case .warning(let message):
+                    appPanelPinchWarningBanner(message: message)
                 }
             } header: {
                 sectionTitle(L10n.tr("App Panel Pinch"))
@@ -1251,24 +1263,24 @@ struct ShelfCategoryManagerData {
         }
     }
 
-    private var appPanelPinchWarningBanner: some View {
+    private func appPanelPinchWarningBanner(message: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
                 .font(.system(size: 16))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
-                Text(model.controller.globalGesture.status)
+                Text(message)
                     .font(.caption)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("shelf-gesture-status")
 
-                if !model.accessibilityGranted {
+                if model.controller.globalGesture.awaitingPermission {
                     Button(L10n.fmt("Open %@ Settings", WindowControlPermission.name)) { model.controller.permissionGuide.begin(.windows) }
                         .accessibilityIdentifier("shelf-gesture-permission")
-                } else if (!model.controller.globalGesture.registered || model.controller.globalGesture.deviceCount == 0),
+                } else if !model.controller.globalGesture.registered,
                           model.controller.canRetryOpeningGesture {
-                    Button(model.controller.globalGesture.registered ? L10n.tr("Reconnect Gesture") : L10n.tr("Retry Gesture")) {
+                    Button(L10n.tr("Retry Gesture")) {
                         model.controller.retryOpeningGesture()
                         model.refresh()
                     }

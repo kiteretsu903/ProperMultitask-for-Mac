@@ -114,11 +114,25 @@ final class AppPanelMotionRuntimeTests: XCTestCase {
         var trusted = false
         let service = ShelfGlobalGesture(source: input, capture: capStub, desktop: desktop, permission: { trusted }, makeMonitor: { _ in monitor })
         service.configure(enabled: true); XCTAssertFalse(service.registered); XCTAssertEqual(input.starts, 0)
+        XCTAssertEqual(service.settingsFeedback, .warning(service.status))
         trusted = true; service.configure(enabled: true); XCTAssertTrue(service.registered)
+        XCTAssertEqual(service.settingsFeedback, .none)
+        for mode in [ShelfDesktopMode.missionControl, .showDesktop, .unknown] {
+            desktop.mode = mode; desktop.changed?(); XCTAssertEqual(service.settingsFeedback, .none)
+        }
+        desktop.mode = .normal; input.deviceCount = 0; desktop.changed?()
+        XCTAssertEqual(service.settingsFeedback, .note(service.status))
+        input.deviceCount = 1; service.configure(enabled: true, paused: true)
+        XCTAssertEqual(service.settingsFeedback, .none)
+        service.configure(enabled: true, paused: false)
         capStub.active = false; capStub.canRecover = true; service.checkPermission()
         XCTAssertEqual(capStub.recovers, 1); XCTAssertTrue(service.registered)
+        capStub.active = false; capStub.canRecover = false; service.checkPermission()
+        XCTAssertTrue(!service.registered && service.captureFailed); XCTAssertEqual(service.settingsFeedback, .warning(service.status))
+        capStub.canRecover = true; service.configure(enabled: true)
         trusted = false; service.checkPermission()
         XCTAssertTrue(!service.registered && service.awaitingPermission && !service.captureFailed)
+        XCTAssertEqual(service.settingsFeedback, .warning(service.status))
         service.stop()
 
         _ = NSApplication.shared

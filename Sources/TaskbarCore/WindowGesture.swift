@@ -293,7 +293,16 @@ public enum WindowGestureAction: String, Codable, CaseIterable, Sendable {
 
     public var rectangleURLName: String? {
         guard self != .none, self != .minimize else { return nil }
-        return rawValue.map { $0.isUppercase ? "-" + $0.lowercased() : String($0) }.joined()
+        var hyphenated = ""
+        for scalar in rawValue.unicodeScalars {
+            if CharacterSet.uppercaseLetters.contains(scalar) {
+                hyphenated.append("-")
+                hyphenated.append(String(scalar).lowercased())
+            } else {
+                hyphenated.append(Character(scalar))
+            }
+        }
+        return hyphenated
     }
 
     public var macOSMenuSelector: String? {
@@ -906,15 +915,6 @@ public struct WindowScrollGate: Sendable {
 }
 
 public enum WindowGestureAppFilter {
-    public static let problematicAXPrefixes = [
-        "com.install4j",
-        "com.mathworks.matlab",
-        "com.live2d.cubism.CECubismEditorApp",
-        "com.aquafold.datastudio.DataStudio",
-        "com.adobe.illustrator",
-        "com.adobe.AfterEffects",
-    ]
-
     public static func allowsGestures(
         bundleID: String?,
         userExcluded: Set<String>,
@@ -924,7 +924,6 @@ public enum WindowGestureAppFilter {
     ) -> Bool {
         guard let bundleID, !bundleID.isEmpty else { return true }
         guard !userExcluded.contains(bundleID) else { return false }
-        if problematicAXPrefixes.contains(where: { bundleID.hasPrefix($0) }) { return false }
         if usingRectangle {
             if rectangleDisabled.contains(bundleID) { return false }
             if let prefixes = rectangleFullIgnorePrefixes,

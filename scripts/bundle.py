@@ -55,6 +55,7 @@ def bundle_app():
     info.update(compile_icon(resources, info['LSMinimumSystemVersion']))
     shutil.copy2("LICENSE", resources / "LICENSE")
     shutil.copy2("Vendor/GenieWarpMesh/LICENSE", resources / "GenieWarpMesh-LICENSE.txt")
+    shutil.copy2("LICENSES/Rectangle.txt", resources / "Rectangle-LICENSE.txt")
     for locale in ('en', 'zh-Hans'):
         shutil.copytree(
             Path('Sources/TaskbarCore/Resources') / f'{locale}.lproj',

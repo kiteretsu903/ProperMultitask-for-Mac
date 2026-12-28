@@ -83,8 +83,18 @@ import TaskbarCore
                 .toggleStyle(.switch)
                 .accessibilityIdentifier("window-gesture-enabled")
 
-            if model.windowGestureShowsWarning {
-                warningBanner
+            switch model.windowGestureFeedback {
+            case .none:
+                EmptyView()
+            case .note(let message):
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("window-gesture-status")
+            case .warning(let message):
+                warningBanner(message: message)
             }
 
             WindowGestureStageView(
@@ -239,7 +249,7 @@ import TaskbarCore
         }
     }
 
-    private var warningBanner: some View {
+    private func warningBanner(message: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
@@ -251,7 +261,7 @@ import TaskbarCore
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                 }
-                Text(wg.status)
+                Text(message)
                     .font(.caption)
                     .foregroundStyle(wg.systemConflict ? .secondary : .primary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -276,11 +286,7 @@ import TaskbarCore
                         }
                         .accessibilityIdentifier("window-gesture-open-rectangle")
                     }
-                    if model.controller.canRetryWindowGesture,
-                       !wg.registered,
-                       !wg.awaitingPermission,
-                       !wg.systemConflict,
-                       !wg.needsEngineAlert {
+                    if model.controller.windowGestureNeedsRecovery || (model.controller.canRetryWindowGesture && wg.captureFailed) {
                         Button(L10n.tr("Reconnect Gestures")) {
                             model.controller.retryWindowGesture()
                             model.refresh()

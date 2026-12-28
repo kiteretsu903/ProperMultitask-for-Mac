@@ -9,7 +9,7 @@ final class WindowAndDesktopRuntimeTests: XCTestCase {
         var mode: ShelfDesktopMode = .normal
         var changed: (() -> Void)?
         var stopCalls = 0
-        func start() -> Bool { mode = .normal; changed?(); return true }
+        func start() -> Bool { if mode == .unknown { mode = .normal }; changed?(); return true }
         func check() {}
         nonisolated func allowsInterception() -> Bool { true }
         func stop() { stopCalls += 1; mode = .unknown; changed?() }
@@ -168,7 +168,7 @@ final class WindowAndDesktopRuntimeTests: XCTestCase {
         wait(for: [done], timeout: 2); XCTAssertEqual(outcome, .cancelled)
     }
 
-    @MainActor func testWindowGlobalGestureBusAndEngineRouting() {
+    @MainActor func testWindowGlobalGestureBusAndEngineRouting() throws {
         let bus = TrackpadMultitouchBus(useHardware: false)
         let shelfSource = ShelfTrackpadSource(bus: bus), windowSource = WindowTrackpadSource(bus: bus)
         XCTAssertTrue(shelfSource.start()); XCTAssertTrue(windowSource.start())
@@ -183,32 +183,93 @@ final class WindowAndDesktopRuntimeTests: XCTestCase {
         shelfSource.stop(); windowSource.stop()
 
         let desktop = FakeDesktopMonitor()
-        var system = ShelfGestureSystemSettings(occupiedSwipeFingers: []), rectRunning = false
+        var system = ShelfGestureSystemSettings(occupiedSwipeFingers: []), rectRunning = false, trusted = true
         let gesture = WindowGlobalGesture(
-            bus: bus, desktop: desktop, systemSettings: { system }, permission: { true },
+            bus: bus, desktop: desktop, systemSettings: { system }, permission: { trusted },
             makeMonitor: { _ in FakeDeviceMonitor() }, rectangleInstalled: { true },
             rectangleRunning: { rectRunning }, supportsMacOSTiling: true
         )
         var config = WindowGestureSettings(); config.enabled = true; config.snapMode = .automatic; config.left = .firstThird
         gesture.configure(settings: config, excludedApps: [])
         XCTAssertTrue(gesture.registered); XCTAssertEqual(gesture.resolvedEngine, .macOS); XCTAssertTrue(gesture.needsEngineAlert)
+        let engineFeedback = gesture.settingsFeedback
+        XCTAssertTrue(engineFeedback.isWarning)
+        gesture.updateVisibleShelf(true); XCTAssertEqual(gesture.settingsFeedback, engineFeedback)
+        gesture.updateVisibleShelf(false)
+        desktop.mode = .missionControl; desktop.changed?()
+        XCTAssertEqual(gesture.settingsFeedback, engineFeedback)
+        desktop.mode = .normal; desktop.changed?()
 
         rectRunning = true; gesture.refreshEngineState()
         XCTAssertEqual(gesture.resolvedEngine, .rectangle); XCTAssertFalse(gesture.needsEngineAlert)
-        gesture.updateVisibleShelf(true); XCTAssertFalse(gesture.registered)
+        XCTAssertEqual(gesture.settingsFeedback, .note(gesture.status))
+        gesture.updateVisibleShelf(true); XCTAssertFalse(gesture.registered); XCTAssertEqual(gesture.settingsFeedback, .none)
         gesture.updateVisibleShelf(false); XCTAssertTrue(gesture.registered)
+        for mode in [ShelfDesktopMode.missionControl, .showDesktop, .unknown] {
+            desktop.mode = mode; desktop.changed?(); XCTAssertEqual(gesture.settingsFeedback, .none)
+        }
+        desktop.mode = .normal; desktop.changed?()
+        gesture.configure(settings: config, excludedApps: [], paused: true); XCTAssertEqual(gesture.settingsFeedback, .none)
+        gesture.configure(settings: config, excludedApps: [], paused: false)
+
+        var empty = config; empty.up = .none; empty.down = .none; empty.left = .none; empty.right = .none
+        gesture.configure(settings: empty, excludedApps: [])
+        XCTAssertEqual(gesture.settingsFeedback, .note(gesture.status))
+        gesture.configure(settings: config, excludedApps: [])
+
         system = ShelfGestureSystemSettings(occupiedSwipeFingers: [4]); gesture.refreshSystemSettings()
         XCTAssertTrue(gesture.systemConflict); XCTAssertFalse(gesture.registered)
+        let conflictStatus = gesture.status
+        XCTAssertEqual(gesture.settingsFeedback, .warning(conflictStatus))
+        gesture.updateVisibleShelf(true)
+        XCTAssertTrue(gesture.systemConflict); XCTAssertEqual(gesture.status, conflictStatus)
+        XCTAssertEqual(gesture.settingsFeedback, .warning(conflictStatus))
+        trusted = false; gesture.configure(settings: config, excludedApps: [])
+        XCTAssertTrue(gesture.awaitingPermission); XCTAssertEqual(gesture.settingsFeedback, .warning(gesture.status))
         gesture.stop()
 
-        var starts = 0
+        var starts = 0, allowMonitorStart = false
         let failing = WindowGlobalGesture(
             bus: bus, desktop: desktop, systemSettings: { ShelfGestureSystemSettings(occupiedSwipeFingers: []) },
-            permission: { true }, makeMonitor: { _ in FakeDeviceMonitor { starts += 1; return false } },
+            permission: { true }, makeMonitor: { _ in FakeDeviceMonitor { starts += 1; return allowMonitorStart } },
             rectangleInstalled: { false }, rectangleRunning: { false }, supportsMacOSTiling: true
         )
-        config.snapMode = .macOS; failing.configure(settings: config, excludedApps: [])
-        XCTAssertEqual(starts, 1); XCTAssertTrue(failing.captureFailed)
+        config.snapMode = .macOS; config.left = .leftHalf; failing.configure(settings: config, excludedApps: [])
+        let failureStatus = failing.status
+        XCTAssertEqual(starts, 1); XCTAssertTrue(failing.captureFailed && failing.needsRecovery)
+        XCTAssertEqual(failing.settingsFeedback, .warning(failureStatus))
+        // Monitor/capture failure survives App Panel open, repeated reconfigure, and intentional pauses.
+        failing.updateVisibleShelf(true)
+        XCTAssertTrue(failing.captureFailed && failing.needsRecovery)
+        XCTAssertEqual(failing.status, failureStatus); XCTAssertEqual(failing.settingsFeedback, .warning(failureStatus))
+        failing.configure(settings: config, excludedApps: [])
+        XCTAssertTrue(failing.captureFailed && failing.needsRecovery)
+        XCTAssertEqual(failing.settingsFeedback, .warning(failureStatus))
+        failing.configure(settings: config, excludedApps: [], paused: true)
+        XCTAssertTrue(failing.captureFailed); XCTAssertEqual(failing.status, failureStatus)
+        XCTAssertEqual(failing.settingsFeedback, .warning(failureStatus))
+        failing.configure(settings: config, excludedApps: [], paused: false)
+        XCTAssertTrue(failing.captureFailed && failing.needsRecovery)
+        XCTAssertEqual(failing.settingsFeedback, .warning(failureStatus))
+        desktop.mode = .missionControl; failing.updateVisibleShelf(false)
+        XCTAssertTrue(failing.captureFailed && failing.needsRecovery)
+        XCTAssertEqual(failing.status, failureStatus); XCTAssertEqual(failing.settingsFeedback, .warning(failureStatus))
+        // Returning to normal desktop retries once; successful capture clears the failure.
+        allowMonitorStart = true; desktop.mode = .normal; desktop.changed?()
+        XCTAssertEqual(starts, 2); XCTAssertTrue(failing.registered && !failing.captureFailed && !failing.needsRecovery)
+        XCTAssertEqual(failing.settingsFeedback, .note(failing.status))
+        failing.stop()
+
+        try withController { c in
+            let model = SettingsPanelModel(settings: c.settings, controller: c)
+            c.settings.shelfGestureEnabled = true; c.settings.windowGestureSettings = config
+            c.recordShortcut(true)
+            XCTAssertFalse(model.sidebarWarning(for: .gestures) || c.gestureNeedsRecovery || c.windowGestureNeedsRecovery)
+            c.recordShortcut(false)
+            c.suspendOpeningInputs(NSWorkspace.willSleepNotification)
+            XCTAssertFalse(model.sidebarWarning(for: .gestures) || c.gestureNeedsRecovery || c.windowGestureNeedsRecovery)
+            c.stopOpeningInputs()
+        }
     }
 
     @MainActor func testDesktopTransitionsSpaceRefreshAndRectangleGuard() throws {

@@ -1327,7 +1327,7 @@ final class WindowService {
     func recoverFirstFrames() {
         guard keepsFirstFrames, !underPressure else { return }
         for id in windowSizes.keys where !deferredFrames.contains(id) && firstFrames[id] == nil &&
-            pendingFrames[id] == nil && requests[Key(id:id,quality:.low,fullSize:false,size:nil)] == nil &&
+            pendingFrames[id] == nil && requests[Key(id:id,quality:.standard,fullSize:false,size:nil)] == nil &&
             requests[Key(id:id,quality:smallQuality,fullSize:false,size:nil)] == nil {
             pendingFrames[id] = .now
         }
@@ -1399,7 +1399,7 @@ final class WindowService {
                     self.trimCache()
                     await Task.yield()
                 } else {
-                    _ = await self.capture(id,fresh:true,quality:.low,demand:visible == nil ? .background : .switcherDelay)
+                    _ = await self.capture(id,fresh:true,quality:.standard,demand:visible == nil ? .background : .switcherDelay)
                 }
             }
             if !Task.isCancelled { self?.preparation = nil }
@@ -1537,10 +1537,10 @@ final class WindowService {
         !missingThumbnails.contains(id) || cachedThumbnail(id) != nil
     }
     func captureMissingThumbnail(_ id: WindowIdentity) async -> (image: NSImage?, needsUpgrade: Bool) {
-        let low = Key(id:id,quality:.low,fullSize:false,size:nil)
-        if let request = requests[low], request.preparing {
+        let standard = Key(id:id,quality:.standard,fullSize:false,size:nil)
+        if let request = requests[standard], request.preparing {
             if request.running {
-                return (await capture(id,quality:.low,demand:.visiblePrewarm),smallQuality != .low)
+                return (await capture(id,quality:.standard,demand:.visiblePrewarm),smallQuality != .standard)
             }
             // Replace unsubmitted work with a foreground request at the requested quality.
             retire(request)

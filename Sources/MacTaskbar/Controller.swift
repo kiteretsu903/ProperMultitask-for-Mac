@@ -865,7 +865,14 @@ import TaskbarCore
     var canRetryOpeningGesture: Bool { settings.shelfGestureEnabled && !openingInputsStopped && !openingInputSuspended && !shortcutRecording }
     func retryOpeningGesture() { guard canRetryOpeningGesture else { return }; globalGesture.stop(); configureOpeningShortcut() }
     var canRetryWindowGesture: Bool { settings.windowGestureSettings.enabled && !openingInputsStopped && !openingInputSuspended && !shortcutRecording }
-    func retryWindowGesture() { guard canRetryWindowGesture else { return }; windowGesture.stop(); configureWindowGestureInput() }
+    func retryWindowGesture() {
+        guard canRetryWindowGesture else { return }
+        if shelf.intent.wantsVisible {
+            shelf.dismiss(.settings)
+            return
+        }
+        configureWindowGestureInput()
+    }
     private func configureWindowGestureInput() {
         windowGesture.configure(
             settings: settings.windowGestureSettings,
@@ -4352,7 +4359,7 @@ import TaskbarCore
     var gestureNeedsRecovery: Bool {
         settings.shelfGestureEnabled && !globalGesture.registered &&
             (globalGesture.captureFailed || globalGesture.deviceCount > 0) && !openingInputsStopped &&
-            !openingInputSuspended && !shortcutRecording && globalGesture.status != L10n.tr("Paused")
+            !openingInputSuspended && !shortcutRecording && !globalGesture.paused
     }
     var windowGestureNeedsRecovery: Bool {
         windowGesture.needsRecovery && !openingInputsStopped && !openingInputSuspended && !shortcutRecording
@@ -4439,7 +4446,7 @@ import TaskbarCore
         case .inputRecovery:
             let retriedShortcut = canRetryShortcuts
             let retriedGesture = settings.shelfGestureEnabled && !globalGesture.registered && canRetryOpeningGesture
-            let retriedWindowGesture = canRetryWindowGesture && !windowGesture.registered
+            let retriedWindowGesture = canRetryWindowGesture && (windowGestureNeedsRecovery || windowGesture.captureFailed)
             if retriedShortcut { retryShortcuts() }
             if retriedGesture { retryOpeningGesture() }
             if retriedWindowGesture { retryWindowGesture() }

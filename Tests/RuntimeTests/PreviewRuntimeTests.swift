@@ -7,7 +7,7 @@ import XCTest
     @MainActor private final class Captures {
         var started: [WindowIdentity] = []
         var pending: [WindowIdentity: CheckedContinuation<NSImage?, Never>] = [:]
-        func capture(_ id: WindowIdentity, _ quality: PreviewCaptureQuality = .low) async -> NSImage? {
+        func capture(_ id: WindowIdentity, _ quality: PreviewCaptureQuality = .standard) async -> NSImage? {
             started.append(id)
             return await withCheckedContinuation { pending[id] = $0 }
         }
@@ -345,7 +345,7 @@ import XCTest
         let source = Captures()
         let service = SnapshotService(captureImage:{ id,quality in
             qualities.append(quality)
-            if quality == .low { return await source.capture(id,quality) }
+            if quality == .standard { return await source.capture(id,quality) }
             return image
         },permission:{ true })
         let controller = TaskbarController(stateDirectory:FileManager.default.temporaryDirectory.appendingPathComponent(suite),
@@ -367,11 +367,11 @@ import XCTest
         let panel = SwitcherPanel(session:session,screen:screen,controller:controller)
         defer { panel.dismiss() }
         await settle()
-        XCTAssertEqual(qualities,[.low])
+        XCTAssertEqual(qualities,[.standard])
         service.handleMemoryPressure(.warning)
         source.finish(window.identity,try solidImage())
         try await waitForCapture("dwell upgrade") { service.cached(window.identity) === image }
-        XCTAssertEqual(qualities,[.low,.high])
+        XCTAssertEqual(qualities,[.standard,.high])
         XCTAssertTrue(service.cached(window.identity) === image)
     }
 

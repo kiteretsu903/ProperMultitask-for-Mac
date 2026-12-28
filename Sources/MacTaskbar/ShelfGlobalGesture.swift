@@ -2,17 +2,37 @@ import AppKit
 import ApplicationServices
 import TaskbarCore
 
+enum GestureSettingsFeedback: Equatable {
+    case none
+    case note(String)
+    case warning(String)
+
+    func summary(enabled: Bool) -> String {
+        if case .warning(let message) = self { return message }
+        return enabled ? L10n.tr("Enabled") : L10n.tr("Off")
+    }
+
+    var isWarning: Bool {
+        if case .warning = self { return true }
+        return false
+    }
+}
+
 @MainActor final class ShelfGlobalGesture {
     let source: any ShelfTrackpadInputProviding
     private let eventTap: any ShelfGestureCapture
     private let desktop: any ShelfDesktopMonitoring
     var desktopMode: ShelfDesktopMode { desktop.mode }
-    var needsAttention: Bool { !registered || deviceCount == 0 || desktop.mode != .normal }
+    var settingsFeedback: GestureSettingsFeedback {
+        guard requested, !paused else { return .none }
+        if !registered { return .warning(status) }
+        return deviceCount == 0 ? .note(status) : .none
+    }
     private var monitor: (any ShelfGestureDeviceMonitor)?
     private let permission: () -> Bool
     private let makeMonitor: (@escaping () -> Void) -> any ShelfGestureDeviceMonitor
     private var requested = false
-    private var paused = false
+    private(set) var paused = false
     private var portalVisible = false
     private var gestureOpeningActive = false
     private let targetDisplayLock = NSLock()

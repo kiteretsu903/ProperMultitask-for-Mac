@@ -126,9 +126,11 @@ final class WindowAndDesktopModelTests: XCTestCase {
         let right = (DisplayGeometry(id: 2, frame: CGRect(x: 1440, y: 0, width: 2560, height: 1440)), "Studio")
         XCTAssertEqual(MacOSWindowMenuCatalog.targetDisplay(for: CGRect(x: 100, y: 100, width: 500, height: 400), displays: [right, left], step: 1)?.name, "Studio")
 
-        XCTAssertFalse(WindowGestureAppFilter.allowsGestures(bundleID: "com.adobe.illustrator", userExcluded: [], usingRectangle: false))
+        XCTAssertFalse(WindowGestureAppFilter.allowsGestures(bundleID: "com.example.Excluded", userExcluded: ["com.example.Excluded"], usingRectangle: false))
         XCTAssertTrue(WindowGestureAppFilter.allowsGestures(bundleID: "com.example.App", userExcluded: [], usingRectangle: false, rectangleDisabled: ["com.example.App"]))
         XCTAssertFalse(WindowGestureAppFilter.allowsGestures(bundleID: "com.example.App", userExcluded: [], usingRectangle: true, rectangleDisabled: ["com.example.App"]))
+        XCTAssertFalse(WindowGestureAppFilter.allowsGestures(bundleID: "com.example.Prefix.Sub", userExcluded: [], usingRectangle: true, rectangleFullIgnorePrefixes: ["com.example.Prefix"]))
+        XCTAssertEqual(WindowGestureAction.leftHalf.rectangleURLName, "left-half")
         XCTAssertTrue(WindowGestureAction.leftHalf.mayOverlapTaskbarWhenTiled && !WindowGestureAction.topHalf.mayOverlapTaskbarWhenTiled)
     }
 

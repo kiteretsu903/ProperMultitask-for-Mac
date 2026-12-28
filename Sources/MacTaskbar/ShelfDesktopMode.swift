@@ -249,8 +249,8 @@ private let shelfDesktopCallback: AXObserverCallback = { _, _, name, context in
 }
 
 /// Dock's undocumented AX Exposé notifications are supplemented by live
-/// SkyLight transform probing because
-/// macOS 27.3 can leave those AX notifications silent.
+/// SkyLight transform probing because macOS 27.3 can leave those AX
+/// notifications silent.
 @MainActor final class ShelfDesktopObserver: ShelfDesktopMonitoring {
     private(set) var mode: ShelfDesktopMode = .unknown
     var changed: (() -> Void)?
