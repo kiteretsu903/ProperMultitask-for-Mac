@@ -519,6 +519,7 @@ final class WindowService {
             self.contentAdmission.retain(Set(self.elements.keys))
             self.eligibilityHistory.retain(Set(self.elements.keys))
             let trackedIdentities = Set(self.elements.keys)
+            self.validityBackoff = self.validityBackoff.filter { trackedIdentities.contains($0.key) }
             self.axFilteredWindows = Self.retainAXFiltered(
                 self.axFilteredWindows,
                 scanned: scannedFiltered,
@@ -692,7 +693,6 @@ final class WindowService {
             let candidates = ids.filter { self.elements[$0] != nil }.sorted {
                 $0.pid == $1.pid ? $0.windowID < $1.windowID : $0.pid < $1.pid
             }
-            self.validityBackoff = self.validityBackoff.filter { ids.contains($0.key) }
             var checked = 0, visited = 0, invalid = Set<WindowIdentity>()
             while visited < candidates.count && checked < 8 {
                 if ProcessInfo.processInfo.systemUptime-started >= 0.012 { break }

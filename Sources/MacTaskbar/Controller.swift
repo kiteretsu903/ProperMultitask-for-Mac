@@ -2945,7 +2945,12 @@ import TaskbarCore
         // Probe only windows under the release, once the app has handled it.
         if event == .leftMouseUp {
             let location = CGPoint(x: point.x, y: DisplayState.primaryHeight - point.y)
-            let hits = windows.filter { !$0.minimized && !$0.appHidden && $0.frame.contains(location) }.map(\.identity)
+            let space = displays.first { $0.geometry.frame.contains(location) }.flatMap { activeSpace(for: $0) }
+            let hits = windows.filter { window in
+                guard !window.minimized, !window.appHidden, window.frame.contains(location) else { return false }
+                guard let space, !window.spaces.isEmpty else { return true }
+                return window.spaces.contains(space)
+            }.map(\.identity)
             if !hits.isEmpty {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
                     guard let self, !self.inventoryStopped, !self.systemAsleep, !self.settings.appPanelOnlyMode else { return }

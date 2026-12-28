@@ -173,19 +173,44 @@ final class AppPanelRuntimeTests: XCTestCase {
         let index = ApplicationIndex(directory: state, roots: [root])
         try fm.createDirectory(at: state, withIntermediateDirectories: true)
         try makeAppBundle(in: root, id: "test.old", name: "Old")
-        _ = try await index.completeScan()
+        _ = await index.scan()
 
         try fm.moveItem(at: state, to: offline)
         try makeAppBundle(in: root, id: "test.new", name: "New")
-        let live = try await index.completeScan()
+        let live = await index.scan().apps
         XCTAssertEqual(Set(live.map(\.id)), ["test.old", "test.new"])
         try fm.moveItem(at: offline, to: state)
         let current = await index.cached()
         XCTAssertEqual(current, live)
 
-        _ = try await index.completeScan()
+        _ = await index.scan()
         let restored = await ApplicationIndex(directory: state, roots: [root]).cached()
         XCTAssertEqual(restored, live)
+    }
+
+    func testLinkedUpgradeDoesNotConfirmRemovalWhileCopying() async throws {
+        let dir = tempDir(), fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let root = dir.appendingPathComponent("Applications")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let link = root.appendingPathComponent("Alias.app")
+        let old = try makeAppBundle(in: dir, id: "test.upgrade", name: "Old")
+        try fm.createSymbolicLink(at: link, withDestinationURL: old)
+        let index = ApplicationIndex(directory: dir, roots: [root])
+        let installed = await index.scan()
+        try fm.removeItem(at: link)
+        let new = dir.appendingPathComponent("Versions/2")
+        try fm.createDirectory(at: new, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: link, withDestinationURL: new)
+        let copying = await index.scan()
+        XCTAssertFalse(copying.complete)
+        XCTAssertEqual(copying.apps, installed.apps)
+        XCTAssertTrue(copying.linkedPaths.contains(try XCTUnwrap((new as NSURL).fileReferenceURL()?.path)))
+        let staged = try makeAppBundle(in: dir, id: "test.upgrade", name: "New")
+        try fm.moveItem(at: staged.appendingPathComponent("Contents"), to: new.appendingPathComponent("Contents"))
+        let finished = await index.scan()
+        XCTAssertTrue(finished.complete)
+        XCTAssertEqual(finished.apps.first?.name, "New")
     }
 
     @MainActor
@@ -225,6 +250,16 @@ final class AppPanelRuntimeTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: current, withDestinationURL: target)
         portal.toggle(at: .zero, on: try XCTUnwrap(NSScreen.main), style: .init())
         try await waitUntil("Switch version outside the watched roots") { portal.categoryApplications.map(\.id) == ["test.replacement"] }
+        portal.dismiss(.escape)
+        try await waitUntil("Close before reset") { !portal.occupied && portal.categoryControlsReady }
+        let custom = await portal.changeCategories(.grouping(.custom))
+        XCTAssertTrue(custom)
+        try FileManager.default.removeItem(at: current)
+        try FileManager.default.createSymbolicLink(at: current, withDestinationURL: external.appendingPathComponent("Old.app"))
+        let reset = await portal.changeCategories(.reset)
+        XCTAssertTrue(reset)
+        try makeAppBundle(in: external, id: "test.link", name: "Old", extraPlist: ["CFBundleName": "Updated"])
+        try await waitUntil("Watch the target discovered by reset") { portal.categoryApplications.first?.name == "Updated" }
         try await portal.stop()
     }
 

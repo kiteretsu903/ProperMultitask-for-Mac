@@ -778,13 +778,7 @@ private struct TrafficLightGlyph: View {
 
 @MainActor final class PreviewScrollView: NSScrollView {
     private let edgeMask = CAGradientLayer()
-    var horizontalScrollEnabled = false {
-        didSet {
-            hasHorizontalScroller = false
-            if horizontalScrollEnabled { hasVerticalScroller = false }
-            updateEdgeFades()
-        }
-    }
+    var horizontalScrollEnabled = false
     var maxScrollX: CGFloat {
         guard let doc = documentView else { return 0 }
         return max(0, doc.bounds.width - contentView.bounds.width)
@@ -860,7 +854,7 @@ private struct TrafficLightGlyph: View {
         }
     }
 
-    func updateEdgeFades() {
+    private func updateEdgeFades() {
         guard horizontalScrollEnabled, maxScrollX > 0.5, bounds.width > 1 else {
             layer?.mask = nil
             return
@@ -968,7 +962,6 @@ private struct TrafficLightGlyph: View {
         let isList = state.cards.first?.list != nil
         scrollView.horizontalScrollEnabled = !isList
         scrollView.hasVerticalScroller = isList && state.documentSize.height > viewportHeight + 0.5
-        scrollView.updateEdgeFades()
     }
     func reconcileHover() {
         let point = NSEvent.mouseLocation
@@ -978,11 +971,10 @@ private struct TrafficLightGlyph: View {
             if card.setCardHovered(hovered) { card.hoverChanged?(hovered) }
             card.setTrafficLightCapsuleHovered(overViewport && card.trafficLightCapsuleContains(screenPoint: point))
         }
-        onScrollReconcile?()
     }
     private func reconcileHoverOnScroll() {
-        scrollView.updateEdgeFades()
         reconcileHover()
+        onScrollReconcile?()
     }
     func update(frame:CGRect,style:TaskbarStyle,cards:[PreviewCard],documentSize:CGSize,
                 initialScrollX:CGFloat = 0,resetScroll:Bool = true) {

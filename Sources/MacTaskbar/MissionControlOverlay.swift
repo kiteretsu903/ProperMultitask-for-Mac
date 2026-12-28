@@ -108,13 +108,13 @@ struct MissionControlLayout {
         }
         monitor = Task(priority: .userInitiated) { [weak self] in
             var iterator = events.makeAsyncIterator()
+            var fastRetries = 0
             while !Task.isCancelled {
                 // Only act on a snapshot taken after mouse-up, never on a replacement tile.
                 guard let self else { return }
                 let clicks = self.releases
                 self.releases.removeAll()
-                let layout = await Self.thumbnailFrames(hosts: self.hosts, previous: self.targets,
-                                                        idle: self.wake == nil && self.tiles.isEmpty && self.tap == nil)
+                let layout = await Self.thumbnailFrames(hosts: self.hosts, previous: self.targets)
                 guard !Task.isCancelled else { return }
                 self.render(layout)
                 for click in clicks {
@@ -133,41 +133,34 @@ struct MissionControlLayout {
                         controller.scheduleRefresh(.init(.destroyed, pid: id.pid))
                     }
                 }
-                if layout?.live.isEmpty == true {
-                    if self.wake != nil { _ = await iterator.next() }
-                    continue
-                }
-                // A Space signal alone doesn't cover a thumbnail reflow.
                 if !self.releases.isEmpty { continue }
-                let interval = self.tiles.isEmpty ? 24 : 70
-                try? await Task.sleep(for: .milliseconds(interval), tolerance: .milliseconds(2))
-            }
-        }
-    }
-
-    // During desktop idle, only watch for changes to the top-level AX children.
-    // Recheck identifiers periodically in case a host reuses a child in place.
-    private nonisolated static func waitForChange(_ roots: [(AXUIElement, [AXUIElement])]) async {
-        for _ in 0..<10 {
-            try? await Task.sleep(for: .milliseconds(24), tolerance: .milliseconds(2))
-            guard !Task.isCancelled else { return }
-            for (root, children) in roots {
-                if children.isEmpty {
-                    var count = 0
-                    guard AXUIElementGetAttributeValueCount(root, kAXChildrenAttribute as CFString, &count) == .success,
-                          count == 0 else { return }
-                } else if AX.value(root, kAXChildrenAttribute) as? [AXUIElement] != children {
-                    return
+                let interval: Int
+                if layout?.live.isEmpty == true {
+                    fastRetries = 0
+                    if self.wake != nil {
+                        _ = await iterator.next()
+                        continue
+                    }
+                    interval = 240
+                } else if !self.tiles.isEmpty {
+                    // Space signals do not cover thumbnail reflow.
+                    fastRetries = 0
+                    interval = 70
+                } else if fastRetries < 10 {
+                    // Allow the Spaces strip and tiles to arrive during entry.
+                    fastRetries += 1
+                    interval = 24
+                } else {
+                    interval = 240
                 }
+                try? await Task.sleep(for: .milliseconds(interval), tolerance: .milliseconds(2))
             }
         }
     }
 
     // A failed AX read is not evidence of an exit. Keep a user-disabled tap
     // disabled until the host actually reports that Mission Control is gone.
-    private nonisolated static func thumbnailFrames(hosts: [pid_t], previous: [MissionControlTarget],
-                                                   idle: Bool) async -> MissionControlLayout? {
-        var roots: [(AXUIElement, [AXUIElement])] = []
+    private nonisolated static func thumbnailFrames(hosts: [pid_t], previous: [MissionControlTarget]) async -> MissionControlLayout? {
         var buttons: [AXUIElement] = []
         var confirmedExit = !hosts.isEmpty
         for pid in hosts {
@@ -177,7 +170,6 @@ struct MissionControlLayout {
                 confirmedExit = false
                 continue
             }
-            if idle { roots.append((root, children)) }
             for child in children {
                 AXUIElementSetMessagingTimeout(child, AX.earlyMessagingTimeout)
                 let (identifier, error) = AX.valueWithError(child, kAXIdentifierAttribute)
@@ -197,7 +189,6 @@ struct MissionControlLayout {
         var layout = MissionControlLayout()
         guard !buttons.isEmpty else {
             guard confirmedExit else { return nil }
-            if idle { await waitForChange(roots) }
             return layout
         }
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [NSDictionary] else { return nil }

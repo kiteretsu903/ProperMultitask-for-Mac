@@ -744,10 +744,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func finishDiscovery(_ scan: ApplicationIndex.Scan) {
         discovery = nil
-        scanNeedsRetry = !scan.complete
-        if scan.complete { startAppRootWatcher(scan) }
-        applyCatalogue(scan.apps,applyPreset: true,confirmed: scan.complete)
+        applyScan(scan)
         if scanAgain { scanAgain = false; requestScan() }
+    }
+    private func applyScan(_ scan: ApplicationIndex.Scan) {
+        scanNeedsRetry = !scan.complete
+        startAppRootWatcher(scan)
+        applyCatalogue(scan.apps,applyPreset: true,confirmed: scan.complete)
     }
     func applyCatalogue(_ incoming: [ShelfApplication], applyPreset: Bool = false, confirmed: Bool = false) {
         defer { if applyPreset || !incoming.isEmpty || gestureWarmupTarget != nil { scheduleHiddenPreparation() } }
@@ -955,12 +958,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             do {
                 var currentRecords = records
                 if case .reset = command {
-                    let fresh = try await index.completeScan()
+                    let scan = await index.scan()
                     guard intent.lifecycle == .running else { return false }
-                    // Keep the projection in step with the catalogue used by
-                    // the reset. Busy defers its publication until this saves.
-                    applyCatalogue(fresh,applyPreset:true,confirmed:true)
-                    currentRecords = ShelfLibrary.categoryApplications(fresh)
+                    applyScan(scan)
+                    guard scan.complete else {
+                        throw ShelfDataError.invalid(L10n.tr("The installed app scan did not finish. Try again when all app locations are available."))
+                    }
+                    currentRecords = ShelfLibrary.categoryApplications(scan.apps)
                 }
                 let result = try await categoryStore.update(command,apps:currentRecords,order:order,placement:placement)
                 lastPresentedReconcileError = nil
@@ -3874,9 +3878,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func startAppRootWatcher(_ scan: ApplicationIndex.Scan? = nil) {
         // WatchRoot also reports creation of a previously absent ~/Applications.
-        let paths = Set(index.watchedRoots.map(\.path)).union(scan?.linkedPaths ?? [])
+        var paths = Set(index.watchedRoots.map(\.path)).union(scan?.linkedPaths ?? [])
         if let stream = appRootStream {
-            if let current = FSEventStreamCopyPathsBeingWatched(stream) as? [String], Set(current) == paths { return }
+            if let current = FSEventStreamCopyPathsBeingWatched(stream) as? [String] {
+                // Watch a replacement finish copying without losing unscanned targets.
+                if scan?.complete == false { paths.formUnion(current) }
+                if Set(current) == paths { return }
+            }
             stopAppRootWatcher()
         }
         guard !paths.isEmpty else { return }

@@ -24,12 +24,8 @@ public struct PreviewLayout {
     }
     public let imageHeight: Double
     public let frames: [CGRect]
-    public let rowCount: Int
     public let documentSize: CGSize
     public let size: CGSize
-    public var overflowsHorizontally: Bool {
-        documentSize.width > size.width - 2 * Self.chromeInset + 0.5
-    }
 
     public init(windowSizes: [CGSize], height: Double, availableWidth: Double, availableHeight: Double) {
         let outerInset = 2 * (Self.chromeInset + Self.documentInset)
@@ -43,12 +39,7 @@ public struct PreviewLayout {
         func cardWidth(ratio: Double, at imageHeight: Double) -> Double {
             min(maxRowWidth, max(Self.minimumCardWidth, (imageHeight * ratio).rounded() + 2 * Self.cardInset))
         }
-        func rowWidth(_ widths: ArraySlice<Double>) -> Double {
-            guard !widths.isEmpty else { return 0 }
-            return widths.reduce(0, +) + Double(widths.count - 1) * Self.cardSpacing
-        }
         func singleRowWidth(at imageHeight: Double) -> Double {
-            guard !ratios.isEmpty else { return 0 }
             let sum = ratios.reduce(0.0) { $0 + cardWidth(ratio: $1, at: imageHeight) }
             return sum + Double(ratios.count - 1) * Self.cardSpacing
         }
@@ -81,24 +72,18 @@ public struct PreviewLayout {
             let widthsAtFloor = ratios.map { cardWidth(ratio: $0, at: floorHeight) }
             let twoRowOuterHeight = 2 * (floorHeight + 56 + Self.cardSpacing) + 2 * Self.chromeInset
             if widthsAtFloor.count > 1 && twoRowOuterHeight <= availableHeight {
+                // The sum of both row widths is fixed. Prefer the wider top row on a tie.
+                let total = widthsAtFloor.reduce(0, +) + Double(widthsAtFloor.count - 2) * Self.cardSpacing
+                var top = 0.0
                 var bestSplit = 1
-                var bestMax = Double.infinity
                 var bestDiff = Double.infinity
-                var bestTopGeqBottom = false
                 for split in 1..<widthsAtFloor.count {
-                    let top = rowWidth(widthsAtFloor[..<split])
-                    let bottom = rowWidth(widthsAtFloor[split...])
-                    let candidateMax = max(top, bottom)
-                    let candidateDiff = abs(top - bottom)
-                    let topGeqBottom = top >= bottom
-                    if candidateMax < bestMax - 0.5 ||
-                        (abs(candidateMax - bestMax) <= 0.5 && (candidateDiff < bestDiff - 0.5 ||
-                            (abs(candidateDiff - bestDiff) <= 0.5 && topGeqBottom && !bestTopGeqBottom))) {
-                        bestSplit = split
-                        bestMax = candidateMax
-                        bestDiff = candidateDiff
-                        bestTopGeqBottom = topGeqBottom
-                    }
+                    top += widthsAtFloor[split - 1]
+                    let diff = abs(2 * top - total)
+                    if diff > bestDiff + 0.5 { break }
+                    bestSplit = split
+                    bestDiff = diff
+                    top += Self.cardSpacing
                 }
                 rowWidths = [Array(widthsAtFloor[..<bestSplit]), Array(widthsAtFloor[bestSplit...])]
             } else {
@@ -107,7 +92,6 @@ public struct PreviewLayout {
         }
 
         imageHeight = resolvedHeight
-        rowCount = rowWidths.count
         let cardHeight = resolvedHeight + 56
         let contentHeight = rowWidths.isEmpty ? 2 * Self.documentInset : Double(rowWidths.count) * (cardHeight + Self.cardSpacing)
         var builtFrames: [CGRect] = []

@@ -223,14 +223,11 @@ final class TaskbarCoreTests: XCTestCase {
         // Fits at configured max height in a single row.
         let spacious = PreviewLayout(windowSizes: [wide, wide], height: 240, availableWidth: 1400, availableHeight: 800)
         XCTAssertEqual(spacious.imageHeight, 240)
-        XCTAssertEqual(spacious.rowCount, 1)
-        XCTAssertFalse(spacious.overflowsHorizontally)
         XCTAssertEqual(spacious.initialScrollX(focusedIndex: 1), 0)
 
         // Shrinks uniformly preserving aspect ratios and minimumCardWidth before wrapping.
         let shrunk = PreviewLayout(windowSizes: [wide, wide, wide, wide, tall], height: 240, availableWidth: 1100, availableHeight: 800)
-        XCTAssertEqual(shrunk.rowCount, 1)
-        XCTAssertFalse(shrunk.overflowsHorizontally)
+        XCTAssertEqual(shrunk.initialScrollX(focusedIndex: 4), 0)
         XCTAssertLessThan(shrunk.imageHeight, 240)
         XCTAssertGreaterThanOrEqual(shrunk.imageHeight, PreviewLayout.automaticMinimumHeight)
         XCTAssertEqual(shrunk.frames.last?.width, CGFloat(PreviewLayout.minimumCardWidth))
@@ -239,8 +236,7 @@ final class TaskbarCoreTests: XCTestCase {
         let mixed = [CGSize(width: 2400, height: 1000), tall, tall, tall, tall]
         let twoRows = PreviewLayout(windowSizes: mixed, height: 240, availableWidth: 800, availableHeight: 800)
         XCTAssertEqual(twoRows.imageHeight, PreviewLayout.automaticMinimumHeight)
-        XCTAssertEqual(twoRows.rowCount, 2)
-        XCTAssertFalse(twoRows.overflowsHorizontally)
+        XCTAssertEqual(twoRows.initialScrollX(focusedIndex: 4), 0)
         let topY = twoRows.frames[0].minY
         let topRow = twoRows.frames.filter { $0.minY == topY }
         let bottomRow = twoRows.frames.filter { $0.minY != topY }
@@ -253,8 +249,7 @@ final class TaskbarCoreTests: XCTestCase {
         let fourteenWide = Array(repeating: wide, count: 14)
         let twoRowOverflow = PreviewLayout(windowSizes: fourteenWide, height: 240, availableWidth: 900, availableHeight: 800)
         XCTAssertEqual(twoRowOverflow.imageHeight, PreviewLayout.automaticMinimumHeight)
-        XCTAssertEqual(twoRowOverflow.rowCount, 2)
-        XCTAssertTrue(twoRowOverflow.overflowsHorizontally)
+        XCTAssertEqual(Set(twoRowOverflow.frames.map(\.minY)).count, 2)
         XCTAssertEqual(twoRowOverflow.size.width, 900)
         XCTAssertGreaterThan(twoRowOverflow.documentSize.width, twoRowOverflow.size.width)
         XCTAssertEqual(twoRowOverflow.initialScrollX(focusedIndex: nil), 0)
@@ -262,8 +257,8 @@ final class TaskbarCoreTests: XCTestCase {
 
         // Two-row wrap is suppressed when two rows at 100pt do not vertically fit.
         let shortScreen = PreviewLayout(windowSizes: fourteenWide, height: 240, availableWidth: 900, availableHeight: 300)
-        XCTAssertEqual(shortScreen.rowCount, 1)
+        XCTAssertEqual(Set(shortScreen.frames.map(\.minY)).count, 1)
         XCTAssertEqual(shortScreen.imageHeight, PreviewLayout.automaticMinimumHeight)
-        XCTAssertTrue(shortScreen.overflowsHorizontally)
+        XCTAssertGreaterThan(shortScreen.initialScrollX(focusedIndex: 12), 0)
     }
 }

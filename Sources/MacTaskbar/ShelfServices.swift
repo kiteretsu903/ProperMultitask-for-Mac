@@ -39,7 +39,7 @@ actor ApplicationIndex {
     private let cache: URL
     private let scanRoots: [URL]?
     private var bundleCache: [URL: CachedBundle] = [:]
-    private var linkTargets: [URL: String] = [:]
+    private var linkTargets: [URL: URL] = [:]
     private var cachedLanguages: [String] = []
     nonisolated var watchedRoots: [URL] {
         scanRoots ?? [URL(fileURLWithPath: "/Applications"), URL(fileURLWithPath: "/System/Applications"),
@@ -55,17 +55,10 @@ actor ApplicationIndex {
            saved.allSatisfy({ !$0.id.isEmpty && $0.url.isFileURL }) { last = saved }
         return last
     }
-    func completeScan() throws -> [ShelfApplication] {
-        let result = scan()
-        guard result.complete else {
-            throw ShelfDataError.invalid(L10n.tr("The installed app scan did not finish. Try again when all app locations are available."))
-        }
-        return result.apps
-    }
     func linkedAppMoved() -> Bool {
         // FSEvents follows the final bundle. A version manager can instead
         // retarget an intermediate link without touching that bundle.
-        linkTargets.contains { link, path in link.resolvingSymlinksInPath().standardizedFileURL.path != path }
+        linkTargets.contains { link, target in link.resolvingSymlinksInPath().standardizedFileURL != target }
     }
     func scan() -> Scan {
         var scan = Scan(apps: last)
@@ -80,7 +73,8 @@ actor ApplicationIndex {
         }
         var candidates: [String:[(String,URL,String,[String],String?,ShelfRemovalKind)]] = [:]
         var seenBundleURLs = Set<URL>()
-        var targets: [URL: String] = [:]
+        var targets: [URL: URL] = [:]
+        let knownBundles = Set(last.flatMap { [$0.url] + $0.alternatives })
         var failed = false
         for root in roots where fm.fileExists(atPath: root.path) {
             guard let iterator = fm.enumerator(at: root,includingPropertiesForKeys: [.isSymbolicLinkKey,.contentModificationDateKey],options: [.skipsHiddenFiles],errorHandler: { _,_ in failed = true; return true }) else { failed = true; continue }
@@ -90,7 +84,7 @@ actor ApplicationIndex {
                     iterator.skipDescendants()
                     guard let linked = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink else { failed = true; continue }
                     let canonical = url.resolvingSymlinksInPath().standardizedFileURL
-                    if linked { targets[url] = canonical.path }
+                    if linked { targets[url] = canonical }
                     if linked, canonical.path == url.path {
                         // The target is absent during replacement. Watch its exact
                         // location so a later install is visible without a reopen.
@@ -108,14 +102,14 @@ actor ApplicationIndex {
                     let payload = fm.fileExists(atPath:wrapped.path) ? wrapped.resolvingSymlinksInPath() : canonical
                     let contents = payload.appendingPathComponent("Contents")
                     let structured = fm.fileExists(atPath:contents.path)
-                    let known = last.contains { $0.url == canonical || $0.alternatives.contains(canonical) }
+                    // A versioned link may already point at a partially copied replacement.
+                    let known = knownBundles.contains(canonical) || (linked && linkTargets[url].map(knownBundles.contains) == true)
                     let metadataRoot = structured ? contents : payload
                     let platformInfo = metadataRoot.appendingPathComponent("Info-macos.plist")
                     let infoURL = fm.fileExists(atPath:platformInfo.path) ? platformInfo : metadataRoot.appendingPathComponent("Info.plist")
-                    if linked, canonical.pathExtension.lowercased() == "app" || fm.fileExists(atPath: infoURL.path) {
+                    if linked, known || canonical.pathExtension.lowercased() == "app" || fm.fileExists(atPath: infoURL.path) {
                         // Use the physical bundle path even when the copy is still in progress.
-                        guard let path = (canonical as NSURL).fileReferenceURL()?.path else { failed = true; continue }
-                        scan.linkedPaths.insert(path)
+                        scan.linkedPaths.insert((canonical as NSURL).fileReferenceURL()?.path ?? canonical.path)
                     }
                     let modified = (try? (linked ? canonical : url).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
                     let infoModified = (try? infoURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
