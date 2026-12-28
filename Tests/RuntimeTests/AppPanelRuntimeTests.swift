@@ -41,7 +41,7 @@ final class AppPanelRuntimeTests: XCTestCase {
         _ = try makeAppBundle(in: root, id: "test.app.c", name: "Gamma")
 
         var home = ShelfArrangement(root: ["test.app.b", "test.app.a", "test.app.c"]); home.applePresetApplied = true
-        let layoutURL = dir.appendingPathComponent("launcher-layout.json")
+        let layoutURL = dir.appendingPathComponent("shelf-layout.json")
         let homeBytes = try JSONEncoder().encode(home); try homeBytes.write(to: layoutURL)
 
         let portal = ShelfPortal(directory: dir, catalogueProvider: ApplicationIndex(directory: dir, roots: [root]))
@@ -113,7 +113,7 @@ final class AppPanelRuntimeTests: XCTestCase {
 
         let ids = (0..<8).map { "app:\($0)" }
         var tree = ShelfArrangement(root: ids); tree.applePresetApplied = true
-        let layoutURL = dir.appendingPathComponent("launcher-layout.json")
+        let layoutURL = dir.appendingPathComponent("shelf-layout.json")
         try JSONEncoder().encode(tree).write(to: layoutURL)
         let apps = ids.map { ShelfApplication(id: $0, name: $0, url: dir.appendingPathComponent($0 + ".app"), alternatives: [], revision: "1", keys: [], category: "public.app-category.utilities") }
         try JSONEncoder().encode(apps).write(to: dir.appendingPathComponent("shelf-catalogue.json"))
@@ -291,7 +291,7 @@ final class AppPanelRuntimeTests: XCTestCase {
         XCTAssertEqual(reloadedCat.state, assigned.state)
 
         // Failed save reports error on stop, retains unsaved layout across restart, and retries; failed scan preserves missing entries.
-        let layoutURL = dir.appendingPathComponent("launcher-layout.json")
+        let layoutURL = dir.appendingPathComponent("shelf-layout.json")
         var layout = ShelfArrangement(root: ["a", "b"]); layout.applePresetApplied = true
         try JSONEncoder().encode(layout).write(to: layoutURL)
         final class Fault: @unchecked Sendable {
@@ -364,5 +364,72 @@ final class AppPanelRuntimeTests: XCTestCase {
         try proposal.renameGroup(ShelfModernCategory.system.groupID, to: "Core System", installed: records)
         XCTAssertEqual(proposal.groupName(for: ShelfModernCategory.system.groupID), "Core System")
         XCTAssertThrowsError(try proposal.renameGroup(ShelfCategoryLayout.otherID, to: "Misc", installed: records))
+    }
+
+    @MainActor
+    func testFreshOpeningSearchFocusAndNormalHeaderCapsuleGeometry() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let dir = tempDir("focus-geom-rt-"); defer { try? FileManager.default.removeItem(at: dir) }
+        let root = dir.appendingPathComponent("Apps")
+        _ = try makeAppBundle(in: root, id: "test.app.a", name: "Alpha")
+        _ = try makeAppBundle(in: root, id: "test.app.b", name: "Beta")
+
+        let portal = ShelfPortal(directory: dir, catalogueProvider: ApplicationIndex(directory: dir, roots: [root]))
+        portal.configure(.init(), alignment: .center, animation: .scale)
+        portal.start(); try await waitUntil("Catalogue load") { portal.categoryControlsReady }
+
+        let anchor = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 5, width: 36, height: 32)
+        portal.toggleFromShortcut(at: anchor, on: screen, style: .init())
+        try await waitUntil("Shortcut open") { !portal.presentationAnimating && portal.canvas?.search.activeEditor != nil }
+        let canvas = try XCTUnwrap(portal.canvas)
+
+        // Normal mode picker uses the same capsule segment geometry as Liquid Glass.
+        let picker = canvas.modePicker
+        picker.controlStyle = .normal; picker.layoutSubtreeIfNeeded()
+        let normalFrames = ShelfBrowseMode.allCases.map { picker.frame(for: $0) }
+        XCTAssertEqual(picker.trackOptics.faceFrame, picker.bounds)
+        XCTAssertEqual(picker.selectionOptics.faceFrame, picker.frame(for: picker.mode))
+        picker.controlStyle = .glass; picker.layoutSubtreeIfNeeded()
+        XCTAssertEqual(ShelfBrowseMode.allCases.map { picker.frame(for: $0) }, normalFrames)
+        picker.controlStyle = .normal; picker.layoutSubtreeIfNeeded()
+
+        // Shortcut opening focuses search with hidden caret and accepts immediate typing + IME.
+        let shortcutEditor = try XCTUnwrap(canvas.search.activeEditor)
+        XCTAssertEqual(shortcutEditor.insertionPointColor, .clear)
+        shortcutEditor.insertText("Al", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await waitUntil("Typing reveals caret") { shortcutEditor.insertionPointColor == .labelColor && portal.intent.query == "Al" }
+        shortcutEditor.setMarkedText("p", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 2, length: 0))
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(canvas.composing); XCTAssertEqual(portal.intent.query, "Al")
+        shortcutEditor.unmarkText()
+
+        portal.dismiss(.escape)
+        try await waitUntil("Dismiss before pinch") { !portal.occupied && !portal.presentationAnimating }
+
+        // Fresh pinch opening on the reused panel resets to hidden caret while allowing typing.
+        func pose(_ token: UInt, _ dir: ShelfPinchDirection, _ amount: Double, _ phase: ShelfPinchSnapshot.Phase = .tracking, velocity: Double = 0) {
+            portal.trackGesture(.init(token: token, direction: dir, ownsGesture: true, amount: amount, velocity: velocity, phase: phase), at: anchor, on: screen, style: .init())
+        }
+        pose(1, .inward, 0.48); pose(1, .inward, 0.48, .ended, velocity: 2.4)
+        try await waitUntil("Pinch open") { portal.intent.wantsVisible && !portal.presentationAnimating && canvas.search.activeEditor != nil }
+        let pinchEditor = try XCTUnwrap(canvas.search.activeEditor)
+        XCTAssertEqual(pinchEditor.insertionPointColor, .clear)
+
+        // Cmd-F / explicit focus reveals caret; cancelled outward pinch preserves active editing.
+        canvas.focusSearch()
+        try await waitUntil("Explicit focus reveals caret") { pinchEditor.insertionPointColor == .labelColor }
+        pinchEditor.insertText("Beta", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await waitUntil("Pinch query") { portal.intent.query == "Beta" }
+        let caretRange = NSRange(location: 2, length: 0)
+        pinchEditor.setSelectedRange(caretRange)
+
+        pose(2, .outward, 0.18); pose(2, .outward, 0.10, .ended)
+        try await waitUntil("Cancelled outward pinch settle") { portal.intent.wantsVisible && !portal.presentationAnimating }
+        let retainedEditor = try XCTUnwrap(canvas.search.activeEditor)
+        XCTAssertEqual(retainedEditor.string, "Beta")
+        XCTAssertEqual(retainedEditor.selectedRange(), caretRange)
+        XCTAssertEqual(retainedEditor.insertionPointColor, .labelColor)
+        try await portal.stop()
     }
 }

@@ -323,12 +323,13 @@ struct PreviewCardGeometry: Equatable {
     var interactive = false
     var brightenedLightSurface = true
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var opaque
     var body: some View {
         let shape = RoundedRectangle(cornerRadius:radius,style:.continuous)
         Group {
             if style.usesLiquidGlass, #available(macOS 26,*) {
                 Color.clear.glassEffect(interactive ? .regular.interactive() : .regular,in:shape)
-            } else if interactive {
+            } else if interactive && opaque {
                 shape.fill(Color(nsColor:.controlBackgroundColor))
             } else {
                 NormalPanelFill(shape:shape,brightenLight:brightenedLightSurface)

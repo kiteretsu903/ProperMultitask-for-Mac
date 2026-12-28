@@ -80,7 +80,7 @@ import TaskbarCore
         .padding(.leading,16).padding(.trailing,state.text.isEmpty ? 16 : 6).frame(maxWidth:.infinity,maxHeight:.infinity)
         .background {
             if state.controlStyle == .normal && focused && state.revealsCaret {
-                let shape = RoundedRectangle(cornerRadius:ShelfHeaderGeometry.controlRadius,style:.continuous)
+                let shape = Capsule()
                 Group {
                     if contrast == .increased {
                         shape.stroke(Color.primary,lineWidth:2)
@@ -130,7 +130,7 @@ import TaskbarCore
         }
     }
     private var cornerRadius: CGFloat {
-        controlStyle == .normal ? ShelfHeaderGeometry.controlRadius : bounds.height/2
+        min(bounds.width,bounds.height)/2
     }
     private(set) var motionSuppressed = false
     var changed: ((String) -> Void)?
@@ -384,9 +384,7 @@ import TaskbarCore
     override func layout() { super.layout(); updateGeometry() }
     private func updateGeometry() {
         foreground.frame = bounds
-        let outline = controlStyle == .normal
-            ? RoundedRectangle(cornerRadius:cornerRadius,style:.continuous).path(in:bounds).cgPath
-            : CGPath(roundedRect:bounds,cornerWidth:cornerRadius,cornerHeight:cornerRadius,transform:nil)
+        let outline = CGPath(roundedRect:bounds,cornerWidth:cornerRadius,cornerHeight:cornerRadius,transform:nil)
         optics.present(outline,style:controlStyle)
         refreshHoverAppearance()
         window?.invalidateCursorRects(for:self)

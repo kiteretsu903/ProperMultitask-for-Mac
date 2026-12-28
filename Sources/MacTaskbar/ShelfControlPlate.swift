@@ -5,12 +5,6 @@ enum ShelfControlStyle {
     // The SDR foreground captured during Glass departure keeps the Glass capsule outlines.
     case normal, glass, calibratedGlass, glassSnapshot
     var usesGlass: Bool { self == .glass || self == .calibratedGlass }
-
-    func hitShape(normalRadius: CGFloat) -> AnyShape {
-        self == .normal
-            ? AnyShape(RoundedRectangle(cornerRadius:normalRadius,style:.continuous))
-            : AnyShape(Capsule())
-    }
 }
 
 enum ShelfControlPlateRole { case track, selection, button }

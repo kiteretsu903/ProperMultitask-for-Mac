@@ -591,7 +591,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         self.directory = directory; browsePreferences = ShelfBrowsePreferences.load(from:directory.appendingPathComponent("shelf-browse.json")); artwork = artworkProvider ?? ArtworkQueue(directory: directory.appendingPathComponent("shelf-icons-v1"))
         categoryStore = categoryStorage ?? ShelfCategoryStore(url:directory.appendingPathComponent("category-groups.json"))
         index = catalogueProvider ?? ApplicationIndex(directory: directory)
-        writer = storage ?? ShelfSnapshotWriter(url: directory.appendingPathComponent("launcher-layout.json"))
+        writer = storage ?? ShelfSnapshotWriter(url: directory.appendingPathComponent("shelf-layout.json"))
     }
     deinit { memoryPressure?.cancel(); idleReclaimWork?.cancel(); usageSeedTask?.cancel() }
     var occupied: Bool { presence.occupiesTaskbar }
@@ -1500,6 +1500,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func finishGesture(wantsVisible:Bool, token:UInt, allowOpeningFocus: Bool = true) {
         guard let session = gestureSession, session.token == token else { return }
         let focusOpening = allowOpeningFocus && session.needsOpeningFocus
+        let hadEarlyOpeningFocus = gestureHasEarlyFocus
         traceCallback("gestureFinishBeforeNativeRest",details:["token":token,"visible":wantsVisible,
             "q":session.progress,"requested":session.playback.requestedProgress,"alpha":session.playback.visibility])
         gesturePulse?.invalidate(); gesturePulse=nil
@@ -1511,7 +1512,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             revealProgress=1; settleReveal(); revealHost?.setHeaderVisible(true)
             _=intent.presented(epoch:intent.presentationEpoch)
             if focusOpening { panel?.makeKey() }
-            if panel?.isKeyWindow == true { canvas?.focusSearch() }
+            if panel?.isKeyWindow == true, let canvas,
+               focusOpening || hadEarlyOpeningFocus || (!canvas.keyboardFocusVisible && canvas.search.activeEditor == nil) {
+                canvas.focusSearch(explicit:false)
+            }
             flushDeferredPresentation()
         } else {
             rememberBrowsePosition()
@@ -1540,7 +1544,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         toggle(at:anchor,on:display,style:style,preserveBrowsePosition:true)
         if intent.wantsVisible {
             pendingRevealFocus = false
-            canvas?.focusSearch()
+            canvas?.focusSearch(explicit:false)
         }
     }
     func toggle(at anchor: NSRect, on display: NSScreen, style: TaskbarStyle, preserveBrowsePosition: Bool = false) {

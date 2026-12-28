@@ -95,7 +95,7 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
         let label = ShelfHeaderActionGlyph(content:value.content,style:value.style)
             .foregroundStyle(.primary)
             .frame(width:value.size.width,height:value.size.height)
-            .contentShape(value.style.hitShape(normalRadius:ShelfHeaderGeometry.controlRadius))
+            .contentShape(Capsule())
         let control = Group {
             if let menu = state.menu {
                 Menu {
@@ -137,7 +137,7 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
                 }
             } else {
                 control.background {
-                    let plate = RoundedRectangle(cornerRadius:ShelfHeaderGeometry.controlRadius,style:.continuous)
+                    let plate = Capsule()
                     let ink = dark ? Color.white : Color.black
                     plate.fill(opaque ? Color(nsColor:.controlBackgroundColor) : Color.black.opacity(dark ? 0.20 : 0.055))
                         .overlay(plate.stroke(contrast == .increased ? Color.primary.opacity(0.6) : (opaque ? Color(nsColor:.separatorColor) : ink.opacity(0.14)),
@@ -148,7 +148,7 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
         }
         .overlay {
             if focused && value.style == .normal {
-                RoundedRectangle(cornerRadius:ShelfHeaderGeometry.controlRadius,style:.continuous)
+                Capsule()
                     .strokeBorder(Color(nsColor:.keyboardFocusIndicatorColor),lineWidth:2)
                     .allowsHitTesting(false)
             } else if focused {
@@ -296,7 +296,7 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
             .withAlphaComponent(showPress ? (dark ? 0.18 : 0.11) : (dark ? 0.11 : 0.065)).cgColor
         CATransaction.begin(); CATransaction.setDisableActions(true)
         hoverLayer.frame = bounds
-        hoverLayer.cornerRadius = controlStyle == .normal ? ShelfHeaderGeometry.controlRadius : bounds.height/2
+        hoverLayer.cornerRadius = min(bounds.width,bounds.height)/2
         hoverLayer.backgroundColor = color
         CATransaction.commit()
         ShelfHeaderHover.setOpacity((showPress || showHover) ? 1 : 0,on:hoverLayer,animated:animated)
