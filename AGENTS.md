@@ -14,12 +14,14 @@ ProperTaskbar is unreleased. Never add or retain compatibility layers: replace o
 ## Simplicity and boundaries
 
 - Validate once at trust boundaries (disk/`UserDefaults` decoding, live AppKit/AX/WindowServer/SkyLight/ScreenCapture state, external app bundles/paths, and public `TaskbarCore` APIs); distinguish missing files (`CocoaError.fileReadNoSuchFile`) from corrupt/IO errors instead of swallowing failures with `try?`.
-- Avoid defensive internal theater: use non-optional or `unowned` references when ownership is guaranteed (not `weak var x: T? = nil` + `x?.y ?? fallback`), and do not duplicate `Settings` clamps/normalization, redundant `refresh()` calls, impossible-state fallbacks, or unreachable error cases.
+- Use non-optional or `unowned` references when ownership is guaranteed. Avoid duplicate `Settings` clamps/normalization, redundant `refresh()` calls, and unreachable fallbacks or errors.
 - Avoid speculative seams: do not add injectable clock/pointer/service closures (e.g. `() -> TimeInterval` or `() -> NSPoint`), optional DI `init` parameters, unused default arguments, single-conformer protocols, or helpers without an active production or existing-test caller.
-- Keep normal runs free of unrequested machinery: no always-on tracing, unconditional `status.json` writes, per-launch backup files, or diagnostic paths outside explicit opt-in flags (`--status-file`, `--refresh-trace`).
+- No per-launch backups. Require explicit opt-in for tracing, `status.json` writes and diagnostics (`--status-file`, `--refresh-trace`).
+- Prefer events and one-shot deadlines. Poll only when events cannot reliably confirm state or completion. Limit scope and duration.
 
 ## Animation, testing, and review
 
+- Measure representative workloads before and after optimization. Verify responsiveness, correctness and missed-event recovery in real workflows.
 - Use Core Animation first for animation work; validate layer effects and keep content geometry fixed during playback.
 - Keep tests as lean, broad regressions through the production setup without restating constants/styling or adding test-only accessors to `Sources/`. Retire superseded tests when behavior changes; compiling, mirroring implementation, or preserving test count is no reason to keep one.
 - For substantive product-code changes (WindowServer/Spaces/AX, persistence, Shelf gesture/motion, or multi-file refactors), implementing agents must run a fresh read-only P0-P3 diff review (skip if already reviewing): use `codex-reviewer` Track 1 (`gpt-6.3-astra`, `xhigh`, no `--prompt`/`--adversarial`) if installed; inside Codex, spawn an unforked read-only subagent (`gpt-6.3-astra`, `xhigh` when supported) without calling `codex` CLI. Auto-fix only verified P0/P1 bugs/regressions, cap at 2 rounds (re-check only after P0/P1 fixes), and report P2/P3 without looping. Note what you ran and skipped.
