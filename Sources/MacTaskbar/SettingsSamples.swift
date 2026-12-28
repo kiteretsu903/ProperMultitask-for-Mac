@@ -219,7 +219,7 @@ private struct BarButtonSample: View {
         let value = TaskbarControlPresentation(geometry: geometry, style: style, icon: icon, template: !appIcon,
             text: title, count: count, showsSingleCount: launcher, notificationBadge: nil,
             label: title, identifier: identifier, enabled: true, selected: selected, launcher: launcher,
-            showsRunningIndicator: false, pressed: false, hovered: false)
+            showsRunningIndicator: false, pressed: false, hovered: false, countHovered: false)
         TaskbarControlContent(value: value)
             .background {
                 if !geometry.isStandaloneIcon && !value.isOrb { TaskbarControlPlate(value: value) }

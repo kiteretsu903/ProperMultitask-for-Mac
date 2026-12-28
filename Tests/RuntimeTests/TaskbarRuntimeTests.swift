@@ -190,11 +190,17 @@ import XCTest
                     style:style, text:"", count:count, notificationBadge:text, compact:true,
                     launcher:false, appIcon:true, displayScale:2)
                 XCTAssertFalse(layout.badge.isEmpty)
-                XCTAssertEqual(layout.badge.size, layout.notificationBadge.size)
+                let notificationOnly = TaskbarControlGeometry(size:layout.size, style:style, text:"", count:1,
+                    notificationBadge:text, compact:true, launcher:false, appIcon:true, displayScale:2)
+                XCTAssertEqual(layout.notificationBadge, notificationOnly.notificationBadge)
+                XCTAssertLessThan(layout.badge.width, layout.notificationBadge.width)
                 XCTAssertEqual(layout.badge.midY, layout.notificationBadge.midY)
                 XCTAssertLessThan(layout.badge.maxX, layout.notificationBadge.minX)
-                if count < 10 { XCTAssertEqual(layout.badge.width, layout.badge.height) }
-                else { XCTAssertGreaterThan(layout.badge.width, layout.badge.height) }
+                let utilityWidth = TaskButton.utilityCapsuleWidth(count:count, showsCount:true, style:style)
+                let utility = TaskbarControlGeometry(size:CGSize(width:utilityWidth, height:style.metrics.controlHeight),
+                    style:style, text:"", count:count, compact:true, launcher:true, appIcon:false, displayScale:2)
+                XCTAssertEqual(utility.badge.width, layout.badge.width)
+                XCTAssertLessThan(utility.icon.maxX, utility.badge.minX)
             }
         }
     }
