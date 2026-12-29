@@ -193,7 +193,16 @@ final class WindowAndDesktopModelTests: XCTestCase {
         let outPose = ShelfBrowseMotion.pose(progress: 0.5, incoming: false, reduced: false)
         let inPose = ShelfBrowseMotion.pose(progress: 0.5, incoming: true, reduced: false)
         XCTAssertEqual(outPose.x - inPose.x, 1, accuracy: 1e-9)
-        XCTAssertEqual(ShelfBrowseMotion.pose(progress: 0.5, incoming: true, reduced: true).x, 0)
+        for incoming in [false, true] {
+            for progress in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let normal = ShelfBrowseMotion.pose(progress: progress, incoming: incoming, reduced: false)
+                let flat = ShelfBrowseMotion.pose(progress: progress, incoming: incoming, reduced: true)
+                XCTAssertEqual(flat.x, normal.x)
+                XCTAssertEqual(flat.opacity, normal.opacity)
+                XCTAssertEqual(flat.scale, 1)
+                XCTAssertEqual(flat.tilt, 0)
+            }
+        }
         XCTAssertEqual(ShelfBrowseEdgeOrigin(mode: .custom, targetPage: 4, pages: 5).neighbor(for: 0.05), .categories)
     }
 

@@ -95,7 +95,6 @@ import TaskbarCore
     private(set) var ownsIndicatorOverlay = false
     private var timeline: ShelfPageTimeline?
     private var playbackStart: PlaybackStart?
-    private var started: TimeInterval = 0
     private var playbackDuration: TimeInterval = 0
     private var epoch: UInt64 = 0
     private var handoffEpoch: UInt64 = 0
@@ -117,9 +116,6 @@ import TaskbarCore
             return abs(shownStage(live.stage,pivot:live.pivot,fallback:live.startPose).x) <= 6
         }
         guard !previewing, active, targetIsCurrent, let incoming else { return false }
-        if reduced {
-            return playbackCommitted && (CACurrentMediaTime()-(playbackStart?.started ?? started)) >= playbackDuration*0.85
-        }
         return playbackCommitted && abs(shownScene(incoming,incoming:true).x) <= 6
     }
     var canTakeOver: Bool {
@@ -331,7 +327,7 @@ import TaskbarCore
                       sourceLetters:oldLetters,targetLetters:targetLetters ?? canvas.letterIndex.available,
                       initialChromeOpacity:initialChromeOpacity)
         display(travel:0)
-        animate(to:ShelfBrowseMotion.span,velocity:0,duration:reduced ? 0.10 : nil,finalMode:mode)
+        animate(to:ShelfBrowseMotion.span,velocity:0,finalMode:mode)
         CATransaction.commit()
     }
 
@@ -395,7 +391,7 @@ import TaskbarCore
                 let livePose = item.pose
                 let ownsRetired = oldRetired != nil && scene.scroll === oldRetired?.scroll
                 let exitSign: CGFloat = livePose.x != 0 ? (livePose.x < 0 ? -1 : 1) : (item.isIncoming ? -oldVisualSign : oldVisualSign)
-                let visible = !reduced && canvas.window != nil && livePose.alpha > 0.01 && abs(livePose.x) < oldDistance-1
+                let visible = canvas.window != nil && livePose.alpha > 0.01 && abs(livePose.x) < oldDistance-1
                 if visible {
                     // Keep the displaced scene coordinated with gesture progress so holding a
                     // chained swipe never leaves an empty viewport behind the settling live stage.
@@ -429,10 +425,10 @@ import TaskbarCore
         modes = (sourceMode,target.mode)
         pillOrigin = pillStart
         previewing = true; travel = 0; previewScene = target; commitPreview = commit; previewFinished = finished
-        let extraStart = (!reduced && oldPose.x*visualSign < 0) ? oldPose.x : 0
+        let extraStart = oldPose.x*visualSign < 0 ? oldPose.x : 0
         let incomingStartX = -visualSign*distance+extraStart
         let primarySource = Scene(stage:liveStage,surface:canvas.content,scroll:canvas.scroll,pivot:livePivot,
-                                  pose:reduced ? .identity : oldPose,
+                                  pose:oldPose,
                                   targetX:visualSign*distance,targetTilt:visualSign*CGFloat(ShelfBrowseMotion.maxTiltRadians))
         sources = carriedSources+[primarySource]
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -502,7 +498,7 @@ import TaskbarCore
                 let displaced = carried.map { ($0,shownScene($0,incoming:false),false) }
                 let oldDistance = distance > 0 ? distance : (canvas.pageLayout.geometry.width+CGFloat(ShelfBrowseMotion.gap))
                 _ = handOffDisplaced(displaced,visualSign:visualSign,distance:oldDistance,
-                                     retired:nil,finished:nil,reduced:reduced)
+                                     retired:nil,finished:nil)
             }
             if travel <= 1e-4 && sources.contains(where:{ !$0.base.isNearIdentity }) {
                 retireForHandoff()
@@ -514,7 +510,7 @@ import TaskbarCore
             CATransaction.begin(); CATransaction.setDisableActions(true)
             setBodyAccessibility(hidden:true)
             let cappedVelocity = min(ShelfBrowseMotion.maximumReleaseVelocity,max(-ShelfBrowseMotion.maximumReleaseVelocity,velocity))
-            animate(to:destination,velocity:cappedVelocity,duration:reduced ? 0.10 : nil,finalMode:finalMode)
+            animate(to:destination,velocity:cappedVelocity,finalMode:finalMode)
             CATransaction.commit()
             return
         }
@@ -522,14 +518,14 @@ import TaskbarCore
         if change { commitPreview?(target) }
         setBodyAccessibility(hidden:true)
         let cappedVelocity = min(ShelfBrowseMotion.maximumReleaseVelocity,max(-ShelfBrowseMotion.maximumReleaseVelocity,velocity))
-        animate(to:destination,velocity:cappedVelocity,duration:reduced ? 0.10 : nil,finalMode:finalMode)
+        animate(to:destination,velocity:cappedVelocity,finalMode:finalMode)
         CATransaction.commit()
     }
     /// Retires active section-transition ownership immediately while smoothly
     /// gliding any residual stage pose to identity and finishing offscreen exits.
     func retireForHandoff() {
         guard active else { return }
-        guard !reduced, canvas.window != nil else { cancel(); return }
+        guard canvas.window != nil else { cancel(); return }
         let liveStage = canvas.browseStage
         let livePivot = CGPoint(x:canvas.scroll.frame.midX,y:canvas.scroll.frame.midY)
         let livePose: Pose
@@ -575,7 +571,7 @@ import TaskbarCore
         }
         startHandoffLive(stage:liveStage,from:livePose,pivot:livePivot)
         let retiredOwned = handOffDisplaced(displaced,visualSign:oldVisualSign,distance:oldDistance,
-                                            retired:oldRetired,finished:oldFinished,reduced:false)
+                                            retired:oldRetired,finished:oldFinished)
         immediateRetire = !retiredOwned
         CATransaction.commit()
         canvas.modePicker.finishInteractiveSelection()
@@ -627,8 +623,7 @@ import TaskbarCore
     /// whether one of them owns retiring/invoking `finished` for `retired`.
     private func handOffDisplaced(_ displaced:[(scene:Scene,pose:Pose,isIncoming:Bool)],
                                   visualSign:CGFloat,distance:CGFloat,
-                                  retired:ShelfBrowseScene?,finished:((ShelfBrowseScene?) -> Void)?,
-                                  reduced:Bool) -> Bool {
+                                  retired:ShelfBrowseScene?,finished:((ShelfBrowseScene?) -> Void)?) -> Bool {
         var retiredOwned = false
         for item in displaced {
             let scene = item.scene
@@ -638,13 +633,13 @@ import TaskbarCore
             let ownsRetired = retired != nil && scene.scroll === retired?.scroll
             if ownsRetired { retiredOwned = true }
             let exitSign: CGFloat = livePose.x != 0 ? (livePose.x < 0 ? -1 : 1) : (item.isIncoming ? -visualSign : visualSign)
-            let visible = !reduced && canvas.window != nil && livePose.alpha > 0.01 && abs(livePose.x) < distance-1
+            let visible = canvas.window != nil && livePose.alpha > 0.01 && abs(livePose.x) < distance-1
             if visible, let layer = scene.stage.layer {
                 handoffEpoch &+= 1
                 let id = handoffEpoch
                 let endPose = Pose(alpha:0,x:exitSign*distance,
-                                   scale:min(livePose.scale,CGFloat(ShelfBrowseMotion.recessionScale)),
-                                   tilt:exitSign*CGFloat(ShelfBrowseMotion.maxTiltRadians))
+                                   scale:reduced ? 1 : min(livePose.scale,CGFloat(ShelfBrowseMotion.recessionScale)),
+                                   tilt:reduced ? 0 : exitSign*CGFloat(ShelfBrowseMotion.maxTiltRadians))
                 let exit = HandoffExit(id:id,stage:scene.stage,surface:scene.surface,scroll:scene.scroll,
                                        pivot:scene.pivot,startPose:livePose,
                                        retired:sceneRetired,
@@ -776,7 +771,7 @@ import TaskbarCore
         let ratio = timeline.duration/playbackDuration
         var result = timeline.motion(at:(CACurrentMediaTime()-start.started)*ratio)
         result.velocity *= ratio
-        if !reduced, let incoming, !incoming.reused, let layer = incoming.stage.layer?.presentation(), abs(incoming.startX) > 0.5 {
+        if let incoming, !incoming.reused, let layer = incoming.stage.layer?.presentation(), abs(incoming.startX) > 0.5 {
             let extracted = Self.extractTransform(layer.sublayerTransform,center:incoming.pivot)
             let p = 1-Double(extracted.x)/Double(incoming.startX)
             result.position = min(ShelfBrowseMotion.span,max(0,ShelfBrowseMotion.span*p))
@@ -818,15 +813,15 @@ import TaskbarCore
         if incoming && scene.reused {
             let s = clamped*clamped*(3-2*clamped)
             let alpha = scene.base.alpha+(1-scene.base.alpha)*Float(s)
-            let x = reduced ? 0 : scene.base.x*CGFloat(1-clamped)
+            let x = scene.base.x*CGFloat(1-clamped)
             let scale = reduced ? 1 : scene.base.scale+(1-scene.base.scale)*CGFloat(s)
             let tilt = reduced ? 0 : scene.base.tilt*CGFloat(1-s)
             return Pose(alpha:alpha,x:x,scale:scale,tilt:tilt)
         }
         let value = ShelfBrowseMotion.pose(progress:clamped,incoming:incoming,reduced:reduced)
         if incoming {
-            let tilt = reduced ? 0 : -visualSign*CGFloat(ShelfBrowseMotion.maxTiltRadians*value.tilt)
-            return Pose(alpha:Float(value.opacity),x:reduced ? 0 : -scene.startX*CGFloat(value.x),scale:CGFloat(value.scale),tilt:tilt)
+            let tilt = -visualSign*CGFloat(ShelfBrowseMotion.maxTiltRadians*value.tilt)
+            return Pose(alpha:Float(value.opacity),x:-scene.startX*CGFloat(value.x),scale:CGFloat(value.scale),tilt:tilt)
         }
         let base: Pose
         if let origin = scene.returnBlendOrigin {
@@ -844,7 +839,7 @@ import TaskbarCore
         } else {
             alpha = base.alpha*Float(value.opacity)
         }
-        let x = reduced ? 0 : base.x+(scene.targetX-base.x)*CGFloat(value.x)
+        let x = base.x+(scene.targetX-base.x)*CGFloat(value.x)
         let recessionFraction = (1-value.scale)/max(1e-6,1-ShelfBrowseMotion.recessionScale)
         let targetScale = min(base.scale,CGFloat(ShelfBrowseMotion.recessionScale))
         let scale = reduced ? 1 : base.scale+(targetScale-base.scale)*CGFloat(recessionFraction)
@@ -980,7 +975,7 @@ import TaskbarCore
         }
         ownsIndicatorOverlay = false
     }
-    private func animate(to destinationTravel:Double,velocity:Double,duration:Double? = nil,finalMode:ShelfBrowseMode) {
+    private func animate(to destinationTravel:Double,velocity:Double,finalMode:ShelfBrowseMode) {
         stopPlayback()
         let startTracker = PlaybackStart()
         playbackStart = startTracker
@@ -988,7 +983,7 @@ import TaskbarCore
                                      bounds:0...ShelfBrowseMotion.span,omega:ShelfBrowseMotion.springOmega)
         let timeline = ShelfPageTimeline(motion:motion,maximumOffset:ShelfBrowseMotion.span)
         self.timeline = timeline
-        playbackDuration = max(1.0/120,duration ?? timeline.duration)
+        playbackDuration = max(1.0/120,timeline.duration)
         let generation = epoch
         let progressSamples = timeline.states.map { $0.position/ShelfBrowseMotion.span }
         let keyTimes = progressSamples.indices.map { NSNumber(value:Double($0)/Double(progressSamples.count-1)) }
@@ -1050,7 +1045,6 @@ import TaskbarCore
             }
         }
         setBodyAccessibility(hidden:true)
-        started = CACurrentMediaTime()
         CATransaction.commit()
     }
     private func stopPlayback() { epoch &+= 1; timeline = nil; playbackStart = nil }

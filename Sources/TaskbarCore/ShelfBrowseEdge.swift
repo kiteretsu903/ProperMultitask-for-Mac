@@ -26,10 +26,6 @@ public enum ShelfBrowseMotion {
     }
     public static func pose(progress:Double,incoming:Bool,reduced:Bool) -> Pose {
         let p = min(1,max(0,progress))
-        if reduced {
-            let alpha = incoming ? smooth(0,1,p) : 1-smooth(0,1,p)
-            return Pose(x:0,opacity:alpha,scale:1,tilt:0)
-        }
         let alpha = incoming
             ? edgeOpacity+(1-edgeOpacity)*smooth(0.10,0.92,p)
             : 1-(1-edgeOpacity)*easeOut(0,0.72,p)
@@ -39,7 +35,7 @@ public enum ShelfBrowseMotion {
         let tilt = incoming
             ? 1-smooth(0.25,1,p)
             : easeOut(0,0.55,p)
-        return Pose(x:incoming ? p-1 : p,opacity:alpha,scale:scale,tilt:tilt)
+        return Pose(x:incoming ? p-1 : p,opacity:alpha,scale:reduced ? 1 : scale,tilt:reduced ? 0 : tilt)
     }
     public static func chromeOpacity(progress:Double,incoming:Bool) -> Double {
         let p = min(1,max(0,progress))

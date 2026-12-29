@@ -2119,7 +2119,6 @@ final class ShelfTile: NSView {
         setOffset(next)
         let delta = offset-visual
         guard abs(delta) > 0.10, offset > 0, offset < Double(pages-1),
-              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
               let layer = scroll.contentView.layer else { return }
         let width = Double(pageLayout.geometry.width)
         // Repeated turns share a single lag budget across the gesture.

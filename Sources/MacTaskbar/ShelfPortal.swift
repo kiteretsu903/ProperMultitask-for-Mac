@@ -3021,7 +3021,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
         }
         canvas.targetPage = intent.target; canvas.updatePages()
-        if abs(to-from) < 0.001 || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if abs(to-from) < 0.001 {
             pageMotion = nil; intent.settle(epoch:epoch); syncNavigation()
             canvas.pageLayout.preparedPageRange = nil; canvas.content.prepare()
             deliverArtwork(); flushDeferredPresentation(); return
@@ -3181,7 +3181,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if ending { finishBrowseGesture(at:event.timestamp,cancelled:cancelled); return true }
         case .pages:
             pendingListEvents.removeAll(); suppressHorizontalMomentum = true
-            let allowBounce = !canvas.folderPresented && !canvas.browseTransition.active && !readGestureReduceMotion()
+            let allowBounce = !canvas.folderPresented && !canvas.browseTransition.active
             if allowBounce, !ending, effectiveDelta != 0, outerBounce == nil,
                let signedOffset = canvas.takeOverOuterBounceOffset() {
                 outerBounce = ShelfOuterEdgeBounce(direction:signedOffset >= 0 ? 1 : -1,initialOffset:abs(signedOffset))
