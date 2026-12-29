@@ -99,6 +99,7 @@ enum ShortcutRecorderMode {
     let value: KeyCombo?
     let label: String
     let identifier: String
+    let keyboardLayout: KeyboardLayoutProfile
     var mode: ShortcutRecorderMode = .standard
     var autoStartToken: Int = 0
     let onChange: (KeyCombo?) -> Void
@@ -116,6 +117,7 @@ enum ShortcutRecorderMode {
             label: label,
             identifier: identifier,
             enabled: context.environment.isEnabled,
+            keyboardLayout: keyboardLayout,
             mode: mode,
             autoStartToken: autoStartToken
         )
@@ -147,6 +149,7 @@ enum ShortcutRecorderMode {
 
     private let host: ShortcutRecorderHost
     private var currentValue: KeyCombo?
+    private lazy var keyboardLayout = KeyboardLayout.current()
     private var label = L10n.tr("Shortcut")
     private var enabled = true
     private var mode: ShortcutRecorderMode = .standard
@@ -192,7 +195,15 @@ enum ShortcutRecorderMode {
     convenience init() { self.init(frame: .zero) }
     required init?(coder: NSCoder) { fatalError() }
 
+    private var displayedBoundTitle: String? {
+        guard let currentValue else { return nil }
+        return mode == .windowSwitcher
+            ? keyboardLayout.switcherTitle(for: currentValue)
+            : keyboardLayout.title(for: currentValue)
+    }
+
     private func render() {
+        let boundTitle = displayedBoundTitle
         let title: String
         let isWarning: Bool
         if let message = feedback.message {
@@ -202,14 +213,14 @@ enum ShortcutRecorderMode {
             title = liveModifiers.isEmpty ? L10n.tr("Press Shortcut…") : "\(liveModifiers)…"
             isWarning = false
         } else {
-            title = currentValue?.title ?? L10n.tr("Record Shortcut")
+            title = boundTitle ?? L10n.tr("Record Shortcut")
             isWarning = false
         }
         host.rootView = ShortcutRecorderContent(
             title: title,
             label: label,
             identifier: accessibilityID,
-            boundTitle: currentValue?.title,
+            boundTitle: boundTitle,
             allowsClear: mode == .standard,
             recording: recording,
             isWarning: isWarning,
@@ -227,6 +238,7 @@ enum ShortcutRecorderMode {
         label: String,
         identifier: String,
         enabled: Bool,
+        keyboardLayout: KeyboardLayoutProfile,
         mode: ShortcutRecorderMode = .standard,
         autoStartToken: Int = 0
     ) {
@@ -234,6 +246,7 @@ enum ShortcutRecorderMode {
         self.label = label
         self.accessibilityID = identifier
         self.enabled = enabled
+        self.keyboardLayout = keyboardLayout
         self.mode = mode
         setAccessibilityIdentifier(identifier)
         setAccessibilityLabel(label)
@@ -356,7 +369,7 @@ enum ShortcutRecorderMode {
             finish(restoreFocus: true)
             return
         }
-        let combo = KeyCombo.from(event: event)
+        let combo = KeyCombo.from(event: event, layout: keyboardLayout)
         switch mode {
         case .standard:
             guard combo.isValid else {
@@ -365,7 +378,7 @@ enum ShortcutRecorderMode {
                 NSSound.beep()
                 return
             }
-            guard !combo.isReservedBySystem else {
+            guard !keyboardLayout.isReservedBySystem(combo) else {
                 feedback = .reservedBySystem
                 render()
                 NSSound.beep()
@@ -374,7 +387,7 @@ enum ShortcutRecorderMode {
             onChange?(combo)
             finish(restoreFocus: true)
         case .windowSwitcher:
-            switch combo.windowSwitcherValidation {
+            switch keyboardLayout.windowSwitcherValidation(for: combo) {
             case .valid:
                 onChange?(combo.normalizedForWindowSwitcher())
                 finish(restoreFocus: true)

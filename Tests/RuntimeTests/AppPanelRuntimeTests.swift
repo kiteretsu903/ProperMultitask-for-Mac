@@ -455,6 +455,32 @@ final class AppPanelRuntimeTests: XCTestCase {
         XCTAssertEqual(retainedEditor.string, "Beta")
         XCTAssertEqual(retainedEditor.selectedRange(), caretRange)
         XCTAssertEqual(retainedEditor.insertionPointColor, .labelColor)
+
+        // ShelfPanel routes standard Edit shortcuts natively to the search editor without mutating NSApp.mainMenu.
+        let originalMainMenu = NSApp.mainMenu
+        let panel = try XCTUnwrap(portal.panel)
+        let cmdA = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
+            windowNumber: panel.windowNumber, context: nil,
+            characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0
+        ))
+        XCTAssertTrue(panel.performKeyEquivalent(with: cmdA))
+        XCTAssertEqual(retainedEditor.selectedRange(), NSRange(location: 0, length: 4))
+        // Native Command+F matching ignores Caps Lock and non-US physical keyCodes, and rejects Option+Command+F.
+        let colemakCapsCmdF = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command, .capsLock], timestamp: 0,
+            windowNumber: panel.windowNumber, context: nil,
+            characters: "f", charactersIgnoringModifiers: "F", isARepeat: false, keyCode: 14
+        ))
+        let optCmdF = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command, .option], timestamp: 0,
+            windowNumber: panel.windowNumber, context: nil,
+            characters: "ƒ", charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3
+        ))
+        XCTAssertEqual(LocalKeyEquivalentMenu.command(for: colemakCapsCmdF), "f")
+        XCTAssertNil(LocalKeyEquivalentMenu.command(for: optCmdF))
+        XCTAssertTrue(NSApp.mainMenu === originalMainMenu)
+
         try await portal.stop()
     }
 }

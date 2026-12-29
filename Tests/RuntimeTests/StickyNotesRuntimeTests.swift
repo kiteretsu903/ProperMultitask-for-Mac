@@ -187,4 +187,101 @@ final class StickyNotesRuntimeTests: XCTestCase {
         edited.setMarkedText("yanshou", selectedRange: NSRange(location: 7, length: 0), replacementRange: edited.selectedRange())
         try checkFallback()
     }
+
+    @MainActor
+    func testStickiesNativeKeyEquivalentsPreserveActionsAndAvoidMainMenuSideEffects() throws {
+        _ = NSApplication.shared
+        let originalMainMenu = NSApp.mainMenu
+
+        let panel = StickiesPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 280, height: 240),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.allowKeyFocus = true
+        let textView = StickyMarkdownTextView(frame: NSRect(x: 0, y: 0, width: 260, height: 200))
+        textView.allowsUndo = true
+        let searchField = NSTextField(frame: NSRect(x: 0, y: 205, width: 200, height: 24))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 240))
+        container.addSubview(textView)
+        container.addSubview(searchField)
+        panel.contentView = container
+        panel.makeKeyAndOrderFront(nil)
+        defer {
+            panel.makeFirstResponder(nil)
+            panel.orderOut(nil)
+            panel.contentView = nil
+        }
+
+        var searchCalls = 0, newCalls = 0, fontResets = 0, closeFloatingCalls = 0
+        var fontDelta = 0.0
+        panel.onOpenSearch = { searchCalls += 1 }
+        panel.onCreateNew = { newCalls += 1 }
+        textView.onOpenSearch = { searchCalls += 1 }
+        textView.onCreateNew = { newCalls += 1 }
+        textView.onAdjustFontSize = { fontDelta += $0 }
+        textView.onResetFontSize = { fontResets += 1 }
+
+        func key(_ code: UInt16, _ mods: NSEvent.ModifierFlags, _ chars: String, _ ign: String? = nil) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil,
+                characters: chars, charactersIgnoringModifiers: ign ?? chars, isARepeat: false, keyCode: code
+            ))
+        }
+
+        XCTAssertTrue(panel.makeFirstResponder(textView))
+        textView.string = "word"
+        textView.setSelectedRange(NSRange(location: 0, length: 4))
+
+        // Formatting, Caps Lock, AZERTY shifted Cmd+0, and non-US keyCode character commands work natively.
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(11, [.command], "b")))
+        XCTAssertEqual(textView.string, "**word**")
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(7, [.command, .shift], "X")))
+        XCTAssertEqual(textView.string, "**~~word~~**")
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(14, [.command, .capsLock], "f", "F")))
+        XCTAssertEqual(searchCalls, 1)
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(45, [.command], "n")))
+        XCTAssertEqual(newCalls, 1)
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(24, [.command, .shift], "+")))
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(27, [.command], "-")))
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(29, [.command, .shift], "0")))
+        XCTAssertEqual(fontDelta, 0)
+        XCTAssertEqual(fontResets, 1)
+        // Strip sticky without onCloseFloating does not consume Cmd+W.
+        XCTAssertFalse(panel.performKeyEquivalent(with: try key(13, [.command], "w")))
+
+        // Standard editing (Select All, Undo, Redo) works inside a non-activating panel.
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(0, [.command], "a")))
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: (textView.string as NSString).length))
+        textView.undoManager?.removeAllActions()
+        textView.insertText("edit", replacementRange: NSRange(location: 0, length: (textView.string as NSString).length))
+        XCTAssertEqual(textView.string, "edit")
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(6, [.command], "z")))
+        XCTAssertEqual(textView.string, "**~~word~~**")
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(6, [.command, .shift], "Z")))
+        XCTAssertEqual(textView.string, "edit")
+
+        // Search field editor gets standard Select All via StickiesPanel without activating NSApp.
+        searchField.stringValue = "query"
+        XCTAssertTrue(panel.makeFirstResponder(searchField))
+        let searchEditor = try XCTUnwrap(panel.firstResponder as? NSTextView)
+        searchEditor.setSelectedRange(NSRange(location: 0, length: 0))
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(0, [.command], "a")))
+        XCTAssertEqual(searchEditor.selectedRange(), NSRange(location: 0, length: 5))
+
+        // Floating panel handles Cmd+W across Caps Lock and non-US keyCodes (e.g. AZERTY keyCode 6 = "w").
+        let floating = StickyFloatingPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 220, height: 180),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        floating.onCloseFloating = { closeFloatingCalls += 1 }
+        XCTAssertTrue(floating.performKeyEquivalent(with: try key(6, [.command, .capsLock], "w", "W")))
+        XCTAssertEqual(closeFloatingCalls, 1)
+        XCTAssertTrue(NSApp.mainMenu === originalMainMenu)
+    }
 }

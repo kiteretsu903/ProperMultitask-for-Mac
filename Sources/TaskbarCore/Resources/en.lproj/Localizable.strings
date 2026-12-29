@@ -9,6 +9,8 @@
 "%1$lld %2$@ windows" = "%1$lld %2$@ windows";
 "%@\n\nEditing is disabled until the layout can be loaded." = "%@\n\nEditing is disabled until the layout can be loaded.";
 "%@ (Requires Rectangle)" = "%@ (Requires Rectangle)";
+"%@ is reserved by macOS on the current keyboard layout." = "%@ is reserved by macOS on the current keyboard layout.";
+"%@ is reserved by macOS on the current keyboard layout, so Window Switcher is temporarily unavailable." = "%@ is reserved by macOS on the current keyboard layout, so Window Switcher is temporarily unavailable.";
 "%@ is used only for window management, Dock badges, shortcuts, and gestures." = "%@ is used only for window management, Dock badges, shortcuts, and gestures.";
 "%@ permission required." = "%@ permission required.";
 "%@, running" = "%@, running";
@@ -193,6 +195,7 @@
 "Close Window" = "Close Window";
 "Close panel" = "Close panel";
 "Close window" = "Close window";
+"Close window (%@) is unavailable on the current keyboard layout because it conflicts with the Window Switcher shortcut." = "Close window (%@) is unavailable on the current keyboard layout because it conflicts with the Window Switcher shortcut.";
 "Collapsed" = "Collapsed";
 "Communication" = "Communication";
 "Compact" = "Compact";
@@ -689,6 +692,7 @@
 "Quit Windowless Apps (%lld)" = "Quit Windowless Apps (%lld)";
 "Quit Without Saving" = "Quit Without Saving";
 "Quit app" = "Quit app";
+"Quit app (%@) is unavailable on the current keyboard layout because it conflicts with the Window Switcher shortcut." = "Quit app (%@) is unavailable on the current keyboard layout because it conflicts with the Window Switcher shortcut.";
 "Quit the application and try again." = "Quit the application and try again.";
 "Quit windowless apps" = "Quit windowless apps";
 "Quitting" = "Quitting";
@@ -1002,6 +1006,7 @@
 "Twelfths" = "Twelfths";
 "Twenty-seven-grid" = "Twenty-seven-grid";
 "Unavailable" = "Unavailable";
+"Unavailable on current layout" = "Unavailable on current layout";
 "Undo" = "Undo";
 "Ungroup Folder" = "Ungroup Folder";
 "Unhide %@ in the App Panel" = "Unhide %@ in the App Panel";

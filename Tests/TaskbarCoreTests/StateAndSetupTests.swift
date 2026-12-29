@@ -47,14 +47,51 @@ final class StateAndSetupTests: XCTestCase {
     }
 
     func testShortcutValidationCodableRecoveryGatingAndConflicts() throws {
-        XCTAssertTrue(KeyCombo.defaultAppPanelCustom.isAcceptable)
+        let us = KeyboardLayoutProfile(
+            identifier: "test.us",
+            plainCharacters: [0: "a", 1: "s", 4: "h", 6: "z", 7: "x", 8: "c", 9: "v", 12: "q", 13: "w", 15: "r", 16: "y", 50: "`"],
+            commandCharacters: [0: "a", 1: "s", 4: "h", 6: "z", 7: "x", 8: "c", 9: "v", 12: "q", 13: "w", 15: "r", 16: "y", 50: "`"]
+        )
+        let azerty = KeyboardLayoutProfile(
+            identifier: "test.azerty",
+            plainCharacters: [0: "q", 1: "s", 4: "h", 6: "w", 7: "x", 8: "c", 9: "v", 12: "a", 13: "z", 15: "r", 16: "y", 50: "<"],
+            commandCharacters: [0: "q", 1: "s", 4: "h", 6: "w", 7: "x", 8: "c", 9: "v", 12: "a", 13: "z", 15: "r", 16: "y", 50: "<"]
+        )
+        let qwertz = KeyboardLayoutProfile(
+            identifier: "test.qwertz",
+            plainCharacters: [0: "a", 1: "s", 4: "h", 6: "y", 7: "x", 8: "c", 9: "v", 12: "q", 13: "w", 15: "r", 16: "z", 50: "<"],
+            commandCharacters: [0: "a", 1: "s", 4: "h", 6: "y", 7: "x", 8: "c", 9: "v", 12: "q", 13: "w", 15: "r", 16: "z", 50: "<"]
+        )
+        let dvorak = KeyboardLayoutProfile(
+            identifier: "test.dvorak",
+            plainCharacters: [0: "a", 7: "q", 11: "x", 13: ",", 34: "c", 38: "h", 43: "w", 44: "z", 47: "v", 50: "`"],
+            commandCharacters: [0: "a", 7: "q", 11: "x", 13: ",", 34: "c", 38: "h", 43: "w", 44: "z", 47: "v", 50: "`"]
+        )
+        let russian = KeyboardLayoutProfile(
+            identifier: "test.russian",
+            plainCharacters: [0: "ф", 12: "й", 13: "ц", 16: "н", 50: "]"],
+            commandCharacters: [0: "a", 4: "h", 6: "z", 7: "x", 8: "c", 9: "v", 12: "q", 13: "w", 16: "y", 50: "`"]
+        )
+
+        XCTAssertTrue(KeyCombo.defaultAppPanelCustom.isPersistable)
         XCTAssertFalse(KeyCombo(keyCode: 0, modifiers: 0, keyName: "A").isValid)
         XCTAssertFalse(KeyCombo(keyCode: 53, modifiers: KeyCombo.commandBit, keyName: "⎋").isValid)
         XCTAssertFalse(KeyCombo(keyCode: 54, modifiers: KeyCombo.commandBit, keyName: "⌘").isValid)
-        XCTAssertTrue(KeyCombo(keyCode: 13, modifiers: KeyCombo.commandBit, keyName: "W").isReservedBySystem)
-        XCTAssertTrue(KeyCombo(keyCode: 48, modifiers: KeyCombo.commandBit | KeyCombo.shiftBit, keyName: "⇥").isReservedBySystem)
+        XCTAssertTrue(us.isReservedBySystem(KeyCombo(keyCode: 13, modifiers: KeyCombo.commandBit, keyName: "W")))
+        XCTAssertTrue(us.isReservedBySystem(KeyCombo(keyCode: 48, modifiers: KeyCombo.commandBit | KeyCombo.shiftBit, keyName: "⇥")))
+        // Layout-aware reserved Command checks follow current layout, not hardcoded US keyCodes or stale keyName.
+        let cmdCode13 = KeyCombo(keyCode: 13, modifiers: KeyCombo.commandBit, keyName: "W")
+        XCTAssertFalse(dvorak.isReservedBySystem(cmdCode13))
+        XCTAssertEqual(dvorak.title(for: cmdCode13), "⌘,")
+        XCTAssertTrue(russian.isReservedBySystem(cmdCode13))
+        XCTAssertEqual(russian.title(for: cmdCode13), "⌘W")
+        let cmdCode16 = KeyCombo(keyCode: 16, modifiers: KeyCombo.commandBit, keyName: "Y")
+        XCTAssertFalse(us.isReservedBySystem(cmdCode16))
+        XCTAssertTrue(qwertz.isReservedBySystem(cmdCode16))
+        XCTAssertEqual(qwertz.title(for: cmdCode16), "⌘Z")
+
         let ctrlOptW = KeyCombo(keyCode: 13, modifiers: KeyCombo.controlBit | KeyCombo.optionBit, keyName: "W")
-        XCTAssertTrue(ctrlOptW.isAcceptable && ctrlOptW.title == "⌃⌥W")
+        XCTAssertTrue(!us.isReservedBySystem(ctrlOptW) && us.title(for: ctrlOptW) == "⌃⌥W")
 
         let optR = KeyCombo(keyCode: 15, modifiers: KeyCombo.optionBit, keyName: "R")
         var settings = ShortcutSettings.defaults
@@ -71,14 +108,17 @@ final class StateAndSetupTests: XCTestCase {
         XCTAssertEqual(decoded, settings)
         XCTAssertFalse(settings.hasDefaultShortcuts)
         settings.resetShortcuts()
-        XCTAssertEqual(settings,switcherOnly)
+        XCTAssertEqual(settings, switcherOnly)
         XCTAssertEqual(decoded.activeBinding(for: .toggleRunningApps, runningAppsEnabled: true), optR)
         XCTAssertNil(decoded.activeBinding(for: .toggleRunningApps, runningAppsEnabled: false))
 
-        let dirtyJSON = #"{"appPanelMode":"custom","taskbarSlotModifier":"option","bindings":{"toggleStickies":{"keyCode":1,"modifiers":524288,"keyName":"S"},"previousTaskbarWindow":{"keyCode":"bad"},"newSticky":{"keyCode":13,"modifiers":1048576,"keyName":"W"},"openSettings":{"keyCode":0,"modifiers":0,"keyName":"A"},"unknownAction":{"keyCode":118,"modifiers":0,"keyName":"F4"}}}"#
+        // Structural decoding rejects invalid combos (bare A, bad keyCode, Cmd+Tab) while preserving
+        // physical Cmd+<key> bindings that may be valid on another layout (e.g. keyCode 13 = Cmd+, on Dvorak).
+        let dirtyJSON = #"{"appPanelMode":"custom","taskbarSlotModifier":"option","bindings":{"toggleStickies":{"keyCode":1,"modifiers":524288,"keyName":"S"},"previousTaskbarWindow":{"keyCode":"bad"},"newSticky":{"keyCode":48,"modifiers":1048576,"keyName":"⇥"},"newFloatingSticky":{"keyCode":13,"modifiers":1048576,"keyName":","},"openSettings":{"keyCode":0,"modifiers":0,"keyName":"A"},"unknownAction":{"keyCode":118,"modifiers":0,"keyName":"F4"}}}"#
         let cleaned = try JSONDecoder().decode(ShortcutSettings.self, from: Data(dirtyJSON.utf8)).normalized
-        XCTAssertEqual(cleaned.bindings[.toggleStickies]?.title, "⌥S")
-        XCTAssertEqual(cleaned.bindings.count, 1)
+        XCTAssertEqual(cleaned.bindings[.toggleStickies]?.keyCode, 1)
+        XCTAssertEqual(cleaned.bindings[.newFloatingSticky]?.keyCode, 13)
+        XCTAssertEqual(cleaned.bindings.count, 2)
 
         // Conflict resolution across single actions, 1-9 taskbar slots, and inactive remembered App Panel binding.
         let optS = KeyCombo(keyCode: 1, modifiers: KeyCombo.optionBit, keyName: "S")
@@ -103,20 +143,37 @@ final class StateAndSetupTests: XCTestCase {
         remembered.bindings[.toggleStickies] = optS
         XCTAssertNil(remembered.normalized.bindings[.toggleAppPanel])
 
-        // Window Switcher shortcut validation, group modifier mapping, persistence, reset, and bidirectional conflicts (including reverse).
-        XCTAssertEqual(KeyCombo.commandTabSwitcher.windowSwitcherValidation, .valid)
-        XCTAssertEqual(KeyCombo.optionTabSwitcher.windowSwitcherValidation, .valid)
-        XCTAssertEqual(KeyCombo(keyCode: 49, modifiers: KeyCombo.controlBit | KeyCombo.optionBit, keyName: "Space").windowSwitcherValidation, .valid)
-        XCTAssertEqual(KeyCombo(keyCode: 118, modifiers: KeyCombo.optionBit, keyName: "F4").windowSwitcherValidation, .valid)
-        XCTAssertEqual(KeyCombo.defaultAppPanelCustom.windowSwitcherValidation, .requiresModifier)
-        XCTAssertEqual(KeyCombo(keyCode: 48, modifiers: KeyCombo.commandBit | KeyCombo.shiftBit, keyName: "Tab").windowSwitcherValidation, .shiftReserved)
-        XCTAssertEqual(KeyCombo(keyCode: 48, modifiers: KeyCombo.optionBit | KeyCombo.shiftBit, keyName: "Tab").windowSwitcherValidation, .shiftReserved)
-        XCTAssertEqual(KeyCombo(keyCode: 53, modifiers: KeyCombo.optionBit, keyName: "⎋").windowSwitcherValidation, .unsupportedKey)
-        XCTAssertEqual(KeyCombo(keyCode: 50, modifiers: KeyCombo.optionBit, keyName: "`").windowSwitcherValidation, .unsupportedKey)
-        XCTAssertEqual(KeyCombo(keyCode: 123, modifiers: KeyCombo.optionBit, keyName: "←").windowSwitcherValidation, .unsupportedKey)
-        XCTAssertEqual(KeyCombo(keyCode: 13, modifiers: KeyCombo.optionBit, keyName: "W").windowSwitcherValidation, .unsupportedKey)
-        XCTAssertEqual(KeyCombo(keyCode: 12, modifiers: KeyCombo.controlBit, keyName: "Q").windowSwitcherValidation, .unsupportedKey)
-        XCTAssertEqual(KeyCombo(keyCode: 0, modifiers: KeyCombo.commandBit, keyName: "A").windowSwitcherValidation, .reservedBySystem)
+        // Window Switcher shortcut validation uses current layout, never stale stored keyName.
+        XCTAssertEqual(us.windowSwitcherValidation(for: .commandTabSwitcher), .valid)
+        XCTAssertEqual(us.windowSwitcherValidation(for: .optionTabSwitcher), .valid)
+        XCTAssertEqual(us.windowSwitcherValidation(for: KeyCombo(keyCode: 49, modifiers: KeyCombo.controlBit | KeyCombo.optionBit, keyName: "Space")), .valid)
+        XCTAssertEqual(us.windowSwitcherValidation(for: KeyCombo(keyCode: 118, modifiers: KeyCombo.optionBit, keyName: "F4")), .valid)
+        XCTAssertEqual(us.windowSwitcherValidation(for: .defaultAppPanelCustom), .requiresModifier)
+        XCTAssertEqual(us.windowSwitcherValidation(for: KeyCombo(keyCode: 48, modifiers: KeyCombo.commandBit | KeyCombo.shiftBit, keyName: "Tab")), .shiftReserved)
+        XCTAssertEqual(us.windowSwitcherValidation(for: KeyCombo(keyCode: 48, modifiers: KeyCombo.optionBit | KeyCombo.shiftBit, keyName: "Tab")), .shiftReserved)
+        XCTAssertEqual(us.windowSwitcherValidation(for: KeyCombo(keyCode: 53, modifiers: KeyCombo.optionBit, keyName: "⎋")), .unsupportedKey)
+        XCTAssertEqual(us.windowSwitcherValidation(for: KeyCombo(keyCode: 50, modifiers: KeyCombo.optionBit, keyName: "`")), .unsupportedKey)
+        XCTAssertEqual(us.windowSwitcherValidation(for: KeyCombo(keyCode: 123, modifiers: KeyCombo.optionBit, keyName: "←")), .unsupportedKey)
+        XCTAssertEqual(us.windowSwitcherValidation(for: KeyCombo(keyCode: 13, modifiers: KeyCombo.optionBit, keyName: "Stale")), .unsupportedKey)
+        XCTAssertEqual(us.windowSwitcherValidation(for: KeyCombo(keyCode: 12, modifiers: KeyCombo.controlBit, keyName: "Stale")), .unsupportedKey)
+        XCTAssertEqual(us.windowSwitcherValidation(for: KeyCombo(keyCode: 0, modifiers: KeyCombo.commandBit, keyName: "A")), .reservedBySystem)
+
+        // US Option+A (keyCode 0) becomes Option+Q on AZERTY, conflicting with Switcher Quit without mutating keyCode/keyName.
+        let optA = KeyCombo(keyCode: 0, modifiers: KeyCombo.optionBit, keyName: "A")
+        let optZ = KeyCombo(keyCode: 6, modifiers: KeyCombo.optionBit, keyName: "Z")
+        XCTAssertNil(us.switcherLayoutConflict(for: optA))
+        XCTAssertEqual(us.switcherPairTitle(for: optA), "⌥A / ⌥⇧A")
+        XCTAssertEqual(azerty.switcherLayoutConflict(for: optA), .unavailableAction(.quitApp))
+        XCTAssertEqual(azerty.switcherPairTitle(for: optA), "⌥Q / ⌥⇧Q")
+        XCTAssertEqual(azerty.switcherLayoutConflict(for: optZ), .unavailableAction(.closeWindow))
+        XCTAssertEqual(azerty.windowSwitcherValidation(for: optA), .unsupportedKey)
+        XCTAssertEqual(azerty.windowSwitcherValidation(for: KeyCombo(keyCode: 12, modifiers: KeyCombo.optionBit, keyName: "Q")), .valid)
+        // US Cmd+Y (keyCode 16) becomes German Cmd+Z -> reservedBySystem (must not be hijacked).
+        XCTAssertNil(us.switcherLayoutConflict(for: cmdCode16))
+        XCTAssertEqual(qwertz.switcherLayoutConflict(for: cmdCode16), .reservedBySystem)
+        // Non-Latin Russian resolves W/Q through its Command ASCII layer for Option+Tab.
+        XCTAssertEqual(russian.switcherActionKeyCodes(for: .optionTabSwitcher).close, 13)
+        XCTAssertEqual(russian.switcherActionKeyCodes(for: .optionTabSwitcher).quit, 12)
 
         XCTAssertEqual(KeyCombo.commandTabSwitcher.switcherGroupModifiers, KeyCombo.commandBit | KeyCombo.optionBit)
         XCTAssertEqual(KeyCombo.optionTabSwitcher.switcherGroupModifiers, KeyCombo.commandBit | KeyCombo.optionBit)

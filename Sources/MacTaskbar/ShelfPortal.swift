@@ -2411,7 +2411,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if self.intent.wantsVisible, let canvas = self.canvas, canvas.handleEmptySearchPageKey(event) {
                 return nil
             }
-            let find = event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "f"
+            let find = LocalKeyEquivalentMenu.command(for: event) == "f"
             // SwiftUI focus may finish on the next render. Preserve an ordinary
             // initiating text packet while settling; Return still cannot launch.
             if self.presentationAnimating && event.keyCode != 53 && !(find && self.intent.wantsVisible) {

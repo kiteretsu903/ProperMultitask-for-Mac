@@ -9,6 +9,8 @@
 "%1$lld %2$@ windows" = "%1$lld 个 %2$@ 窗口";
 "%@\n\nEditing is disabled until the layout can be loaded." = "%@\n\n在布局正常加载前，编辑功能将暂时禁用。";
 "%@ (Requires Rectangle)" = "%@（需要 Rectangle）";
+"%@ is reserved by macOS on the current keyboard layout." = "%@ 在当前键盘布局下为 macOS 系统保留快捷键。";
+"%@ is reserved by macOS on the current keyboard layout, so Window Switcher is temporarily unavailable." = "%@ 在当前键盘布局下为 macOS 系统保留快捷键，窗口切换器暂时不可用。";
 "%@ is used only for window management, Dock badges, shortcuts, and gestures." = "“%@”仅用于窗口管理、程序坞角标、快捷键和手势。";
 "%@ permission required." = "需要“%@”权限。";
 "%@, running" = "%@，运行中";
@@ -193,6 +195,7 @@
 "Close Window" = "关闭窗口";
 "Close panel" = "关闭面板";
 "Close window" = "关闭窗口";
+"Close window (%@) is unavailable on the current keyboard layout because it conflicts with the Window Switcher shortcut." = "关闭窗口（%@）在当前键盘布局下不可用，因为其与窗口切换器快捷键冲突。";
 "Collapsed" = "已折叠";
 "Communication" = "通讯";
 "Compact" = "紧凑";
@@ -689,6 +692,7 @@
 "Quit Windowless Apps (%lld)" = "退出无窗口应用（%lld）";
 "Quit Without Saving" = "不保存并退出";
 "Quit app" = "退出应用";
+"Quit app (%@) is unavailable on the current keyboard layout because it conflicts with the Window Switcher shortcut." = "退出应用（%@）在当前键盘布局下不可用，因为其与窗口切换器快捷键冲突。";
 "Quit the application and try again." = "请先退出该应用，然后重试。";
 "Quit windowless apps" = "退出无窗口应用";
 "Quitting" = "退出行为";
@@ -1002,6 +1006,7 @@
 "Twelfths" = "十二分屏";
 "Twenty-seven-grid" = "二十七宫格";
 "Unavailable" = "不可用";
+"Unavailable on current layout" = "当前布局下不可用";
 "Undo" = "撤销";
 "Ungroup Folder" = "解散文件夹";
 "Unhide %@ in the App Panel" = "在应用面板中取消隐藏 %@";

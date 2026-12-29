@@ -28,19 +28,20 @@ import TaskbarCore
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard allowKeyFocus else { return false }
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if mods == [.command] {
-            if key == "f", let onOpenSearch {
-                onOpenSearch()
-                return true
-            }
-            if key == "n", let onCreateNew {
-                onCreateNew()
-                return true
-            }
+        let command = LocalKeyEquivalentMenu.command(for: event)
+        if let onOpenSearch, command == "f" {
+            onOpenSearch()
+            return true
         }
-        return super.performKeyEquivalent(with: event)
+        if let onCreateNew, command == "n" {
+            onCreateNew()
+            return true
+        }
+        if super.performKeyEquivalent(with: event) { return true }
+        if let editor = firstResponder as? NSTextView, !editor.hasMarkedText() {
+            return LocalKeyEquivalentMenu.performStandardEdit(with: event, on: editor)
+        }
+        return false
     }
 
     override func orderFrontRegardless() {

@@ -15,6 +15,7 @@ enum ShortcutRegistrationState: Equatable {
     case ready(String)
     case awaitingPermission(String)
     case failed(String)
+    case layoutConflict(String)
     case unavailable(String)
 
     var isRegistered: Bool {
@@ -24,6 +25,11 @@ enum ShortcutRegistrationState: Equatable {
 
     var isFailure: Bool {
         if case .failed = self { return true }
+        return false
+    }
+
+    var isLayoutConflict: Bool {
+        if case .layoutConflict = self { return true }
         return false
     }
 
@@ -40,6 +46,7 @@ enum ShortcutRegistrationState: Equatable {
         case .ready(let value),
              .awaitingPermission(let value),
              .failed(let value),
+             .layoutConflict(let value),
              .unavailable(let value):
             return value
         }
@@ -96,6 +103,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
     private var triggerByID: [UInt32: GlobalShortcutTrigger] = [:]
     private var pressedHotKeyIDs = Set<UInt32>()
 
+    private(set) var keyboardLayout: KeyboardLayoutProfile = KeyboardLayout.current()
     private(set) var requestedSettings = ShortcutSettings.disabled
     private(set) var requestedTaskbarEnabled = true
     private(set) var requestedAppPanelEnabled = true
@@ -208,6 +216,10 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         actionStates.values.contains(where: \.isFailure) || taskbarSlotsState.isFailure
     }
 
+    var hasLayoutConflict: Bool {
+        actionStates.values.contains(where: \.isLayoutConflict)
+    }
+
     var awaitingPermission: Bool {
         actionStates.values.contains(where: \.isAwaitingPermission)
     }
@@ -231,7 +243,9 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         if hasRegistrationFailure { return L10n.tr("Attention needed") }
         if awaitingPermission { return L10n.fmt("%@ permission required.", WindowControlPermission.name) }
         let count = activeRegisteredCount
-        if count == 0 { return L10n.tr("Off") }
+        if count == 0 {
+            return hasLayoutConflict ? L10n.tr("Unavailable on current layout") : L10n.tr("Off")
+        }
         if count == 1, appPanelRegistered {
             return appPanelState.message
         }
@@ -257,25 +271,56 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
     var stickiesSummaryStatus: String {
         let configured = ShortcutAction.stickiesActions.filter { requestedSettings.bindings[$0] != nil }
         if configured.isEmpty { return L10n.tr("None configured") }
-        return configured.map { L10n.fmt("%1$@: %2$@", $0.title, requestedSettings.bindings[$0]!.title) }.joined(separator: ", ")
+        return configured.map {
+            L10n.fmt("%1$@: %2$@", $0.title, keyboardLayout.title(for: requestedSettings.bindings[$0]!))
+        }.joined(separator: ", ")
     }
 
     var runningAppsSummaryStatus: String {
         guard let combo = requestedSettings.bindings[.toggleRunningApps] else {
             return L10n.tr("Not set")
         }
-        return combo.title
+        return keyboardLayout.title(for: combo)
     }
 
     var statusFingerprint: String {
         let actionPart = ShortcutAction.allCases
             .map { "\($0.rawValue)=\(actionStates[$0]?.message ?? "Off")" }
             .joined(separator: "|")
-        return "\(requestedTaskbarEnabled)|\(requestedAppPanelEnabled)|\(paused)|\(recording)|\(restorationRequired)|\(taskbarSlotsState.message)|\(slotOverlayVisible)|\(actionPart)"
+        return "\(keyboardLayout.identifier)|\(requestedTaskbarEnabled)|\(requestedAppPanelEnabled)|\(paused)|\(recording)|\(restorationRequired)|\(taskbarSlotsState.message)|\(slotOverlayVisible)|\(actionPart)"
     }
 
     func state(for action: ShortcutAction) -> ShortcutRegistrationState {
         actionStates[action] ?? .off
+    }
+
+    func updateKeyboardLayout(_ layout: KeyboardLayoutProfile) {
+        let previous = keyboardLayout
+        keyboardLayout = layout
+        guard configured, !paused, !recording else { changed?(); return }
+        // Changing the displayed letter alone must not release registered physical shortcuts.
+        let actions = requestedSettings.activeSingleBindings(
+            stickiesEnabled: requestedStickiesEnabled, runningAppsEnabled: requestedRunningAppsEnabled
+        ).filter { Self.allowsAction($0.0, taskbarEnabled: requestedTaskbarEnabled, appPanelEnabled: requestedAppPanelEnabled) }
+        if !actions.contains(where: { previous.isReservedBySystem($0.1) != layout.isReservedBySystem($0.1) }) {
+            for (action, combo) in actions {
+                if state(for: action).isRegistered {
+                    actionStates[action] = .ready(L10n.fmt("Ready (%@)", layout.title(for: combo)))
+                } else if state(for: action).isLayoutConflict {
+                    actionStates[action] = .layoutConflict(L10n.fmt("%@ is reserved by macOS on the current keyboard layout.", layout.title(for: combo)))
+                }
+            }
+            changed?()
+            return
+        }
+        configured = false
+        configure(
+            settings: requestedSettings,
+            taskbarEnabled: requestedTaskbarEnabled,
+            appPanelEnabled: requestedAppPanelEnabled,
+            stickiesEnabled: requestedStickiesEnabled,
+            runningAppsEnabled: requestedRunningAppsEnabled
+        )
     }
 
     func configure(
@@ -316,11 +361,16 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         }
 
         var candidates: [(trigger: GlobalShortcutTrigger, id: UInt32, combo: KeyCombo)] = []
+        var layoutConflictedActions: [(action: ShortcutAction, combo: KeyCombo)] = []
         for (action, combo) in normalized.activeSingleBindings(
             stickiesEnabled: stickiesEnabled,
             runningAppsEnabled: runningAppsEnabled
         ) where Self.allowsAction(action, taskbarEnabled: taskbarEnabled, appPanelEnabled: appPanelEnabled) {
-            candidates.append((.action(action), action.hotKeyID, combo))
+            if keyboardLayout.isReservedBySystem(combo) {
+                layoutConflictedActions.append((action, combo))
+            } else {
+                candidates.append((.action(action), action.hotKeyID, combo))
+            }
         }
         let taskbarSlotsEnabled = taskbarEnabled && normalized.taskbarSlotModifier != .off
         if taskbarSlotsEnabled {
@@ -404,6 +454,12 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
             }
         }
 
+        for entry in layoutConflictedActions {
+            actionStates[entry.action] = .layoutConflict(
+                L10n.fmt("%@ is reserved by macOS on the current keyboard layout.", keyboardLayout.title(for: entry.combo))
+            )
+        }
+
         var failedSlots: [Int] = []
         let context = Unmanaged.passUnretained(self).toOpaque()
 
@@ -444,7 +500,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
             triggerByID[entry.id] = entry.trigger
             switch entry.trigger {
             case .action(let action):
-                actionStates[action] = .ready(L10n.fmt("Ready (%@)", entry.combo.title))
+                actionStates[action] = .ready(L10n.fmt("Ready (%@)", keyboardLayout.title(for: entry.combo)))
             case .taskbarSlot(let slot):
                 registeredSlotNumbers.insert(slot)
             }

@@ -81,6 +81,14 @@ final class ShelfPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if super.performKeyEquivalent(with: event) { return true }
+        if let editor = firstResponder as? NSTextView, !editor.hasMarkedText() {
+            return LocalKeyEquivalentMenu.performStandardEdit(with: event, on: editor)
+        }
+        return false
+    }
 }
 
 @MainActor final class ShelfPageLayout {
@@ -2782,10 +2790,10 @@ final class ShelfTile: NSView {
         if browseTransition.active && event.keyCode != 53 {
             if event.modifierFlags.contains(.command), event.keyCode == 49 { return false }
             if !browseTransition.previewing && (pagingKey || browseTransition.nearRest) { cancelBrowseTransition() }
-            else if event.keyCode == 48 || (event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "f") { cancelBrowseTransition() }
+            else if event.keyCode == 48 || LocalKeyEquivalentMenu.command(for: event) == "f" { cancelBrowseTransition() }
             else { return true }
         }
-        if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "f" { focusSearch(); return true }
+        if LocalKeyEquivalentMenu.command(for: event) == "f" { focusSearch(); return true }
         if event.keyCode == 53 { escape?(); return true }
         if event.modifierFlags.contains(.command), event.keyCode == 49 { return false }
         if verticalList && modifiers.isEmpty && (event.keyCode == 121 || event.keyCode == 116) {

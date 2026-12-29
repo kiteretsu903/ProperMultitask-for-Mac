@@ -5,6 +5,14 @@ import XCTest
 @testable import MacTaskbar
 import TaskbarCore
 
+extension KeyboardLayout {
+    static func profile(forInputSourceID identifier: String) -> KeyboardLayoutProfile? {
+        let filter = [kTISPropertyInputSourceID as String: identifier] as CFDictionary
+        let sources = TISCreateInputSourceList(filter, true).takeRetainedValue() as! [TISInputSource]
+        return sources.first.flatMap { profile(from: $0) }
+    }
+}
+
 final class WindowSwitcherTests: XCTestCase {
     func testCommandReleaseEscapeAndConsumedKeyPairs() {
         var keys = SwitcherKeys()
@@ -135,7 +143,7 @@ final class WindowSwitcherTests: XCTestCase {
         _ = NSApplication.shared
         let win = SettingsNSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
         let recorder = ShortcutRecordingControl(frame: NSRect(x: 10, y: 10, width: 180, height: 26))
-        recorder.synchronize(value: nil, label: "Window Switcher", identifier: "test-switcher-recorder", enabled: true, mode: .windowSwitcher)
+        recorder.synchronize(value: nil, label: "Window Switcher", identifier: "test-switcher-recorder", enabled: true, keyboardLayout: KeyboardLayout.current(), mode: .windowSwitcher)
         var recorded: [KeyCombo?] = []
         var recordingStates: [Bool] = []
         recorder.onChange = { recorded.append($0) }
@@ -176,6 +184,129 @@ final class WindowSwitcherTests: XCTestCase {
         XCTAssertEqual(recorded.first??.keyCode, 48)
         XCTAssertEqual(recorded.first??.modifiers, KeyCombo.controlBit)
         XCTAssertEqual(recorded.first??.keyName, "Tab")
+    }
+
+    @MainActor func testRealMacOSKeyboardLayoutsSwitcherConflictsPrecedenceAndPersistence() throws {
+        _ = NSApplication.shared
+        let us = try XCTUnwrap(KeyboardLayout.profile(forInputSourceID: "com.apple.keylayout.US"))
+        let french = try XCTUnwrap(KeyboardLayout.profile(forInputSourceID: "com.apple.keylayout.French"))
+        let german = try XCTUnwrap(KeyboardLayout.profile(forInputSourceID: "com.apple.keylayout.German"))
+        let dvorak = try XCTUnwrap(KeyboardLayout.profile(forInputSourceID: "com.apple.keylayout.Dvorak"))
+        let dvorakQwerty = try XCTUnwrap(KeyboardLayout.profile(forInputSourceID: "com.apple.keylayout.DVORAK-QWERTYCMD"))
+        let russian = try XCTUnwrap(KeyboardLayout.profile(forInputSourceID: "com.apple.keylayout.Russian"))
+
+        // Verify real macOS UCKeyTranslate output without mutating active system input sources.
+        XCTAssertEqual(us.character(forKeyCode: 0, commandModifier: false), "a")
+        XCTAssertEqual(french.character(forKeyCode: 0, commandModifier: false), "q")
+        XCTAssertEqual(french.character(forKeyCode: 6, commandModifier: false), "w")
+        XCTAssertEqual(german.character(forKeyCode: 16, commandModifier: false), "z")
+        XCTAssertEqual(german.character(forKeyCode: 6, commandModifier: false), "y")
+        XCTAssertEqual(dvorak.character(forKeyCode: 13, commandModifier: true), ",")
+        XCTAssertEqual(dvorakQwerty.character(forKeyCode: 13, commandModifier: false), ",")
+        XCTAssertEqual(dvorakQwerty.character(forKeyCode: 13, commandModifier: true), "w")
+        XCTAssertEqual(russian.character(forKeyCode: 0, commandModifier: false), "ф")
+        XCTAssertEqual(russian.character(forKeyCode: 0, commandModifier: true), "a")
+
+        // Record US Option+A in ShortcutRecordingControl, then verify French AZERTY rejects Option+Q (keyCode 0)
+        // and accepts Option+A (keyCode 12) using the live layout.
+        let win = SettingsNSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+        let recorder = ShortcutRecordingControl(frame: NSRect(x: 10, y: 10, width: 180, height: 26))
+        recorder.synchronize(value: nil, label: "Window Switcher", identifier: "test-layout-recorder", enabled: true, keyboardLayout: us, mode: .windowSwitcher)
+        var recorded: KeyCombo?
+        recorder.onChange = { recorded = $0 }
+        win.contentView?.addSubview(recorder)
+        win.makeKeyAndOrderFront(nil)
+        defer { win.orderOut(nil) }
+
+        func key(_ code: UInt16, _ mods: NSEvent.ModifierFlags) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: win.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))
+        }
+
+        recorder.beginRecording()
+        XCTAssertTrue(win.performKeyEquivalent(with: try key(0, [.option])))
+        let optA = try XCTUnwrap(recorded)
+        XCTAssertEqual(optA, KeyCombo(keyCode: 0, modifiers: KeyCombo.optionBit, keyName: "A"))
+
+        recorded = nil
+        recorder.synchronize(value: optA, label: "Window Switcher", identifier: "test-layout-recorder", enabled: true, keyboardLayout: french, mode: .windowSwitcher)
+        recorder.beginRecording()
+        // On French AZERTY, keyCode 0 is Q (switcher quit) and keyCode 6 is W (switcher close) -> rejected.
+        XCTAssertTrue(win.performKeyEquivalent(with: try key(0, [.option])))
+        XCTAssertTrue(win.performKeyEquivalent(with: try key(6, [.option])))
+        XCTAssertTrue(recorder.recording && recorded == nil)
+        // On French AZERTY, keyCode 12 is A -> accepted.
+        XCTAssertTrue(win.performKeyEquivalent(with: try key(12, [.option])))
+        XCTAssertFalse(recorder.recording)
+        XCTAssertEqual(recorded?.keyCode, 12)
+        XCTAssertEqual(recorded?.keyName, "A")
+
+        // When US Option+A becomes Option+Q on AZERTY, trigger stays usable and takes precedence over Quit,
+        // while Close (AZERTY W = keyCode 6) continues working.
+        let frenchActions = french.switcherActionKeyCodes(for: optA)
+        XCTAssertEqual(frenchActions.close, UInt32(kVK_ANSI_Z))
+        XCTAssertEqual(frenchActions.quit, UInt32(kVK_ANSI_A))
+        var keys = SwitcherKeys(shortcut: optA, closeKeyCode: Int(frenchActions.close), quitKeyCode: Int(frenchActions.quit))
+        func send(_ type: CGEventType, _ code: Int, _ flags: CGEventFlags) -> (consume: Bool, command: SwitcherCommand?) {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: type == .keyDown)!
+            event.flags = flags
+            return keys.handle(type, event: event)
+        }
+        XCTAssertEqual(send(.keyDown, kVK_ANSI_A, .maskAlternate).command, .step(1))
+        XCTAssertEqual(send(.keyDown, kVK_ANSI_A, .maskAlternate).command, .step(1))
+        XCTAssertEqual(send(.keyDown, kVK_ANSI_A, [.maskAlternate, .maskShift]).command, .step(-1))
+        XCTAssertEqual(send(.keyDown, kVK_ANSI_Z, .maskAlternate).command, .close)
+
+        // End-to-end persistence, SettingsPanelModel conflict warnings, and auto-clear without rewriting UserDefaults.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("switcher-layout-" + UUID().uuidString)
+        let suite = "app.mactaskbar.switcher.layout." + UUID().uuidString
+        let controller = TaskbarController(stateDirectory: dir, settingsSuite: suite)
+        defer {
+            controller.shelf.dismiss(.hostShutdown)
+            controller.stopOpeningInputs(); controller.stopInventoryRefresh(); controller.workArea.stop()
+            controller.panels.values.forEach { $0.stopPresentation() }; controller.panels.removeAll()
+            controller.desktopPanelCache.removeAll()
+            controller.settings.defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        controller.service.onlyPID = -1
+        controller.settings.taskbarEnabled = false
+        controller.settings.appPanelEnabled = false
+        controller.settings.windowGesturesEnabled = false
+        controller.settings.windowSwitcherEnabled = true
+        var sc = controller.settings.shortcutSettings
+        XCTAssertTrue(sc.setSwitcherShortcut(optA))
+        controller.settings.shortcutSettings = sc
+        controller.start(launchedAtLogin: true)
+
+        let model = SettingsPanelModel(settings: controller.settings, controller: controller)
+        controller.updateKeyboardLayout(us)
+        XCTAssertNil(model.windowSwitcherLayoutConflict)
+        XCTAssertFalse(model.sidebarWarning(for: .switcher))
+
+        controller.updateKeyboardLayout(french)
+        XCTAssertEqual(model.windowSwitcherLayoutConflict, .unavailableAction(.quitApp))
+        XCTAssertTrue(model.sidebarWarning(for: .switcher))
+        XCTAssertEqual(model.keyboardLayout.switcherTitle(for: controller.settings.shortcutSettings.switcherShortcut), "⌥Q")
+        // Persisted user preference must not be rewritten or cleared.
+        XCTAssertEqual(Settings(suite: suite).shortcutSettings.switcherShortcut, optA)
+
+        // Switching back to US clears conflict automatically.
+        controller.updateKeyboardLayout(us)
+        XCTAssertNil(model.windowSwitcherLayoutConflict)
+        XCTAssertFalse(model.sidebarWarning(for: .switcher))
+        XCTAssertEqual(model.keyboardLayout.switcherTitle(for: controller.settings.shortcutSettings.switcherShortcut), "⌥A")
+
+        // US Cmd+Y becoming German Cmd+Z reports reservedBySystem and clears when disabled or switched back.
+        let cmdY = KeyCombo(keyCode: 16, modifiers: KeyCombo.commandBit, keyName: "Y")
+        XCTAssertTrue(sc.setSwitcherShortcut(cmdY))
+        controller.settings.shortcutSettings = sc
+        controller.updateKeyboardLayout(german)
+        XCTAssertEqual(model.windowSwitcherLayoutConflict, .reservedBySystem)
+        XCTAssertEqual(Settings(suite: suite).shortcutSettings.switcherShortcut, cmdY)
+        controller.settings.windowSwitcherEnabled = false
+        model.refresh()
+        XCTAssertNil(model.windowSwitcherLayoutConflict)
+        XCTAssertFalse(model.sidebarWarning(for: .switcher))
     }
 
     private func item(_ id: UInt32, _ app: String, canPreview: Bool = true) -> SwitcherItem {

@@ -156,6 +156,7 @@ import TaskbarCore
     var missing: [WindowIdentity: Int] = [:]
     var scanCount = 0
     var tokens: [NSObjectProtocol] = []
+    private var inputSourceObserver: NSObjectProtocol?
     private var unlockObserver: NSObjectProtocol?
     var runningAppsObserver: NSKeyValueObservation?
     private var appearanceObserver: NSKeyValueObservation?
@@ -540,6 +541,12 @@ import TaskbarCore
             self?.writeStatus()
             self?.refreshSetupAlerts()
         }
+        inputSourceObserver = DistributedNotificationCenter.default().addObserver(
+            forName: KeyboardLayout.inputSourceChangedNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateKeyboardLayout(KeyboardLayout.current()) }
+        }
+        updateKeyboardLayout(KeyboardLayout.current())
         configureOpeningShortcut()
         refreshSetupAlerts()
         syncMouseMonitors()
@@ -998,6 +1005,14 @@ import TaskbarCore
         }
         startWatchdogIfNeeded()
     }
+    func updateKeyboardLayout(_ layout: KeyboardLayoutProfile) {
+        guard layout != globalShortcut.keyboardLayout else { return }
+        globalShortcut.updateKeyboardLayout(layout)
+        let wasFailed = windowSwitcher.failed
+        configureSwitcher()
+        if wasFailed != windowSwitcher.failed { refreshSetupAlerts() }
+    }
+
     private func configureSwitcher() {
         windowSwitcher.configure(
             enabled: settings.windowSwitcherEnabled,
@@ -1597,6 +1612,10 @@ import TaskbarCore
         runningApps.hide(animated:false)
         runningAppsMonitor.stop()
         fileDragProbe.reset(); fileDragProbe.changed = nil
+        if let inputSourceObserver {
+            DistributedNotificationCenter.default().removeObserver(inputSourceObserver)
+            self.inputSourceObserver = nil
+        }
         if let unlockObserver {
             DistributedNotificationCenter.default().removeObserver(unlockObserver)
             self.unlockObserver = nil

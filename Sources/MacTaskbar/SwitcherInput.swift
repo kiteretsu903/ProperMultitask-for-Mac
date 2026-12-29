@@ -132,9 +132,9 @@ final class SwitcherInput {
         self.deliver = deliver
     }
 
-    func update(shortcut: KeyCombo) {
+    func update(shortcut: KeyCombo, closeKeyCode: Int, quitKeyCode: Int) {
         lock.withLock {
-            keys = SwitcherKeys(shortcut: shortcut, closeKeyCode: keys.closeKeyCode, quitKeyCode: keys.quitKeyCode)
+            keys = SwitcherKeys(shortcut: shortcut, closeKeyCode: closeKeyCode, quitKeyCode: quitKeyCode)
         }
     }
 

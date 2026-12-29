@@ -107,8 +107,7 @@ enum SettingsPage: String, CaseIterable {
 @MainActor final class SettingsNSWindow: NSWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if super.performKeyEquivalent(with: event) { return true }
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
-        if attachedSheet == nil, mods == [.command], event.charactersIgnoringModifiers?.lowercased() == "w" {
+        if attachedSheet == nil, LocalKeyEquivalentMenu.command(for: event) == "w" {
             performClose(nil)
             return true
         }

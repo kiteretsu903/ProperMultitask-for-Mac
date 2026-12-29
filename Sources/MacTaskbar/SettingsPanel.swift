@@ -34,6 +34,7 @@ struct ShelfCategoryManagerData {
     weak var owner: SettingsWindow?
     @Published private(set) var revision = 0
     @Published var exclusionErrors: [ExclusionErrorScope: String] = [:]
+    var keyboardLayout: KeyboardLayoutProfile { controller.globalShortcut.keyboardLayout }
     let excludedAppMetadata = ExcludedAppMetadataLoader()
     private var fingerprint = ""
 
@@ -41,6 +42,11 @@ struct ShelfCategoryManagerData {
         self.settings = settings
         self.controller = controller
         excludedAppMetadata.changed = { [weak self] in self?.objectWillChange.send() }
+    }
+
+    var windowSwitcherLayoutConflict: SwitcherLayoutConflict? {
+        guard settings.windowSwitcherEnabled else { return nil }
+        return keyboardLayout.switcherLayoutConflict(for: settings.shortcutSettings.switcherShortcut)
     }
 
     func binding<Value>(_ key: ReferenceWritableKeyPath<Settings, Value>) -> Binding<Value> {
@@ -243,11 +249,12 @@ struct ShelfCategoryManagerData {
         case .launchpad:
             return (settings.appPanelEnabled && shelfGestureShowsWarning) || shelfSaveError != nil
         case .switcher:
-            return settings.windowSwitcherEnabled && controller.windowSwitcher.failed
+            return settings.windowSwitcherEnabled && (controller.windowSwitcher.failed || windowSwitcherLayoutConflict != nil)
         case .gestures:
             return settings.windowGesturesEnabled && windowGestureShowsWarning
         case .shortcuts:
-            return shortcutNeedsRecovery || controller.globalShortcut.awaitingPermission
+            return shortcutNeedsRecovery || controller.globalShortcut.awaitingPermission ||
+                controller.globalShortcut.hasLayoutConflict || windowSwitcherLayoutConflict != nil
         default:
             return false
         }
@@ -662,7 +669,7 @@ struct ShelfCategoryManagerData {
                 )
                 moduleRow(
                     page: .switcher,
-                    subtitle: L10n.fmt("Switch windows visually with %@.", settings.shortcutSettings.switcherShortcut.title),
+                    subtitle: L10n.fmt("Switch windows visually with %@.", model.keyboardLayout.switcherTitle(for: settings.shortcutSettings.switcherShortcut)),
                     key: \Settings.windowSwitcherEnabled,
                     id: "window-switcher"
                 )

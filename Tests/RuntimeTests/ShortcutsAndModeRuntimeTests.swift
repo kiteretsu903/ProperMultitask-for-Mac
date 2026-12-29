@@ -251,6 +251,64 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         XCTAssertTrue(manager.state(for: .toggleAutoHideTaskbar).isRegistered && manager.state(for: .toggleStickies).isRegistered)
         XCTAssertEqual(manager.registeredSlotNumbers, Set([1, 2, 4, 5, 6, 7, 8, 9]))
 
+        // 1b. Layout changes block protected system Command shortcuts without hijacking or mutating user settings,
+        // refresh visible labels dynamically, respect disabled modules, and recover automatically when switching back.
+        let us = try XCTUnwrap(KeyboardLayout.profile(forInputSourceID: "com.apple.keylayout.US"))
+        let french = try XCTUnwrap(KeyboardLayout.profile(forInputSourceID: "com.apple.keylayout.French"))
+        let german = try XCTUnwrap(KeyboardLayout.profile(forInputSourceID: "com.apple.keylayout.German"))
+        var registeredIDs = Set<UInt32>()
+        var registrationCount = 0
+        let layoutManager = GlobalShortcutManager(
+            directory: dir, allowSystemOverride: false, control: StubHotKeyControl(enabled: false), permission: { true },
+            registerHotKey: { id, _, _ in
+                registrationCount += 1
+                registeredIDs.insert(id)
+                return (noErr, { registeredIDs.remove(id) })
+            }
+        )
+        defer { layoutManager.stop() }
+        var layoutSettings = ShortcutSettings(appPanelMode: .custom)
+        let cmdY = KeyCombo(keyCode: 16, modifiers: KeyCombo.commandBit, keyName: "Y")
+        let optA = KeyCombo(keyCode: 0, modifiers: KeyCombo.optionBit, keyName: "A")
+        layoutSettings.assign(cmdY, to: .toggleAppPanel)
+        layoutSettings.assign(optA, to: .openSettings)
+        layoutSettings.setTaskbarSlotModifier(.option)
+        layoutManager.updateKeyboardLayout(us)
+        layoutManager.configure(settings: layoutSettings, taskbarEnabled: true, appPanelEnabled: true, stickiesEnabled: true)
+        XCTAssertTrue(registeredIDs.contains(ShortcutAction.toggleAppPanel.hotKeyID))
+        XCTAssertTrue(registeredIDs.contains(ShortcutAction.openSettings.hotKeyID))
+        XCTAssertEqual(layoutManager.state(for: .toggleAppPanel), .ready(L10n.fmt("Ready (%@)", "⌘Y")))
+        XCTAssertEqual(layoutManager.state(for: .openSettings), .ready(L10n.fmt("Ready (%@)", "⌥A")))
+        XCTAssertEqual(layoutManager.registeredSlotNumbers.count, 9)
+
+        let initialRegistrations = registrationCount
+        layoutManager.updateKeyboardLayout(french)
+        XCTAssertEqual(registrationCount, initialRegistrations)
+        XCTAssertEqual(layoutManager.state(for: .openSettings), .ready(L10n.fmt("Ready (%@)", "⌥Q")))
+
+        // Switching to German QWERTZ makes keyCode 16 + Cmd = Cmd+Z (reserved): must NOT register/hijack,
+        // must report layoutConflict (not registration failure), and must keep settings intact.
+        layoutManager.updateKeyboardLayout(german)
+        XCTAssertFalse(registeredIDs.contains(ShortcutAction.toggleAppPanel.hotKeyID))
+        XCTAssertTrue(registeredIDs.contains(ShortcutAction.openSettings.hotKeyID))
+        XCTAssertTrue(layoutManager.state(for: .toggleAppPanel).isLayoutConflict)
+        XCTAssertFalse(layoutManager.hasRegistrationFailure)
+        XCTAssertEqual(layoutManager.requestedSettings.bindings[.toggleAppPanel], cmdY)
+
+        // Disabling App Panel while on German suppresses the layoutConflict for that disabled module.
+        layoutManager.configure(settings: layoutSettings, taskbarEnabled: true, appPanelEnabled: false, stickiesEnabled: true)
+        XCTAssertEqual(layoutManager.state(for: .toggleAppPanel), .off)
+        XCTAssertFalse(layoutManager.hasLayoutConflict)
+
+        // Re-enabling App Panel and switching to French AZERTY re-registers Cmd+Y and displays keyCode 0 + Option as ⌥Q.
+        layoutManager.configure(settings: layoutSettings, taskbarEnabled: true, appPanelEnabled: true, stickiesEnabled: true)
+        layoutManager.updateKeyboardLayout(french)
+        XCTAssertTrue(registeredIDs.contains(ShortcutAction.toggleAppPanel.hotKeyID))
+        XCTAssertEqual(layoutManager.state(for: .toggleAppPanel), .ready(L10n.fmt("Ready (%@)", "⌘Y")))
+        XCTAssertEqual(layoutManager.state(for: .openSettings), .ready(L10n.fmt("Ready (%@)", "⌥Q")))
+        XCTAssertEqual(layoutManager.requestedSettings.bindings[.openSettings]?.keyName, "A")
+        XCTAssertEqual(layoutManager.registeredSlotNumbers.count, 9)
+
         // 2. TaskbarController across all 16 module combinations, live toggling, shared inventory/snapshots, and UI release.
         let suite = "app.mactaskbar.test.modules.\(UUID().uuidString)"
         let ctrlDir = tempDir("ctrl-rt-")

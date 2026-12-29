@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import SwiftUI
 import TaskbarCore
 
@@ -105,6 +106,7 @@ import TaskbarCore
                             value: shortcutSettings.bindings[.toggleAppPanel],
                             label: L10n.tr("Toggle App Panel"),
                             identifier: "shortcut-recorder-toggleAppPanel",
+                            keyboardLayout: model.keyboardLayout,
                             autoStartToken: appPanelAutoStartToken,
                             onChange: { handleChange($0, for: .toggleAppPanel) },
                             onRecordingChanged: { model.controller.recordShortcut($0) }
@@ -164,6 +166,8 @@ import TaskbarCore
                     Spacer(minLength: 8)
                     retryButton.accessibilityIdentifier("shortcut-retry-button")
                 }
+            } else if case .layoutConflict(let message) = state {
+                warning(message).accessibilityIdentifier("shortcut-app-panel-status")
             }
         }
     }
@@ -371,6 +375,7 @@ import TaskbarCore
                     value: shortcutSettings.bindings[action],
                     label: action.title,
                     identifier: "shortcut-recorder-\(action.rawValue)",
+                    keyboardLayout: model.keyboardLayout,
                     onChange: { handleChange($0, for: action) },
                     onRecordingChanged: { model.controller.recordShortcut($0) }
                 )
@@ -385,6 +390,9 @@ import TaskbarCore
                     Spacer(minLength: 8)
                     retryButton
                 }
+            } else if case .layoutConflict(let message) = manager.state(for: action) {
+                warning(message)
+                    .accessibilityIdentifier("shortcut-layout-warning-\(action.rawValue)")
             }
         }
     }
@@ -405,7 +413,7 @@ import TaskbarCore
         switch conflict {
         case .singleOverSingle(let target, let combo, let existing):
             HStack(spacing: 8) {
-                Text(L10n.fmt("%1$@ is already used by %2$@.", combo.title, existing.title))
+                Text(L10n.fmt("%1$@ is already used by %2$@.", model.keyboardLayout.title(for: combo), existing.title))
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -427,7 +435,7 @@ import TaskbarCore
             }
         case .singleOverSlots(_, let combo, let modifier):
             HStack(spacing: 8) {
-                Text(L10n.fmt("%1$@ conflicts with Switch to items 1–9 (%2$@).", combo.title, modifier.summaryTitle))
+                Text(L10n.fmt("%1$@ conflicts with Switch to items 1–9 (%2$@).", model.keyboardLayout.title(for: combo), modifier.summaryTitle))
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -440,7 +448,7 @@ import TaskbarCore
             }
         case .singleOverSwitcher(_, let combo, let switcher):
             HStack(spacing: 8) {
-                Text(L10n.fmt("%1$@ conflicts with Window Switcher (%2$@).", combo.title, switcher.switcherPairTitle))
+                Text(L10n.fmt("%1$@ conflicts with Window Switcher (%2$@).", model.keyboardLayout.title(for: combo), model.keyboardLayout.switcherPairTitle(for: switcher)))
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -476,7 +484,7 @@ import TaskbarCore
             }
         case .slotsOverSwitcher(let modifier, let switcher):
             HStack(spacing: 8) {
-                Text(L10n.fmt("%1$@ conflicts with Window Switcher (%2$@).", modifier.summaryTitle, switcher.switcherPairTitle))
+                Text(L10n.fmt("%1$@ conflicts with Window Switcher (%2$@).", modifier.summaryTitle, model.keyboardLayout.switcherPairTitle(for: switcher)))
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -596,6 +604,7 @@ import TaskbarCore
                         value: recordingCustom ? nil : activeShortcut,
                         label: L10n.tr("Window Switcher"),
                         identifier: "shortcut-recorder-windowSwitcher",
+                        keyboardLayout: model.keyboardLayout,
                         mode: .windowSwitcher,
                         autoStartToken: customAutoStartToken,
                         onChange: { combo in
@@ -619,8 +628,16 @@ import TaskbarCore
                 conflictView(for: pendingConflict)
             }
 
+            if let layoutConflictMessage {
+                Text(layoutConflictMessage)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("shortcut-window-switcher-layout-warning")
+            }
+
             if settings.windowSwitcherEnabled && model.controller.windowSwitcher.failed {
-                Text(L10n.fmt("Could not capture %@. Check Accessibility access.", activeShortcut.title))
+                Text(L10n.fmt("Could not capture %@. Check Accessibility access.", model.keyboardLayout.switcherTitle(for: activeShortcut)))
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -630,6 +647,28 @@ import TaskbarCore
         .onChange(of: shortcutSettings) { _, _ in
             pendingConflict = nil
             recordingCustom = false
+        }
+    }
+
+    private var layoutConflictMessage: String? {
+        guard let conflict = model.windowSwitcherLayoutConflict else { return nil }
+        let heldMods = KeyCombo.modifierSymbols(for: activeShortcut.modifiers & KeyCombo.requiredModifierMask)
+        switch conflict {
+        case .reservedBySystem:
+            return L10n.fmt(
+                "%@ is reserved by macOS on the current keyboard layout, so Window Switcher is temporarily unavailable.",
+                model.keyboardLayout.switcherTitle(for: activeShortcut)
+            )
+        case .unavailableAction(.closeWindow):
+            return L10n.fmt(
+                "Close window (%@) is unavailable on the current keyboard layout because it conflicts with the Window Switcher shortcut.",
+                "\(heldMods)W"
+            )
+        case .unavailableAction(.quitApp):
+            return L10n.fmt(
+                "Quit app (%@) is unavailable on the current keyboard layout because it conflicts with the Window Switcher shortcut.",
+                "\(heldMods)Q"
+            )
         }
     }
 
@@ -658,7 +697,7 @@ import TaskbarCore
         case .actions(let combo, let actions):
             let names = actions.map(\.title).joined(separator: ", ")
             HStack(spacing: 8) {
-                Text(L10n.fmt("%1$@ is already used by %2$@.", combo.switcherPairTitle, names))
+                Text(L10n.fmt("%1$@ is already used by %2$@.", model.keyboardLayout.switcherPairTitle(for: combo), names))
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -682,7 +721,7 @@ import TaskbarCore
             }
         case .taskbarSlots(let combo, let modifier):
             HStack(spacing: 8) {
-                Text(L10n.fmt("%1$@ conflicts with Switch to items 1–9 (%2$@).", combo.switcherPairTitle, modifier.summaryTitle))
+                Text(L10n.fmt("%1$@ conflicts with Switch to items 1–9 (%2$@).", model.keyboardLayout.switcherPairTitle(for: combo), modifier.summaryTitle))
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -759,8 +798,12 @@ import TaskbarCore
         let settings = model.settings
         let shortcuts = model.binding(\Settings.shortcutSettings)
         let activeShortcut = settings.shortcutSettings.switcherShortcut
-        let heldMods = KeyCombo.modifierSymbols(for: activeShortcut.modifiers & KeyCombo.requiredModifierMask)
+        let layout = model.keyboardLayout
+        let heldMask = activeShortcut.modifiers & KeyCombo.requiredModifierMask
+        let heldMods = KeyCombo.modifierSymbols(for: heldMask)
         let groupMods = KeyCombo.modifierSymbols(for: activeShortcut.switcherGroupModifiers)
+        let withinKey = layout.displayKeyName(forKeyCode: UInt32(kVK_ANSI_Grave), modifiers: heldMask, fallback: "`")
+        let layoutConflict = model.windowSwitcherLayoutConflict
         Group {
             if !settings.windowSwitcherEnabled {
                 ModuleDisabledBanner(
@@ -780,7 +823,7 @@ import TaskbarCore
                     slider(L10n.tr("Show delay"),key:\Settings.switcherShowDelay,
                            range:Settings.switcherDelayRange,initial:Settings.defaultSwitcherDelay,unit:"ms",
                            reset:L10n.tr("Reset show delay"),id:"switcher-show-delay",resetID:"switcher-delay-reset")
-                    Text(L10n.fmt("Press %@ again to show the switcher immediately.", activeShortcut.switcherKeyTitle))
+                    Text(L10n.fmt("Press %@ again to show the switcher immediately.", layout.switcherKeyTitle(for: activeShortcut)))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section {
@@ -801,12 +844,18 @@ import TaskbarCore
                 Section {
                     SettingsDisclosure(title: L10n.tr("Keyboard shortcuts"), symbol: "keyboard") {
                         VStack(alignment: .leading, spacing: 10) {
-                            builtInRow(L10n.tr("Switch windows"), activeShortcut.switcherPairTitle)
+                            builtInRow(L10n.tr("Switch windows"), layout.switcherPairTitle(for: activeShortcut))
                             builtInRow(L10n.tr("Switch app groups"), "\(groupMods)← / \(groupMods)→")
-                            builtInRow(L10n.tr("Cycle within group"), "\(heldMods)`")
+                            builtInRow(L10n.tr("Cycle within group"), "\(heldMods)\(withinKey)")
                             builtInRow(L10n.tr("Navigate grid"), "\(heldMods)← ↑ ↓ →")
-                            builtInRow(L10n.tr("Close window"), "\(heldMods)W")
-                            builtInRow(L10n.tr("Quit app"), "\(heldMods)Q")
+                            builtInRow(
+                                L10n.tr("Close window"),
+                                layoutConflict == .unavailableAction(.closeWindow) ? L10n.tr("Unavailable") : "\(heldMods)W"
+                            )
+                            builtInRow(
+                                L10n.tr("Quit app"),
+                                layoutConflict == .unavailableAction(.quitApp) ? L10n.tr("Unavailable") : "\(heldMods)Q"
+                            )
                             builtInRow(L10n.tr("Close panel"), "⎋")
                         }
                     }

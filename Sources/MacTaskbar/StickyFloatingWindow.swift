@@ -10,13 +10,15 @@ import TaskbarCore
     override var canBecomeMain: Bool { false }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if mods == [.command], key == "w" {
-            onCloseFloating?()
+        if let onCloseFloating, LocalKeyEquivalentMenu.command(for: event) == "w" {
+            onCloseFloating()
             return true
         }
-        return super.performKeyEquivalent(with: event)
+        if super.performKeyEquivalent(with: event) { return true }
+        if let editor = firstResponder as? NSTextView, !editor.hasMarkedText() {
+            return LocalKeyEquivalentMenu.performStandardEdit(with: event, on: editor)
+        }
+        return false
     }
 
     override func cancelOperation(_ sender: Any?) {

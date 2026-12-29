@@ -1028,81 +1028,20 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
-
-        if mods == [.command] {
-            switch key {
-            case "b":
-                applyTextEdit(StickyMarkdown.toggleInlineMarker("**", in: string, selection: selectedRange()))
-                return true
-            case "i":
-                applyTextEdit(StickyMarkdown.toggleInlineMarker("*", in: string, selection: selectedRange()))
-                return true
-            case "e":
-                applyTextEdit(StickyMarkdown.toggleInlineMarker("`", in: string, selection: selectedRange()))
-                return true
-            case "n":
-                onCreateNew?()
-                return true
-            case "f":
-                if let onOpenSearch {
-                    onOpenSearch()
-                    return true
-                }
-            case "w":
-                if let onCloseFloating {
-                    onCloseFloating()
-                    return true
-                }
-            case "=", "+":
-                onAdjustFontSize?(1)
-                return true
-            case "-":
-                onAdjustFontSize?(-1)
-                return true
-            case "0":
-                onResetFontSize?()
-                return true
-            default:
-                break
-            }
-        } else if mods == [.command, .shift], key == "+" || key == "=" {
-            onAdjustFontSize?(1)
-            return true
-        } else if mods == [.command, .shift], key == "x" {
-            applyTextEdit(StickyMarkdown.toggleInlineMarker("~~", in: string, selection: selectedRange()))
-            return true
+        switch LocalKeyEquivalentMenu.command(for: event) {
+        case "b": applyTextEdit(StickyMarkdown.toggleInlineMarker("**", in: string, selection: selectedRange()))
+        case "i": applyTextEdit(StickyMarkdown.toggleInlineMarker("*", in: string, selection: selectedRange()))
+        case "e": applyTextEdit(StickyMarkdown.toggleInlineMarker("`", in: string, selection: selectedRange()))
+        case "X": applyTextEdit(StickyMarkdown.toggleInlineMarker("~~", in: string, selection: selectedRange()))
+        case "n": onCreateNew?()
+        case "f" where onOpenSearch != nil: onOpenSearch?()
+        case "w" where onCloseFloating != nil: onCloseFloating?()
+        case "=", "+": onAdjustFontSize?(1)
+        case "-": onAdjustFontSize?(-1)
+        case "0": onResetFontSize?()
+        default: return super.performKeyEquivalent(with: event)
         }
-
-        if super.performKeyEquivalent(with: event) { return true }
-
-        // Ensure standard edit shortcuts keep working inside an accessory NSPanel.
-        if mods == [.command] {
-            switch key {
-            case "z":
-                undoManager?.undo()
-                return true
-            case "x":
-                cut(nil)
-                return true
-            case "c":
-                copy(nil)
-                return true
-            case "v":
-                paste(nil)
-                return true
-            case "a":
-                selectAll(nil)
-                return true
-            default:
-                break
-            }
-        } else if mods == [.command, .shift], key == "z" {
-            undoManager?.redo()
-            return true
-        }
-        return false
+        return true
     }
 
     override func doCommand(by selector: Selector) {
