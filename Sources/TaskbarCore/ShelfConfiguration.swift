@@ -92,19 +92,78 @@ public enum ShelfAppearance: String, CaseIterable, Sendable {
     }
 }
 
-/// Existing explicit choices remain available; settings default to Soft Focus.
+public enum ShelfAnimationType: String, CaseIterable, Sendable {
+    case genie, scale, softFocus
+
+    public var title: String {
+        switch self {
+        case .genie: return L10n.tr("Genie")
+        case .scale: return L10n.tr("Scale")
+        case .softFocus: return L10n.tr("Soft Focus")
+        }
+    }
+}
+
+public enum ShelfAnimationSpeed: String, CaseIterable, Sendable {
+    case normal, fast
+
+    public var title: String {
+        switch self {
+        case .normal: return L10n.tr("Normal")
+        case .fast: return L10n.tr("Fast")
+        }
+    }
+
+    public var centeredPlaybackRate: Double {
+        self == .fast ? 1.3 : 1
+    }
+}
+
+/// Existing explicit choices remain available; settings default to Soft Focus at Normal speed.
 public enum ShelfAnimation: String, CaseIterable, Sendable {
     case genie, genieFast, scale, scaleFast, softFocus, softFocusFast
-    public var usesGenie: Bool { self == .genie || self == .genieFast }
-    public var usesSoftFocus: Bool { self == .softFocus || self == .softFocusFast }
+
+    public init(type: ShelfAnimationType, speed: ShelfAnimationSpeed) {
+        switch (type, speed) {
+        case (.genie, .normal): self = .genie
+        case (.genie, .fast): self = .genieFast
+        case (.scale, .normal): self = .scale
+        case (.scale, .fast): self = .scaleFast
+        case (.softFocus, .normal): self = .softFocus
+        case (.softFocus, .fast): self = .softFocusFast
+        }
+    }
+
+    public var type: ShelfAnimationType {
+        switch self {
+        case .genie, .genieFast: return .genie
+        case .scale, .scaleFast: return .scale
+        case .softFocus, .softFocusFast: return .softFocus
+        }
+    }
+
+    public var speed: ShelfAnimationSpeed {
+        switch self {
+        case .genieFast, .scaleFast, .softFocusFast: return .fast
+        case .genie, .scale, .softFocus: return .normal
+        }
+    }
+
+    public func with(type: ShelfAnimationType) -> Self {
+        Self(type: type, speed: speed)
+    }
+
+    public func with(speed: ShelfAnimationSpeed) -> Self {
+        Self(type: type, speed: speed)
+    }
+
+    public var usesGenie: Bool { type == .genie }
+    public var usesSoftFocus: Bool { type == .softFocus }
     public var playbackRate: Double {
         switch self {
         case .genieFast: return 1.25
         case .softFocusFast, .scaleFast: return 1.3
         default: return 1
         }
-    }
-    public var title: String {
-        switch self { case .genie: return L10n.tr("Genie"); case .genieFast: return L10n.tr("Genie Fast"); case .scale: return L10n.tr("Scale"); case .scaleFast: return L10n.tr("Scale Fast"); case .softFocus: return L10n.tr("Soft Focus"); case .softFocusFast: return L10n.tr("Soft Focus Fast") }
     }
 }

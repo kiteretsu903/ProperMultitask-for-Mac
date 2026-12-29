@@ -168,7 +168,7 @@ import TaskbarCore
     private var appliedRenderingMode: SurfaceRenderingMode = .normal
     private var appliedTheme = ""
     private var appliedOverlayOpacity: Double = 0
-    private var appliedRectangleBarHeight: Double?
+    private var appliedRectangleBarHeight: Double = 0
     private var appliedTaskbarEnabled = true
     private var appliedAppPanelEnabled = true
     private var appliedWindowSwitcherEnabled = true
@@ -228,7 +228,7 @@ import TaskbarCore
         appliedTaskbarEnabled = settings.taskbarEnabled
         appliedAppPanelEnabled = settings.appPanelEnabled
         appliedWindowSwitcherEnabled = settings.windowSwitcherEnabled
-        appliedRectangleBarHeight = (!settings.taskbarEnabled || settings.autoHideTaskbar) ? nil : settings.barStyle.metrics.barHeight
+        appliedRectangleBarHeight = (!settings.taskbarEnabled || settings.autoHideTaskbar) ? 0 : settings.barStyle.metrics.barHeight
         snapshots.stageManagerProtection = screenRecordingRequired && settings.previewStageManagerProtection
         snapshots.maximumCacheBytes = (screenRecordingRequired && settings.previewImageCaching) ? SnapshotService.defaultMaximumCacheBytes : 0
         fileDragProbe.changed = { [weak self] in self?.updateMousePassthrough() }
@@ -444,7 +444,7 @@ import TaskbarCore
                 self.clearNotificationBadges()
             }
             self.scheduleBadgeTimerIfNeeded()
-            let nextRectangleBarHeight = (!self.settings.taskbarEnabled || self.settings.autoHideTaskbar) ? nil : self.settings.barStyle.metrics.barHeight
+            let nextRectangleBarHeight = (!self.settings.taskbarEnabled || self.settings.autoHideTaskbar) ? 0 : self.settings.barStyle.metrics.barHeight
             let rectangleHeightChanged = self.appliedRectangleBarHeight != nextRectangleBarHeight
             self.appliedRectangleBarHeight = nextRectangleBarHeight
             if rectangleHeightChanged {
@@ -665,6 +665,7 @@ import TaskbarCore
                     self.triggerValidityBurst()
                     self.startValidityChecks()
                     self.refresh()
+                    if !self.sharedWindowInventoryActive { self.rectangle.refresh(self) }
                 }
             })
         }
@@ -896,7 +897,7 @@ import TaskbarCore
     func stopOpeningInputs() {
         openingInputsStopped = true; shortcutRecording = false
         wakeInputRetryWork?.cancel(); wakeInputRetryWork = nil; pendingWakeInputRetries = []
-        windowSwitcher.configure(enabled: settings.windowSwitcherEnabled, paused: true)
+        windowSwitcher.configure(enabled: settings.windowSwitcherEnabled, paused: true, shortcut: settings.shortcutSettings.switcherShortcut)
         globalShortcut.stop(); globalGesture.stop(); windowGesture.stop()
     }
     func resumeOpeningInputs() { openingInputsStopped = false; configureOpeningShortcut() }
@@ -1000,7 +1001,8 @@ import TaskbarCore
     private func configureSwitcher() {
         windowSwitcher.configure(
             enabled: settings.windowSwitcherEnabled,
-            paused: !allowSystemIntegration || openingInputsStopped || openingInputSuspended || shortcutRecording
+            paused: !allowSystemIntegration || openingInputsStopped || openingInputSuspended || shortcutRecording,
+            shortcut: settings.shortcutSettings.switcherShortcut
         )
         snapshots.configureFirstFrames(enabled: allowSystemIntegration && settings.windowSwitcherEnabled &&
             settings.previewImageCaching, windows: windows)

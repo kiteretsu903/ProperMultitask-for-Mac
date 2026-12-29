@@ -2051,7 +2051,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     self.finishReveal(epoch:epoch,opening:opening,reduced:reduced)
                     return
                 }
-                let motion = ShelfCenteredRevealMotion(closing:!opening,reduced:reduced,from:currentProgress)
+                let motion = ShelfCenteredRevealMotion(closing:!opening,reduced:reduced,from:currentProgress,speed:self.animation.speed)
                 if motion.duration == 0 {
                     self.centeredRevealMotion = nil
                     self.finishReveal(epoch:epoch,opening:opening,reduced:reduced)

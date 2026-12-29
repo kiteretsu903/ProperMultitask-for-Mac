@@ -83,6 +83,35 @@ final class AppPanelMotionRuntimeTests: XCTestCase {
             try await waitUntil("Reduced fade settle") { !portal.presentationAnimating }
         }
         try await portal.stop()
+
+        // Centered presentation applies Normal vs Fast speed (1.3x, even when stored type is Genie).
+        let speedDir = FileManager.default.temporaryDirectory.appendingPathComponent("centered-speed-rt-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: speedDir) }
+        let speedPortal = ShelfPortal(directory: speedDir, catalogueProvider: ApplicationIndex(directory: speedDir, roots: []), gestureReduceMotion: { false })
+        speedPortal.configure(.init(), alignment: .center, animation: .genieFast, style: .init(), centeredPresentation: true); speedPortal.start()
+        defer { Task { try? await speedPortal.stop() } }
+
+        speedPortal.toggleFromShortcut(at: .zero, on: screen, style: .init())
+        let speedHost = try XCTUnwrap(speedPortal.panel?.contentView as? ShelfRevealHost)
+        let speedMotionLayer = try XCTUnwrap(speedHost.canvas.superview?.layer)
+        try await waitUntil("Centered fast open start") { speedHost.isRevealing }
+        let fastOpen = try XCTUnwrap(speedMotionLayer.animation(forKey: "shelf-reveal") as? CAAnimationGroup)
+        XCTAssertEqual(fastOpen.duration, ShelfCenteredRevealMotion.openDuration / 1.3, accuracy: 0.01)
+        try await waitUntil("Centered fast open settle") { !speedPortal.presentationAnimating }
+
+        speedPortal.dismiss(.escape)
+        try await waitUntil("Centered fast close start") { speedHost.isRevealing }
+        let fastClose = try XCTUnwrap(speedMotionLayer.animation(forKey: "shelf-reveal") as? CAAnimationGroup)
+        XCTAssertEqual(fastClose.duration, ShelfCenteredRevealMotion.closeDuration / 1.3, accuracy: 0.01)
+        try await waitUntil("Centered fast close settle") { !speedPortal.presentationAnimating }
+
+        speedPortal.configure(.init(), alignment: .center, animation: .genie, style: .init(), centeredPresentation: true)
+        speedPortal.toggleFromShortcut(at: .zero, on: screen, style: .init())
+        try await waitUntil("Centered normal open start") { speedHost.isRevealing }
+        let normalOpen = try XCTUnwrap(speedMotionLayer.animation(forKey: "shelf-reveal") as? CAAnimationGroup)
+        XCTAssertEqual(normalOpen.duration, ShelfCenteredRevealMotion.openDuration, accuracy: 0.01)
+        try await waitUntil("Centered normal open settle") { !speedPortal.presentationAnimating }
+        try await speedPortal.stop()
     }
 
     func testGlobalPinchStateMachineServiceLifecycleAndPortalTracking() async throws {

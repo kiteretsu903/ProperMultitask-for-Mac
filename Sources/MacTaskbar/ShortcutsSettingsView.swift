@@ -9,7 +9,9 @@ import TaskbarCore
     private enum PendingConflict: Equatable {
         case singleOverSingle(target: ShortcutAction, combo: KeyCombo, existing: ShortcutAction)
         case singleOverSlots(target: ShortcutAction, combo: KeyCombo, modifier: TaskbarSlotModifier)
+        case singleOverSwitcher(target: ShortcutAction, combo: KeyCombo, switcher: KeyCombo)
         case slotsOverSingle(modifier: TaskbarSlotModifier, conflicting: [ShortcutAction])
+        case slotsOverSwitcher(modifier: TaskbarSlotModifier, switcher: KeyCombo)
     }
 
     private var settings: Settings { model.settings }
@@ -36,6 +38,10 @@ import TaskbarCore
         Binding(
             get: { shortcutSettings.taskbarSlotModifier },
             set: { nextModifier in
+                if shortcutSettings.conflictsWithWindowSwitcher(for: nextModifier) {
+                    pendingConflict = .slotsOverSwitcher(modifier: nextModifier, switcher: shortcutSettings.switcherShortcut)
+                    return
+                }
                 let conflicts = shortcutSettings.conflictingActions(for: nextModifier)
                 if !conflicts.isEmpty {
                     pendingConflict = .slotsOverSingle(modifier: nextModifier, conflicting: conflicts)
@@ -107,10 +113,8 @@ import TaskbarCore
                     }
                 }
 
-                if case .singleOverSingle(let target, _, _) = pendingConflict, target == .toggleAppPanel {
-                    conflictView(for: pendingConflict!)
-                } else if case .singleOverSlots(let target, _, _) = pendingConflict, target == .toggleAppPanel {
-                    conflictView(for: pendingConflict!)
+                if let conflict = pendingConflict, conflictMatchesAction(conflict, action: .toggleAppPanel) {
+                    conflictView(for: conflict)
                 }
             }
             .disabled(!enabled)
@@ -200,6 +204,8 @@ import TaskbarCore
 
                 if case .slotsOverSingle = pendingConflict {
                     conflictView(for: pendingConflict!)
+                } else if case .slotsOverSwitcher = pendingConflict {
+                    conflictView(for: pendingConflict!)
                 }
 
                 if enabled, case .failed(let message) = manager.taskbarSlotsState {
@@ -284,17 +290,8 @@ import TaskbarCore
                 }
             }
 
-            HStack {
-                Text(L10n.tr("Switch windows"))
-                Spacer()
-                Text(enabled ? "⌘Tab / ⇧⌘Tab" : L10n.tr("Off"))
-                    .foregroundStyle(.secondary)
-            }
-            .disabled(!enabled)
-
-            if enabled && model.controller.windowSwitcher.failed {
-                warning(L10n.tr("Could not capture ⌘Tab. Check Accessibility access."))
-            }
+            WindowSwitcherShortcutEditor(model: model, title: L10n.tr("Switch windows"))
+                .disabled(!enabled)
 
             Button(L10n.tr("Configure in Window Switcher…")) {
                 model.owner?.navigation.select(.switcher)
@@ -317,7 +314,7 @@ import TaskbarCore
     private var resetSection: some View {
         Section {
             HStack {
-                Text(L10n.tr("App Panel defaults to Double-tap Right ⌘; all other shortcuts are unset."))
+                Text(L10n.tr("App Panel defaults to Double-tap Right ⌘ and Window Switcher defaults to ⌘Tab; all other shortcuts are unset."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -395,9 +392,10 @@ import TaskbarCore
     private func conflictMatchesAction(_ conflict: PendingConflict, action: ShortcutAction) -> Bool {
         switch conflict {
         case .singleOverSingle(let target, _, _),
-             .singleOverSlots(let target, _, _):
+             .singleOverSlots(let target, _, _),
+             .singleOverSwitcher(let target, _, _):
             return target == action
-        case .slotsOverSingle:
+        case .slotsOverSingle, .slotsOverSwitcher:
             return false
         }
     }
@@ -440,6 +438,19 @@ import TaskbarCore
                 }
                 .controlSize(.small)
             }
+        case .singleOverSwitcher(_, let combo, let switcher):
+            HStack(spacing: 8) {
+                Text(L10n.fmt("%1$@ conflicts with Window Switcher (%2$@).", combo.title, switcher.switcherPairTitle))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button(L10n.tr("Dismiss")) {
+                    pendingConflict = nil
+                    model.refresh()
+                }
+                .controlSize(.small)
+            }
         case .slotsOverSingle(let modifier, let conflicting):
             let names = conflicting.map(\.title).joined(separator: ", ")
             HStack(spacing: 8) {
@@ -463,6 +474,19 @@ import TaskbarCore
                 }
                 .controlSize(.small)
             }
+        case .slotsOverSwitcher(let modifier, let switcher):
+            HStack(spacing: 8) {
+                Text(L10n.fmt("%1$@ conflicts with Window Switcher (%2$@).", modifier.summaryTitle, switcher.switcherPairTitle))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button(L10n.tr("Dismiss")) {
+                    pendingConflict = nil
+                    model.refresh()
+                }
+                .controlSize(.small)
+            }
         }
     }
 
@@ -481,6 +505,8 @@ import TaskbarCore
                 pendingConflict = .singleOverSingle(target: action, combo: combo, existing: existing)
             case .taskbarSlots(let modifier):
                 pendingConflict = .singleOverSlots(target: action, combo: combo, modifier: modifier)
+            case .windowSwitcher(let switcher):
+                pendingConflict = .singleOverSwitcher(target: action, combo: combo, switcher: switcher)
             }
             model.refresh()
             return
@@ -489,6 +515,186 @@ import TaskbarCore
         updated.assign(combo, to: action)
         settings.shortcutSettings = updated
         model.refresh()
+    }
+}
+
+@MainActor struct WindowSwitcherShortcutEditor: View {
+    @ObservedObject var model: SettingsPanelModel
+    let title: String
+    @State private var recordingCustom = false
+    @State private var customAutoStartToken = 0
+    @State private var pendingConflict: PendingConflict?
+
+    private enum PendingConflict: Equatable {
+        case actions(combo: KeyCombo, actions: [ShortcutAction])
+        case taskbarSlots(combo: KeyCombo, modifier: TaskbarSlotModifier)
+    }
+
+    private var settings: Settings { model.settings }
+    private var shortcutSettings: ShortcutSettings { settings.shortcutSettings }
+    private var activeShortcut: KeyCombo { shortcutSettings.switcherShortcut }
+    private var isDefault: Bool { activeShortcut.sameBinding(.commandTabSwitcher) }
+
+    private var presetBinding: Binding<WindowSwitcherShortcutPreset> {
+        Binding(
+            get: { recordingCustom ? .custom : activeShortcut.windowSwitcherPreset },
+            set: { nextPreset in
+                pendingConflict = nil
+                switch nextPreset {
+                case .commandTab:
+                    recordingCustom = false
+                    var updated = shortcutSettings
+                    updated.setSwitcherShortcut(.commandTabSwitcher)
+                    settings.shortcutSettings = updated
+                    model.refresh()
+                case .optionTab:
+                    recordingCustom = false
+                    applyShortcut(.optionTabSwitcher)
+                case .custom:
+                    if activeShortcut.windowSwitcherPreset != .custom {
+                        recordingCustom = true
+                        customAutoStartToken += 1
+                    }
+                }
+            }
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Picker(title, selection: presetBinding) {
+                    ForEach(WindowSwitcherShortcutPreset.allCases, id: \.self) { preset in
+                        Text(preset.title).tag(preset)
+                    }
+                }
+                .accessibilityIdentifier("shortcut-window-switcher-preset")
+
+                if !isDefault || recordingCustom {
+                    Button {
+                        pendingConflict = nil
+                        recordingCustom = false
+                        var updated = shortcutSettings
+                        updated.setSwitcherShortcut(.commandTabSwitcher)
+                        settings.shortcutSettings = updated
+                        model.refresh()
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(L10n.tr("Reset shortcut"))
+                    .accessibilityLabel(L10n.tr("Reset shortcut"))
+                    .accessibilityIdentifier("shortcut-window-switcher-reset")
+                }
+            }
+
+            if recordingCustom || activeShortcut.windowSwitcherPreset == .custom {
+                HStack {
+                    Text(L10n.tr("Custom shortcut"))
+                    Spacer()
+                    ShortcutRecorder(
+                        value: recordingCustom ? nil : activeShortcut,
+                        label: L10n.tr("Window Switcher"),
+                        identifier: "shortcut-recorder-windowSwitcher",
+                        mode: .windowSwitcher,
+                        autoStartToken: customAutoStartToken,
+                        onChange: { combo in
+                            guard let combo else { return }
+                            applyShortcut(combo)
+                        },
+                        onRecordingChanged: { isRecording in
+                            model.controller.recordShortcut(isRecording)
+                            if isRecording {
+                                pendingConflict = nil
+                            } else if recordingCustom && pendingConflict == nil {
+                                recordingCustom = false
+                            }
+                        }
+                    )
+                    .frame(width: 176, height: 26)
+                }
+            }
+
+            if let pendingConflict {
+                conflictView(for: pendingConflict)
+            }
+
+            if settings.windowSwitcherEnabled && model.controller.windowSwitcher.failed {
+                Text(L10n.fmt("Could not capture %@. Check Accessibility access.", activeShortcut.title))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("shortcut-window-switcher-error")
+            }
+        }
+        .onChange(of: shortcutSettings) { _, _ in
+            pendingConflict = nil
+            recordingCustom = false
+        }
+    }
+
+    private func applyShortcut(_ combo: KeyCombo) {
+        pendingConflict = nil
+        if let conflict = shortcutSettings.switcherConflict(for: combo) {
+            switch conflict {
+            case .actions(let actions):
+                pendingConflict = .actions(combo: combo, actions: actions)
+            case .taskbarSlots(let modifier):
+                pendingConflict = .taskbarSlots(combo: combo, modifier: modifier)
+            }
+            model.refresh()
+            return
+        }
+        recordingCustom = false
+        var updated = shortcutSettings
+        guard updated.setSwitcherShortcut(combo) else { return }
+        settings.shortcutSettings = updated
+        model.refresh()
+    }
+
+    @ViewBuilder
+    private func conflictView(for conflict: PendingConflict) -> some View {
+        switch conflict {
+        case .actions(let combo, let actions):
+            let names = actions.map(\.title).joined(separator: ", ")
+            HStack(spacing: 8) {
+                Text(L10n.fmt("%1$@ is already used by %2$@.", combo.switcherPairTitle, names))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button(L10n.tr("Replace")) {
+                    var updated = shortcutSettings
+                    updated.setSwitcherShortcut(combo, replacingConflicts: true)
+                    settings.shortcutSettings = updated
+                    pendingConflict = nil
+                    recordingCustom = false
+                    model.refresh()
+                }
+                .controlSize(.small)
+                .accessibilityIdentifier("shortcut-switcher-conflict-replace")
+                Button(L10n.tr("Cancel")) {
+                    pendingConflict = nil
+                    recordingCustom = false
+                    model.refresh()
+                }
+                .controlSize(.small)
+            }
+        case .taskbarSlots(let combo, let modifier):
+            HStack(spacing: 8) {
+                Text(L10n.fmt("%1$@ conflicts with Switch to items 1–9 (%2$@).", combo.switcherPairTitle, modifier.summaryTitle))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button(L10n.tr("Dismiss")) {
+                    pendingConflict = nil
+                    recordingCustom = false
+                    model.refresh()
+                }
+                .controlSize(.small)
+            }
+        }
     }
 }
 
@@ -552,6 +758,9 @@ import TaskbarCore
     var body: some View {
         let settings = model.settings
         let shortcuts = model.binding(\Settings.shortcutSettings)
+        let activeShortcut = settings.shortcutSettings.switcherShortcut
+        let heldMods = KeyCombo.modifierSymbols(for: activeShortcut.modifiers & KeyCombo.requiredModifierMask)
+        let groupMods = KeyCombo.modifierSymbols(for: activeShortcut.switcherGroupModifiers)
         Group {
             if !settings.windowSwitcherEnabled {
                 ModuleDisabledBanner(
@@ -567,14 +776,11 @@ import TaskbarCore
 
             Group {
                 Section {
-                    if settings.windowSwitcherEnabled && model.controller.windowSwitcher.failed {
-                        Text(L10n.tr("Could not capture ⌘Tab. Check Accessibility access."))
-                            .font(.caption).foregroundStyle(.orange)
-                    }
+                    WindowSwitcherShortcutEditor(model: model, title: L10n.tr("Shortcut"))
                     slider(L10n.tr("Show delay"),key:\Settings.switcherShowDelay,
                            range:Settings.switcherDelayRange,initial:Settings.defaultSwitcherDelay,unit:"ms",
                            reset:L10n.tr("Reset show delay"),id:"switcher-show-delay",resetID:"switcher-delay-reset")
-                    Text(L10n.tr("Press Tab again to show the switcher immediately."))
+                    Text(L10n.fmt("Press %@ again to show the switcher immediately.", activeShortcut.switcherKeyTitle))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section {
@@ -595,12 +801,12 @@ import TaskbarCore
                 Section {
                     SettingsDisclosure(title: L10n.tr("Keyboard shortcuts"), symbol: "keyboard") {
                         VStack(alignment: .leading, spacing: 10) {
-                            builtInRow(L10n.tr("Switch windows"), "⌘Tab / ⇧⌘Tab")
-                            builtInRow(L10n.tr("Switch app groups"), "⌥⌘← / ⌥⌘→")
-                            builtInRow(L10n.tr("Cycle within group"), "⌘`")
-                            builtInRow(L10n.tr("Navigate grid"), "← ↑ ↓ →")
-                            builtInRow(L10n.tr("Close window"), "⌘W")
-                            builtInRow(L10n.tr("Quit app"), "⌘Q")
+                            builtInRow(L10n.tr("Switch windows"), activeShortcut.switcherPairTitle)
+                            builtInRow(L10n.tr("Switch app groups"), "\(groupMods)← / \(groupMods)→")
+                            builtInRow(L10n.tr("Cycle within group"), "\(heldMods)`")
+                            builtInRow(L10n.tr("Navigate grid"), "\(heldMods)← ↑ ↓ →")
+                            builtInRow(L10n.tr("Close window"), "\(heldMods)W")
+                            builtInRow(L10n.tr("Quit app"), "\(heldMods)Q")
                             builtInRow(L10n.tr("Close panel"), "⎋")
                         }
                     }

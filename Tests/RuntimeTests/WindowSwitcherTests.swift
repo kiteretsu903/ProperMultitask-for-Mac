@@ -49,6 +49,135 @@ final class WindowSwitcherTests: XCTestCase {
         XCTAssertNil(modifiers([]))
     }
 
+    func testOptionTabAndCustomShortcutsLeaveNativeCommandTabUntouchedAndMapHeldModifiers() {
+        func send(_ keys: inout SwitcherKeys, _ type: CGEventType, _ key: Int, _ flags: CGEventFlags,
+                  letter: Character? = nil, repeating: Bool = false) -> (consume: Bool, command: SwitcherCommand?) {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: type == .keyDown)!
+            event.flags = flags
+            if let letter {
+                var unit = String(letter).utf16.first!
+                event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
+            }
+            if repeating { event.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+            return keys.handle(type, event: event)
+        }
+
+        // 1. ⌥Tab preset leaves native ⌘Tab / ⇧⌘Tab untouched and maps group to ⌥⌘←/→, in-session keys to ⌥.
+        var optionKeys = SwitcherKeys(shortcut: .optionTabSwitcher)
+        XCTAssertFalse(send(&optionKeys, .keyDown, kVK_Tab, .maskCommand).consume)
+        XCTAssertNil(send(&optionKeys, .keyDown, kVK_Tab, [.maskCommand, .maskShift]).command)
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_Tab, .maskAlternate).command, .step(1))
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_Tab, [.maskAlternate, .maskShift]).command, .step(-1))
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_LeftArrow, [.maskAlternate, .maskCommand]).command, .group(-1))
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_RightArrow, [.maskAlternate, .maskCommand]).command, .group(1))
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_UpArrow, .maskAlternate).command, .arrow(dx: 0, dy: -1))
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_ANSI_Grave, .maskAlternate).command, .within(1))
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_ANSI_Grave, [.maskAlternate, .maskShift]).command, .within(-1))
+        XCTAssertEqual(send(&optionKeys, .flagsChanged, kVK_Option, []).command, .commit)
+        XCTAssertTrue(send(&optionKeys, .keyUp, kVK_Tab, []).consume)
+
+        // Option-composed Unicode characters (∑ for ⌥W, œ for ⌥Q) resolve close/quit via layout keyCodes;
+        // unrelated keys never close/quit even if transformed Unicode produces "w" or "q".
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_Tab, .maskAlternate).command, .step(1))
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_ANSI_W, .maskAlternate, letter: "∑").command, .close)
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_Tab, .maskAlternate).command, .step(1))
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_ANSI_Q, .maskAlternate, letter: "œ").command, .quit)
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_Tab, .maskAlternate).command, .step(1))
+        let transformedW = send(&optionKeys, .keyDown, kVK_ANSI_A, .maskAlternate, letter: "w")
+        XCTAssertFalse(transformedW.consume)
+        XCTAssertEqual(transformedW.command, .cancel)
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_Tab, .maskAlternate).command, .step(1))
+        let transformedQ = send(&optionKeys, .keyDown, kVK_ANSI_S, .maskAlternate, letter: "q")
+        XCTAssertFalse(transformedQ.consume)
+        XCTAssertEqual(transformedQ.command, .cancel)
+
+        // Updating layout action key codes mid-session preserves active state, consumed keyUps, and modifier commit.
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_Tab, .maskAlternate).command, .step(1))
+        optionKeys.updateActionKeyCodes(close: kVK_ANSI_Z, quit: kVK_ANSI_A)
+        XCTAssertTrue(optionKeys.active)
+        XCTAssertTrue(send(&optionKeys, .keyUp, kVK_Tab, .maskAlternate).consume)
+        XCTAssertEqual(send(&optionKeys, .flagsChanged, kVK_Option, []).command, .commit)
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_Tab, .maskAlternate).command, .step(1))
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_ANSI_Z, .maskAlternate, letter: "∑").command, .close)
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_Tab, .maskAlternate).command, .step(1))
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_ANSI_A, .maskAlternate, letter: "œ").command, .quit)
+        XCTAssertEqual(send(&optionKeys, .keyDown, kVK_Tab, .maskAlternate).command, .step(1))
+        let oldPhysicalW = send(&optionKeys, .keyDown, kVK_ANSI_W, .maskAlternate, letter: "w")
+        XCTAssertFalse(oldPhysicalW.consume)
+        XCTAssertEqual(oldPhysicalW.command, .cancel)
+
+        // 2. Multi-modifier custom shortcut (⌃⌥Space) requires both held modifiers, maps group to ⌃⌥⌘←/→, commits when either releases.
+        let ctrlOptSpace = KeyCombo(keyCode: UInt32(kVK_Space), modifiers: KeyCombo.controlBit | KeyCombo.optionBit, keyName: "Space")
+        var customKeys = SwitcherKeys(shortcut: ctrlOptSpace)
+        XCTAssertFalse(send(&customKeys, .keyDown, kVK_Tab, .maskCommand).consume)
+        XCTAssertFalse(send(&customKeys, .keyDown, kVK_Tab, .maskAlternate).consume)
+        XCTAssertEqual(send(&customKeys, .keyDown, kVK_Space, [.maskControl, .maskAlternate]).command, .step(1))
+        XCTAssertEqual(send(&customKeys, .keyDown, kVK_Space, [.maskControl, .maskAlternate, .maskShift]).command, .step(-1))
+        XCTAssertEqual(send(&customKeys, .keyDown, kVK_RightArrow, [.maskControl, .maskAlternate, .maskCommand]).command, .group(1))
+        XCTAssertEqual(send(&customKeys, .keyDown, kVK_DownArrow, [.maskControl, .maskAlternate]).command, .arrow(dx: 0, dy: 1))
+        XCTAssertEqual(send(&customKeys, .flagsChanged, kVK_Option, .maskControl).command, .commit)
+        // Session reset preserves configured shortcut.
+        XCTAssertEqual(send(&customKeys, .keyDown, kVK_Space, [.maskControl, .maskAlternate]).command, .step(1))
+        customKeys.resetSession()
+        XCTAssertFalse(customKeys.active)
+        XCTAssertEqual(send(&customKeys, .keyDown, kVK_Space, [.maskControl, .maskAlternate]).command, .step(1))
+        XCTAssertEqual(send(&customKeys, .keyDown, kVK_Escape, [.maskControl, .maskAlternate]).command, .cancel)
+
+        // 3. All three modifiers (⌃⌥⌘Space) maps group Left/Right to ⌃⌥⇧⌘←/→.
+        let allThree = KeyCombo(keyCode: UInt32(kVK_Space), modifiers: KeyCombo.requiredModifierMask, keyName: "Space")
+        var threeKeys = SwitcherKeys(shortcut: allThree)
+        XCTAssertEqual(send(&threeKeys, .keyDown, kVK_Space, [.maskControl, .maskAlternate, .maskCommand]).command, .step(1))
+        XCTAssertEqual(send(&threeKeys, .keyDown, kVK_LeftArrow, [.maskControl, .maskAlternate, .maskCommand, .maskShift]).command, .group(-1))
+        XCTAssertEqual(send(&threeKeys, .keyDown, kVK_LeftArrow, [.maskControl, .maskAlternate, .maskCommand]).command, .arrow(dx: -1, dy: 0))
+    }
+
+    @MainActor func testWindowSwitcherRecorderValidationAndCancel() throws {
+        _ = NSApplication.shared
+        let win = SettingsNSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+        let recorder = ShortcutRecordingControl(frame: NSRect(x: 10, y: 10, width: 180, height: 26))
+        recorder.synchronize(value: nil, label: "Window Switcher", identifier: "test-switcher-recorder", enabled: true, mode: .windowSwitcher)
+        var recorded: [KeyCombo?] = []
+        var recordingStates: [Bool] = []
+        recorder.onChange = { recorded.append($0) }
+        recorder.onRecordingChanged = { recordingStates.append($0) }
+        win.contentView?.addSubview(recorder)
+        win.makeKeyAndOrderFront(nil)
+        defer { win.orderOut(nil) }
+
+        func key(_ code: UInt16, _ mods: NSEvent.ModifierFlags, _ chars: String = "") throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: win.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code))
+        }
+
+        recorder.beginRecording()
+        XCTAssertTrue(recorder.recording)
+        // Reject bare F4, Shift+Option+Tab, Option+Esc, Option+Left, Command+A while staying in recording state.
+        for invalid in [
+            try key(118, []),
+            try key(48, [.option, .shift]),
+            try key(53, [.option]),
+            try key(123, [.option]),
+            try key(0, [.command], "a"),
+        ] {
+            XCTAssertTrue(win.performKeyEquivalent(with: invalid))
+            XCTAssertTrue(recorder.recording)
+            XCTAssertTrue(recorded.isEmpty)
+        }
+        // Bare Esc cancels cleanly.
+        XCTAssertTrue(win.performKeyEquivalent(with: try key(53, [])))
+        XCTAssertFalse(recorder.recording)
+        XCTAssertTrue(recorded.isEmpty)
+        XCTAssertEqual(recordingStates, [true, false])
+
+        // Valid custom shortcut records and normalizes Tab.
+        recorder.beginRecording()
+        XCTAssertTrue(win.performKeyEquivalent(with: try key(48, [.control])))
+        XCTAssertFalse(recorder.recording)
+        XCTAssertEqual(recorded.count, 1)
+        XCTAssertEqual(recorded.first??.keyCode, 48)
+        XCTAssertEqual(recorded.first??.modifiers, KeyCombo.controlBit)
+        XCTAssertEqual(recorded.first??.keyName, "Tab")
+    }
+
     private func item(_ id: UInt32, _ app: String, canPreview: Bool = true) -> SwitcherItem {
         SwitcherItem(id:.window(.init(pid:1,launched:1,windowID:id)),bundle:app,appName:app,
                      title:String(id),size:CGSize(width:1280,height:800),statuses:[],canPreview:canPreview)
@@ -441,6 +570,21 @@ final class WindowSwitcherTests: XCTestCase {
         XCTAssertEqual(controller.windowSwitcher.recent, expectedOrder)
         controller.recordShortcut(false)
         XCTAssertEqual(controller.windowSwitcher.recent, expectedOrder)
+
+        // Live shortcut reconfiguration updates WindowSwitcher without losing MRU order.
+        XCTAssertEqual(controller.windowSwitcher.shortcut, .commandTabSwitcher)
+        var updatedShortcuts = controller.settings.shortcutSettings
+        XCTAssertTrue(updatedShortcuts.setSwitcherShortcut(.optionTabSwitcher))
+        controller.settings.shortcutSettings = updatedShortcuts
+        XCTAssertEqual(controller.windowSwitcher.shortcut, .optionTabSwitcher)
+        XCTAssertEqual(controller.windowSwitcher.recent, expectedOrder)
+        let ctrlSpace = KeyCombo(keyCode: UInt32(kVK_Space), modifiers: KeyCombo.controlBit, keyName: "Space")
+        XCTAssertTrue(updatedShortcuts.setSwitcherShortcut(ctrlSpace))
+        controller.settings.shortcutSettings = updatedShortcuts
+        XCTAssertEqual(controller.windowSwitcher.shortcut, ctrlSpace)
+        updatedShortcuts.resetShortcuts()
+        controller.settings.shortcutSettings = updatedShortcuts
+        XCTAssertEqual(controller.windowSwitcher.shortcut, .commandTabSwitcher)
 
         controller.suspendOpeningInputs(NSWorkspace.willSleepNotification)
         XCTAssertEqual(controller.windowSwitcher.recent, expectedOrder)

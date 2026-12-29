@@ -7,6 +7,7 @@ import TaskbarCore
     let label: String
     let identifier: String
     let boundTitle: String?
+    let allowsClear: Bool
     let recording: Bool
     let isWarning: Bool
     let enabled: Bool
@@ -37,7 +38,7 @@ import TaskbarCore
             .accessibilityLabel(label)
             .accessibilityValue(recording ? L10n.tr("Recording") : (boundTitle ?? L10n.tr("Not set")))
 
-            if boundTitle != nil && !recording {
+            if allowsClear && boundTitle != nil && !recording {
                 Button(action: clear) {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 12))
@@ -89,10 +90,16 @@ import TaskbarCore
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+enum ShortcutRecorderMode {
+    case standard
+    case windowSwitcher
+}
+
 @MainActor struct ShortcutRecorder: NSViewRepresentable {
     let value: KeyCombo?
     let label: String
     let identifier: String
+    var mode: ShortcutRecorderMode = .standard
     var autoStartToken: Int = 0
     let onChange: (KeyCombo?) -> Void
     let onRecordingChanged: (Bool) -> Void
@@ -109,6 +116,7 @@ import TaskbarCore
             label: label,
             identifier: identifier,
             enabled: context.environment.isEnabled,
+            mode: mode,
             autoStartToken: autoStartToken
         )
     }
@@ -120,13 +128,19 @@ import TaskbarCore
     private enum ValidationFeedback {
         case none
         case useModifierOrFunctionKey
+        case useModifierForSwitcher
+        case shiftReservedForSwitcher
         case reservedBySystem
+        case unsupportedForSwitcher
 
         var message: String? {
             switch self {
             case .none: return nil
             case .useModifierOrFunctionKey: return L10n.tr("Use a modifier or F-key")
+            case .useModifierForSwitcher: return L10n.tr("Hold ⌃, ⌥, or ⌘ + key")
+            case .shiftReservedForSwitcher: return L10n.tr("Shift is reserved for reverse")
             case .reservedBySystem: return L10n.tr("Reserved by macOS")
+            case .unsupportedForSwitcher: return L10n.tr("Key used by Window Switcher")
             }
         }
     }
@@ -135,6 +149,7 @@ import TaskbarCore
     private var currentValue: KeyCombo?
     private var label = L10n.tr("Shortcut")
     private var enabled = true
+    private var mode: ShortcutRecorderMode = .standard
     private var feedback: ValidationFeedback = .none
     private var liveModifiers = ""
     private var focusRequest = 0
@@ -156,6 +171,7 @@ import TaskbarCore
                 label: L10n.tr("Shortcut"),
                 identifier: "shortcut-recorder",
                 boundTitle: nil,
+                allowsClear: true,
                 recording: false,
                 isWarning: false,
                 enabled: true,
@@ -194,6 +210,7 @@ import TaskbarCore
             label: label,
             identifier: accessibilityID,
             boundTitle: currentValue?.title,
+            allowsClear: mode == .standard,
             recording: recording,
             isWarning: isWarning,
             enabled: enabled,
@@ -210,12 +227,14 @@ import TaskbarCore
         label: String,
         identifier: String,
         enabled: Bool,
+        mode: ShortcutRecorderMode = .standard,
         autoStartToken: Int = 0
     ) {
         currentValue = value
         self.label = label
         self.accessibilityID = identifier
         self.enabled = enabled
+        self.mode = mode
         setAccessibilityIdentifier(identifier)
         setAccessibilityLabel(label)
         if recording && !enabled {
@@ -326,32 +345,57 @@ import TaskbarCore
     }
 
     private func recordKey(_ event: NSEvent) {
-        if event.keyCode == 53 {
+        let mods = UInt64(event.modifierFlags.rawValue) & KeyCombo.modifierMask
+        if event.keyCode == 53 && (mods == 0 || mode == .standard) {
             finish(restoreFocus: true)
             return
         }
-        let mods = UInt64(event.modifierFlags.rawValue) & KeyCombo.modifierMask
-        if (event.keyCode == 51 || event.keyCode == 117) && mods == 0 {
+        if mode == .standard, (event.keyCode == 51 || event.keyCode == 117) && mods == 0 {
             currentValue = nil
             onChange?(nil)
             finish(restoreFocus: true)
             return
         }
         let combo = KeyCombo.from(event: event)
-        guard combo.isValid else {
-            feedback = .useModifierOrFunctionKey
-            render()
-            NSSound.beep()
-            return
+        switch mode {
+        case .standard:
+            guard combo.isValid else {
+                feedback = .useModifierOrFunctionKey
+                render()
+                NSSound.beep()
+                return
+            }
+            guard !combo.isReservedBySystem else {
+                feedback = .reservedBySystem
+                render()
+                NSSound.beep()
+                return
+            }
+            onChange?(combo)
+            finish(restoreFocus: true)
+        case .windowSwitcher:
+            switch combo.windowSwitcherValidation {
+            case .valid:
+                onChange?(combo.normalizedForWindowSwitcher())
+                finish(restoreFocus: true)
+            case .requiresModifier:
+                feedback = .useModifierForSwitcher
+                render()
+                NSSound.beep()
+            case .shiftReserved:
+                feedback = .shiftReservedForSwitcher
+                render()
+                NSSound.beep()
+            case .reservedBySystem:
+                feedback = .reservedBySystem
+                render()
+                NSSound.beep()
+            case .unsupportedKey:
+                feedback = .unsupportedForSwitcher
+                render()
+                NSSound.beep()
+            }
         }
-        guard !combo.isReservedBySystem else {
-            feedback = .reservedBySystem
-            render()
-            NSSound.beep()
-            return
-        }
-        onChange?(combo)
-        finish(restoreFocus: true)
     }
 
     deinit {

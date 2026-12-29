@@ -217,7 +217,7 @@ struct SettingsSidebarIcon: View {
             case .resetShortcuts:
                 Alert(
                     title: Text(L10n.tr("Reset keyboard shortcuts?")),
-                    message: Text(L10n.tr("App Panel will reset to Double-tap Right ⌘ and all other shortcuts will be cleared.")),
+                    message: Text(L10n.tr("App Panel will reset to Double-tap Right ⌘, Window Switcher will reset to ⌘Tab, and all other shortcuts will be cleared.")),
                     primaryButton: .cancel { navigation.answer?(prompt, false) },
                     secondaryButton: .destructive(Text(L10n.tr("Reset Shortcuts"))) { navigation.answer?(prompt, true) }
                 )

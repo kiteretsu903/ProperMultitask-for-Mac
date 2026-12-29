@@ -662,7 +662,7 @@ struct ShelfCategoryManagerData {
                 )
                 moduleRow(
                     page: .switcher,
-                    subtitle: L10n.tr("Replace system ⌘Tab with a visual window switcher."),
+                    subtitle: L10n.fmt("Switch windows visually with %@.", settings.shortcutSettings.switcherShortcut.title),
                     key: \Settings.windowSwitcherEnabled,
                     id: "window-switcher"
                 )
@@ -1153,17 +1153,17 @@ struct ShelfCategoryManagerData {
 
                 Toggle(L10n.tr("Match Rectangle's bottom gap"), isOn: model.rectangleEnabled)
                     .toggleStyle(.switch)
-                    .disabled(!settings.taskbarEnabled || !model.rectangleAvailable)
+                    .disabled(!model.rectangleAvailable)
                     .accessibilityIdentifier("rectangle-compatibility")
                 Toggle(L10n.tr("Restart Rectangle automatically"), isOn: model.binding(\Settings.autoRestartRectangle))
                     .toggleStyle(.switch)
-                    .disabled(!settings.taskbarEnabled || (!model.rectangleAvailable && !model.restartAvailable))
+                    .disabled(!model.rectangleAvailable && !model.restartAvailable && !model.rectangleLayoutHelperRestartAvailable)
                     .accessibilityIdentifier("rectangle-auto-restart")
                 note(model.rectangleSummary)
                 HStack(spacing: 8) {
                     if model.rectangleExternalChange {
                         Button(L10n.tr("Use Taskbar Gap")) { model.reapplyRectangleGap() }
-                            .disabled(!settings.taskbarEnabled || !model.rectangleCanReapply)
+                            .disabled(!model.rectangleCanReapply)
                             .accessibilityIdentifier("rectangle-reapply-gap")
                     }
                     Button(L10n.tr("Restart Rectangle")) { model.restartRectangleNow() }
@@ -1232,6 +1232,7 @@ struct ShelfCategoryManagerData {
                         appearance: settings.shelfAppearance,
                         motion: settings.shelfAnimation,
                         style: settings.style,
+                        centeredPresentation: !settings.taskbarEnabled,
                         alignment: settings.barAlignment,
                         showAppsLabel: settings.showAppsLabel,
                         liveAnchor: model.shelfPreviewAnchor,
@@ -1241,11 +1242,16 @@ struct ShelfCategoryManagerData {
                         ForEach(ShelfAppearance.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     .accessibilityIdentifier("shelf-appearance")
-                    Picker(L10n.tr("Animation"), selection: model.binding(\Settings.shelfAnimation)) {
-                        ForEach(ShelfAnimation.allCases, id: \.self) { Text($0.title).tag($0) }
+                    Picker(L10n.tr("Animation"), selection: model.binding(\Settings.shelfAnimationType)) {
+                        ForEach(ShelfAnimationType.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     .disabled(!settings.taskbarEnabled)
                     .accessibilityIdentifier("shelf-animation")
+                    Picker(L10n.tr("Animation speed"), selection: model.binding(\Settings.shelfAnimationSpeed)) {
+                        ForEach(ShelfAnimationSpeed.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("shelf-animation-speed")
                     if !settings.taskbarEnabled {
                         note(L10n.tr("Uses a centered zoom and fade animation when Taskbar is turned off."))
                     }

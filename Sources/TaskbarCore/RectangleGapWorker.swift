@@ -2,16 +2,15 @@ import Foundation
 
 /// AppKit values are captured on the main actor; the worker never reads a screen or process object.
 public struct RectangleGapContext: Equatable, Sendable {
-    public var barHeight: Double?
+    public var barHeight: Double
     public var bottomInsets: [Double]
     public var mainScreenBottomInsets: [Double]
     public var processToken: String?
-    public init(barHeight: Double?, bottomInsets: [Double], mainScreenBottomInsets: [Double], processToken: String?) {
+    public init(barHeight: Double, bottomInsets: [Double], mainScreenBottomInsets: [Double], processToken: String?) {
         self.barHeight = barHeight; self.bottomInsets = bottomInsets
         self.mainScreenBottomInsets = mainScreenBottomInsets; self.processToken = processToken
     }
-    fileprivate func validatedRequiredGap(mainScreenOnly: Bool) throws -> Double? {
-        guard let barHeight else { return nil }
+    fileprivate func validatedRequiredGap(mainScreenOnly: Bool) throws -> Double {
         guard barHeight.isFinite, barHeight >= 0, barHeight <= Double(Int.max / 2) else { throw RectangleGapError.invalidGap }
         let insets = mainScreenOnly ? mainScreenBottomInsets : bottomInsets
         for inset in insets {

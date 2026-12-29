@@ -220,4 +220,79 @@ import TaskbarCore
         XCTAssertFalse(revealHost.windowWarpActive)
         XCTAssertNil(revealHost.canvas.layer?.filters?.first { ($0 as? CIFilter)?.name == "shelfRevealFocus" })
     }
+
+    func testAppPanelAnimationTypeAndSpeedPreserveGlassSplitAndCenteredSampleSpeed() async throws {
+        // Animation type and speed preserve each other and keep separate Glass vs non-Glass preferences.
+        let suite = "app.mactaskbar.anim-speed." + UUID().uuidString
+        let settings = Settings(suite: suite)
+        defer { settings.defaults.removePersistentDomain(forName: suite) }
+
+        settings.renderingMode = .normal
+        XCTAssertEqual(settings.shelfAnimationType, .softFocus)
+        XCTAssertEqual(settings.shelfAnimationSpeed, .normal)
+        settings.shelfAnimationSpeed = .fast
+        XCTAssertEqual(settings.shelfAnimation, .softFocusFast)
+        settings.shelfAnimationType = .genie
+        XCTAssertEqual(settings.shelfAnimation, .genieFast)
+        XCTAssertEqual(settings.shelfAnimationSpeed, .fast)
+
+        if SurfaceRenderingMode.supportsLiquidGlass {
+            settings.renderingMode = .liquidGlass
+            XCTAssertEqual(settings.shelfAnimationType, .softFocus)
+            XCTAssertEqual(settings.shelfAnimationSpeed, .normal)
+            settings.shelfAnimationType = .scale
+            settings.shelfAnimationSpeed = .fast
+            XCTAssertEqual(settings.shelfAnimation, .scaleFast)
+            settings.renderingMode = .normal
+            XCTAssertEqual(settings.shelfAnimation, .genieFast)
+        }
+
+        // Centered sample (Taskbar off) replays on speed change using centered zoom/fade and respects reduced motion.
+        let normalStyle = TaskbarStyle()
+        func centeredSample(_ motion: ShelfAnimation, reduceMotion: Bool) -> PanelRevealSample {
+            PanelRevealSample(configuration: ShelfConfiguration(), appearance: .dark,
+                              style: normalStyle, motion: motion, centeredPresentation: true,
+                              reduceMotion: reduceMotion)
+        }
+        let (window, hosting) = makeWindow(for: centeredSample(.genie, reduceMotion: false))
+        defer { window.orderOut(nil) }
+        let revealHost = try XCTUnwrap(firstView(of: ShelfRevealHost.self, in: hosting))
+        let motionLayer = try XCTUnwrap(revealHost.canvas.superview?.layer)
+
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            hosting.rootView = centeredSample(.genieFast, reduceMotion: false)
+            hosting.layoutSubtreeIfNeeded()
+            try await waitUntil("Centered fast sample start") {
+                motionLayer.animation(forKey: "shelf-reveal") != nil
+            }
+            XCTAssertNil(firstView(of: ShelfGenieSurface.self, in: hosting))
+            let fastGroup = try XCTUnwrap(motionLayer.animation(forKey: "shelf-reveal") as? CAAnimationGroup)
+            let fastTracks = try XCTUnwrap(fastGroup.animations as? [CAKeyframeAnimation])
+            XCTAssertTrue(fastTracks.contains { $0.keyPath == "opacity" })
+            XCTAssertTrue(fastTracks.contains { $0.keyPath == "transform" })
+            XCTAssertEqual(fastGroup.duration, ShelfCenteredRevealMotion.openDuration / 1.3, accuracy: 0.01)
+
+            hosting.rootView = centeredSample(.genie, reduceMotion: false)
+            hosting.layoutSubtreeIfNeeded()
+            try await waitUntil("Centered normal sample start") {
+                guard let group = motionLayer.animation(forKey: "shelf-reveal") as? CAAnimationGroup else { return false }
+                return group.duration > fastGroup.duration + 0.02
+            }
+            let normalGroup = try XCTUnwrap(motionLayer.animation(forKey: "shelf-reveal") as? CAAnimationGroup)
+            XCTAssertEqual(normalGroup.duration, ShelfCenteredRevealMotion.openDuration, accuracy: 0.01)
+            try await waitUntil("Centered normal sample settle") { !revealHost.isRevealing }
+        }
+
+        hosting.rootView = centeredSample(.scaleFast, reduceMotion: true)
+        hosting.layoutSubtreeIfNeeded()
+        try await waitUntil("Centered reduced sample start") {
+            motionLayer.animation(forKey: "shelf-reveal") != nil
+        }
+        let reducedGroup = try XCTUnwrap(motionLayer.animation(forKey: "shelf-reveal") as? CAAnimationGroup)
+        let reducedTracks = try XCTUnwrap(reducedGroup.animations as? [CAKeyframeAnimation])
+        XCTAssertEqual(reducedGroup.duration, ShelfCenteredRevealMotion.reducedDuration, accuracy: 0.01)
+        XCTAssertTrue(reducedTracks.contains { $0.keyPath == "opacity" })
+        XCTAssertFalse(reducedTracks.contains { $0.keyPath == "transform" })
+        try await waitUntil("Centered reduced sample settle") { !revealHost.isRevealing }
+    }
 }

@@ -94,6 +94,14 @@ final class Settings {
             changed?()
         }
     }
+    var shelfAnimationType: ShelfAnimationType {
+        get { shelfAnimation.type }
+        set { shelfAnimation = shelfAnimation.with(type: newValue) }
+    }
+    var shelfAnimationSpeed: ShelfAnimationSpeed {
+        get { shelfAnimation.speed }
+        set { shelfAnimation = shelfAnimation.with(speed: newValue) }
+    }
     var shelfAppearance: ShelfAppearance {
         get { defaults.string(forKey: "shelfAppearance").flatMap(ShelfAppearance.init(rawValue:)) ?? (onboardingComplete ? .system : .dark) }
         set { defaults.set(newValue.rawValue,forKey: "shelfAppearance"); changed?() }

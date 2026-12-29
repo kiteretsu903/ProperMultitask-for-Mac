@@ -1,5 +1,6 @@
 "%1$@ conflicts with %2$@." = "%1$@ 与 %2$@ 冲突。";
 "%1$@ conflicts with Switch to items 1–9 (%2$@)." = "%1$@ 与“切换到第 1–9 项”（%2$@）冲突。";
+"%1$@ conflicts with Window Switcher (%2$@)." = "%1$@ 与“窗口切换器”（%2$@）冲突。";
 "%1$@ is already used by %2$@." = "%1$@ 已被“%2$@”使用。";
 "%1$@ pt bottom gap, %2$@." = "底部边距 %1$@ pt，%2$@。";
 "%1$@ pt bottom gap, %2$@. Restart Rectangle to apply." = "底部边距 %1$@ pt，%2$@。请重启 Rectangle 以生效。";
@@ -18,6 +19,10 @@
 "%lld apps · Click any category to review or adjust" = "%lld 个应用 · 点击任意分类可查看或调整";
 "%lld of %lld apps" = "%lld / %lld 个应用";
 "%lld selected" = "已选 %lld 项";
+"0 pt bottom gap during auto-hide." = "自动隐藏任务栏期间底部间距为 0 pt。";
+"0 pt bottom gap during auto-hide. Restart Rectangle to apply." = "自动隐藏任务栏期间底部间距为 0 pt。请重启 Rectangle 以生效。";
+"0 pt bottom gap while Taskbar is off." = "任务栏关闭时底部间距为 0 pt。";
+"0 pt bottom gap while Taskbar is off. Restart Rectangle to apply." = "任务栏关闭时底部间距为 0 pt。请重启 Rectangle 以生效。";
 "1 app" = "1 个应用";
 "1 app kept a fallback category." = "1 个应用保留了默认分类。";
 "A category with that name already exists." = "已存在同名分类。";
@@ -60,16 +65,17 @@
 "Always Merge" = "始终合并";
 "Always Restart" = "始终重启";
 "Animation" = "动画效果";
+"Animation speed" = "动画速度";
 "App Management…" = "App 管理…";
 "App Panel" = "应用面板";
 "App Panel (when open)" = "应用面板（打开时）";
 "App Panel Hidden Apps" = "应用面板中隐藏的应用";
 "App Panel arrangement could not be saved" = "无法保存应用面板排列布局";
-"App Panel defaults to Double-tap Right ⌘; all other shortcuts are unset." = "应用面板默认为“双击右 ⌘ 键”，其他快捷键均未设置。";
+"App Panel defaults to Double-tap Right ⌘ and Window Switcher defaults to ⌘Tab; all other shortcuts are unset." = "应用面板默认为“双击右 ⌘ 键”，窗口切换器默认为 ⌘Tab，其他快捷键均未设置。";
 "App Panel gesture" = "应用面板手势";
 "App Panel is turned off." = "应用面板已关闭。";
 "App Panel view" = "应用面板视图";
-"App Panel will reset to Double-tap Right ⌘ and all other shortcuts will be cleared." = "应用面板快捷键将重置为“双击右 ⌘ 键”，其他所有快捷键都将被清除。";
+"App Panel will reset to Double-tap Right ⌘, Window Switcher will reset to ⌘Tab, and all other shortcuts will be cleared." = "应用面板快捷键将重置为“双击右 ⌘ 键”，窗口切换器将重置为 ⌘Tab，其他所有快捷键都将被清除。";
 "App metadata" = "应用元数据";
 "Appearance" = "外观";
 "Appearance & Effects" = "外观与效果";
@@ -205,7 +211,7 @@
 "Continuous bar" = "连续长条";
 "Control • ProperTaskbar manages windows in the background, reads Dock badges and responds to gestures." = "控制 • ProperTaskbar在后台管理窗口、读取程序坞角标并响应手势。";
 "Could Not Import Stickies" = "无法导入便签";
-"Could not capture ⌘Tab. Check Accessibility access." = "无法接管⌘Tab。请检查辅助功能权限。";
+"Could not capture %@. Check Accessibility access." = "无法接管 %@。请检查辅助功能权限。";
 "Could not disable login startup: %@" = "无法关闭登录时启动：%@";
 "Could not enable login startup: %@" = "无法开启登录时启动：%@";
 "Could not establish the current user's Trash context." = "无法确定当前用户的废纸篓环境。";
@@ -236,7 +242,9 @@
 "Custom Shortcut" = "自定义快捷键";
 "Custom categories and app assignments will be replaced with the default categories." = "自定义分类及应用归属将被替换为默认分类。";
 "Custom color" = "自定义颜色";
+"Custom shortcut" = "自定义快捷键";
 "Customize gestures and the window switcher in Settings." = "你可以在设置中自定义手势和窗口切换器。";
+"Custom…" = "自定义…";
 "Cyan" = "青色";
 "Cycle Stacked Windows" = "切换堆叠窗口";
 "Cycle Stacked Windows Backward" = "反向切换堆叠窗口";
@@ -316,6 +324,7 @@
 "Exported %lld stickies." = "已导出 %lld 条便签。";
 "Exported 1 sticky." = "已导出 1 条便签。";
 "Export…" = "导出…";
+"Fast" = "快速";
 "Fifth Vertical Eighth" = "纵向第 5 个 1/8 屏";
 "Fifth Vertical Sixth" = "纵向第 5 个 1/6 屏";
 "Files and accounts • App removal moves selected apps to the Trash. Stickies are saved locally and can be exported to a file you choose." = "文件与账户 • 卸载应用时，我们会把你选择的应用移到废纸篓。便签保存在本机，你可以将其导出到指定文件。";
@@ -365,7 +374,6 @@
 "Games" = "游戏";
 "General" = "通用";
 "Genie" = "神奇效果";
-"Genie Fast" = "神奇效果（快速）";
 "Gesture Settings" = "手势设置";
 "Gesture capture is unavailable. Gestures are paused." = "手势监听不可用，手势已暂停。";
 "Gesture capture stopped." = "手势监听已停止。";
@@ -398,6 +406,7 @@
 "Hide from App Panel" = "从应用面板中隐藏";
 "High" = "高";
 "Hold the modifier key to preview 1–9 badges on the taskbar." = "按住修饰键可在任务栏上预览 1–9 编号角标。";
+"Hold ⌃, ⌥, or ⌘ + key" = "请按住 ⌃、⌥ 或 ⌘ 加按键";
 "Home" = "主页";
 "Hover" = "悬停";
 "Hover Previews" = "悬停预览";
@@ -435,6 +444,7 @@
 "Keep on Quit Windowless" = "退出无窗口应用时保留";
 "Keep snapped windows above the taskbar." = "让贴边排列的窗口避开任务栏。";
 "Kept on Quit Windowless" = "退出无窗口应用时保留";
+"Key used by Window Switcher" = "该按键已被窗口切换器占用";
 "Keyboard shortcuts" = "键盘快捷键";
 "Keyboard shortcuts and trackpad gestures need reconnection." = "键盘快捷键和触控板手势需要重新连接。";
 "Large" = "大号";
@@ -576,6 +586,7 @@
 "No trackpad found." = "未找到触控板。";
 "None" = "无";
 "None configured" = "未配置";
+"Normal" = "标准";
 "Not enabled" = "未开启";
 "Not needed" = "无需开启";
 "Not needed with your current modules." = "在当前模块设置下无需开启。";
@@ -626,11 +637,7 @@
 "Paused" = "已暂停";
 "Paused during Mission Control" = "Mission Control 期间已暂停";
 "Paused during Show Desktop" = "显示桌面期间已暂停";
-"Paused during auto-hide." = "自动隐藏任务栏期间已暂停。";
-"Paused during auto-hide. Restart Rectangle to apply." = "自动隐藏任务栏期间已暂停。请重启 Rectangle 以生效。";
 "Paused while App Panel is open." = "应用面板打开期间已暂停。";
-"Paused while Taskbar is off." = "任务栏关闭时已暂停。";
-"Paused while Taskbar is off. Restart Rectangle to apply." = "任务栏关闭时已暂停。请重启 Rectangle 以生效。";
 "Per-App Display" = "单应用显示样式";
 "Performance" = "性能";
 "Permissions" = "权限";
@@ -652,8 +659,8 @@
 "Pointer’s display" = "指针所在显示器";
 "Preferences and app lists stay local. Future optional update checks will not send user data." = "偏好设置与应用列表仅保存在本地。未来可选的更新检查也不会发送用户数据。";
 "Preparing…" = "正在准备…";
+"Press %@ again to show the switcher immediately." = "再次按下 %@ 键，立即显示窗口切换器。";
 "Press Shortcut…" = "请按下快捷键…";
-"Press Tab again to show the switcher immediately." = "再次按下Tab键，立即显示窗口切换器。";
 "Prevents distorted previews when Stage Manager is active." = "防止开启台前调度时窗口预览出现变形。";
 "Prevents maximized windows from overlapping the taskbar." = "防止最大化窗口遮挡任务栏。";
 "Preview Behavior" = "预览行为";
@@ -725,7 +732,6 @@
 "Rename…" = "重命名…";
 "Replace" = "替换";
 "Replace All" = "全部替换";
-"Replace system ⌘Tab with a visual window switcher." = "用可视化窗口切换器替代系统 ⌘Tab。";
 "Replaced stickies with %lld imported stickies." = "已替换为导入的 %lld 条便签。";
 "Replaced stickies with 1 imported sticky." = "已替换为导入的 1 条便签。";
 "Replay" = "重新播放";
@@ -743,6 +749,7 @@
 "Reset custom categories?" = "重置自定义分类？";
 "Reset keyboard shortcuts?" = "重置键盘快捷键？";
 "Reset preview height" = "恢复默认预览高度";
+"Reset shortcut" = "恢复默认快捷键";
 "Reset show delay" = "恢复默认显示延迟";
 "Reset to Defaults" = "恢复默认设置";
 "Resize Sticky Cards" = "调整便签卡片高度";
@@ -777,7 +784,6 @@
 "Saved stickies" = "已保存便签数";
 "Saving categories…" = "正在保存分类…";
 "Scale" = "缩放";
-"Scale Fast" = "缩放（快速）";
 "Scanning installed apps…" = "正在扫描已安装的应用…";
 "Scope" = "范围";
 "Screen & System Audio Recording" = "屏幕与系统音频录制";
@@ -806,6 +812,7 @@
 "Settings…" = "设置…";
 "Setup & Permissions (%lld)…" = "设置与权限（%lld）…";
 "Seventh Vertical Eighth" = "纵向第 7 个 1/8 屏";
+"Shift is reserved for reverse" = "Shift 保留用于反向切换";
 "Shortcut" = "快捷键";
 "Shortcut monitor unavailable." = "快捷键监听不可用。";
 "Shortcut unavailable (error %lld)." = "快捷键不可用（错误 %lld）。";
@@ -847,7 +854,6 @@
 "Snap with" = "贴靠方式";
 "Social Networking" = "社交";
 "Soft Focus" = "柔焦";
-"Soft Focus Fast" = "柔焦（快速）";
 "Softly dims other windows behind the full-size preview." = "全尺寸预览时柔和调暗后方的其他窗口。";
 "Some mapped actions require Rectangle. Switch Snap with to Automatic or Rectangle." = "部分已分配的操作需要 Rectangle。请将“贴靠方式”切换为“自动”或 Rectangle。";
 "Sort" = "排序";
@@ -895,6 +901,7 @@
 "Switch pages" = "翻页";
 "Switch to items 1–9" = "切换到第 1–9 项";
 "Switch windows" = "切换窗口";
+"Switch windows visually with %@." = "使用 %@ 以可视化方式切换窗口。";
 "System" = "系统";
 "System & App Protection Override" = "系统与App保护覆盖";
 "Taskbar" = "任务栏";
@@ -1084,4 +1091,5 @@
 "⌃⌥⌘  Control + Option + Command + 1–9" = "⌃⌥⌘  Control + Option + Command + 1–9";
 "⌘← / ⌘→ or ⇞ / ⇟" = "⌘← / ⌘→ 或 ⇞ / ⇟";
 "⌥  Option + 1–9" = "⌥  Option + 1–9";
+"⌥Tab (Alt Tab)" = "⌥Tab（Alt Tab）";
 "⌥⇧  Option + Shift + 1–9" = "⌥⇧  Option + Shift + 1–9";

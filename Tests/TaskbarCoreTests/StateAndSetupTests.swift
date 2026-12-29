@@ -102,6 +102,77 @@ final class StateAndSetupTests: XCTestCase {
         XCTAssertTrue(remembered.hasDefaultShortcuts)
         remembered.bindings[.toggleStickies] = optS
         XCTAssertNil(remembered.normalized.bindings[.toggleAppPanel])
+
+        // Window Switcher shortcut validation, group modifier mapping, persistence, reset, and bidirectional conflicts (including reverse).
+        XCTAssertEqual(KeyCombo.commandTabSwitcher.windowSwitcherValidation, .valid)
+        XCTAssertEqual(KeyCombo.optionTabSwitcher.windowSwitcherValidation, .valid)
+        XCTAssertEqual(KeyCombo(keyCode: 49, modifiers: KeyCombo.controlBit | KeyCombo.optionBit, keyName: "Space").windowSwitcherValidation, .valid)
+        XCTAssertEqual(KeyCombo(keyCode: 118, modifiers: KeyCombo.optionBit, keyName: "F4").windowSwitcherValidation, .valid)
+        XCTAssertEqual(KeyCombo.defaultAppPanelCustom.windowSwitcherValidation, .requiresModifier)
+        XCTAssertEqual(KeyCombo(keyCode: 48, modifiers: KeyCombo.commandBit | KeyCombo.shiftBit, keyName: "Tab").windowSwitcherValidation, .shiftReserved)
+        XCTAssertEqual(KeyCombo(keyCode: 48, modifiers: KeyCombo.optionBit | KeyCombo.shiftBit, keyName: "Tab").windowSwitcherValidation, .shiftReserved)
+        XCTAssertEqual(KeyCombo(keyCode: 53, modifiers: KeyCombo.optionBit, keyName: "⎋").windowSwitcherValidation, .unsupportedKey)
+        XCTAssertEqual(KeyCombo(keyCode: 50, modifiers: KeyCombo.optionBit, keyName: "`").windowSwitcherValidation, .unsupportedKey)
+        XCTAssertEqual(KeyCombo(keyCode: 123, modifiers: KeyCombo.optionBit, keyName: "←").windowSwitcherValidation, .unsupportedKey)
+        XCTAssertEqual(KeyCombo(keyCode: 13, modifiers: KeyCombo.optionBit, keyName: "W").windowSwitcherValidation, .unsupportedKey)
+        XCTAssertEqual(KeyCombo(keyCode: 12, modifiers: KeyCombo.controlBit, keyName: "Q").windowSwitcherValidation, .unsupportedKey)
+        XCTAssertEqual(KeyCombo(keyCode: 0, modifiers: KeyCombo.commandBit, keyName: "A").windowSwitcherValidation, .reservedBySystem)
+
+        XCTAssertEqual(KeyCombo.commandTabSwitcher.switcherGroupModifiers, KeyCombo.commandBit | KeyCombo.optionBit)
+        XCTAssertEqual(KeyCombo.optionTabSwitcher.switcherGroupModifiers, KeyCombo.commandBit | KeyCombo.optionBit)
+        XCTAssertEqual(KeyCombo(keyCode: 48, modifiers: KeyCombo.controlBit, keyName: "Tab").switcherGroupModifiers, KeyCombo.controlBit | KeyCombo.optionBit)
+        XCTAssertEqual(KeyCombo(keyCode: 49, modifiers: KeyCombo.controlBit | KeyCombo.optionBit, keyName: "Space").switcherGroupModifiers, KeyCombo.controlBit | KeyCombo.optionBit | KeyCombo.commandBit)
+        XCTAssertEqual(KeyCombo(keyCode: 49, modifiers: KeyCombo.controlBit | KeyCombo.optionBit | KeyCombo.commandBit, keyName: "Space").switcherGroupModifiers, KeyCombo.modifierMask)
+
+        var switcherSettings = ShortcutSettings.defaults
+        switcherSettings.switcherCurrentDesktop = true
+        switcherSettings.switcherMinimized = false
+        XCTAssertTrue(switcherSettings.setSwitcherShortcut(.optionTabSwitcher))
+        XCTAssertFalse(switcherSettings.hasDefaultShortcuts)
+        XCTAssertEqual(switcherSettings.switcherShortcut.windowSwitcherPreset, .optionTab)
+        let encodedSwitcher = try JSONDecoder().decode(ShortcutSettings.self, from: JSONEncoder().encode(switcherSettings))
+        XCTAssertEqual(encodedSwitcher, switcherSettings)
+
+        // Conflict with switcher forward & reverse when assigning single action.
+        XCTAssertEqual(switcherSettings.conflict(for: .optionTabSwitcher, assigningTo: .toggleStickies), .windowSwitcher(.optionTabSwitcher))
+        XCTAssertEqual(switcherSettings.conflict(for: KeyCombo.optionTabSwitcher.switcherReverse, assigningTo: .toggleStickies), .windowSwitcher(.optionTabSwitcher))
+        switcherSettings.assign(KeyCombo.optionTabSwitcher.switcherReverse, to: .toggleStickies, replacingConflicts: false)
+        XCTAssertNil(switcherSettings.bindings[.toggleStickies])
+
+        // Conflict with taskbar slots in both directions (forward and Shift-reverse).
+        let opt1 = KeyCombo(keyCode: KeyCombo.numberRowKeyCodes[0], modifiers: KeyCombo.optionBit, keyName: "1")
+        XCTAssertTrue(switcherSettings.setSwitcherShortcut(opt1))
+        XCTAssertTrue(switcherSettings.conflictsWithWindowSwitcher(for: .option))
+        XCTAssertTrue(switcherSettings.conflictsWithWindowSwitcher(for: .optionShift))
+        switcherSettings.setTaskbarSlotModifier(.optionShift, clearingConflicts: false)
+        XCTAssertEqual(switcherSettings.taskbarSlotModifier, .off)
+
+        var slotConflict = ShortcutSettings.defaults
+        slotConflict.setTaskbarSlotModifier(.optionShift)
+        XCTAssertEqual(slotConflict.switcherConflict(for: opt1), .taskbarSlots(.optionShift))
+        XCTAssertFalse(slotConflict.setSwitcherShortcut(opt1, replacingConflicts: false))
+        XCTAssertEqual(slotConflict.switcherShortcut, .commandTabSwitcher)
+
+        // Conflict when switching to a switcher shortcut whose forward or reverse matches an existing action.
+        var actionConflict = ShortcutSettings.defaults
+        actionConflict.assign(KeyCombo.optionTabSwitcher.switcherReverse, to: .newSticky)
+        XCTAssertEqual(actionConflict.switcherConflict(for: .optionTabSwitcher), .actions([.newSticky]))
+        XCTAssertFalse(actionConflict.setSwitcherShortcut(.optionTabSwitcher, replacingConflicts: false))
+        XCTAssertTrue(actionConflict.setSwitcherShortcut(.optionTabSwitcher, replacingConflicts: true))
+        XCTAssertNil(actionConflict.bindings[.newSticky])
+        XCTAssertEqual(actionConflict.switcherShortcut, .optionTabSwitcher)
+
+        // Resetting shortcuts resets switcherShortcut to ⌘Tab while preserving scope filters.
+        switcherSettings.resetShortcuts()
+        XCTAssertEqual(switcherSettings.switcherShortcut, .commandTabSwitcher)
+        XCTAssertTrue(switcherSettings.switcherCurrentDesktop)
+        XCTAssertFalse(switcherSettings.switcherMinimized)
+        XCTAssertTrue(switcherSettings.hasDefaultShortcuts)
+
+        // Corrupt switcherShortcut in JSON recovers to default ⌘Tab.
+        let badSwitcherJSON = #"{"switcherShortcut":{"keyCode":118,"modifiers":0,"keyName":"F4"}}"#
+        let recoveredSwitcher = try JSONDecoder().decode(ShortcutSettings.self, from: Data(badSwitcherJSON.utf8)).normalized
+        XCTAssertEqual(recoveredSwitcher.switcherShortcut, .commandTabSwitcher)
     }
 
     func testTaskbarSlotResolutionAndWindowStepping() {

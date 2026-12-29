@@ -363,6 +363,7 @@ struct PanelSample: View {
     let appearance: ShelfAppearance
     let motion: ShelfAnimation
     let style: TaskbarStyle
+    var centeredPresentation: Bool = false
     var alignment: TaskbarAlignment = .center
     var showAppsLabel: Bool = true
     var liveAnchor: PanelPreviewAnchor? = nil
@@ -375,7 +376,9 @@ struct PanelSample: View {
             .frame(width: configuration.width * scale, height: configuration.height * scale)
             .overlay {
                 PanelRevealSample(configuration: configuration, appearance: appearance,
-                                  style: style, motion: motion, alignment: alignment,
+                                  style: style, motion: motion,
+                                  centeredPresentation: centeredPresentation,
+                                  alignment: alignment,
                                   showAppsLabel: showAppsLabel, liveAnchor: liveAnchor,
                                   fallbackScreenWidth: fallbackScreenWidth, reduceMotion: reduceMotion)
                     .frame(width: configuration.width, height: configuration.height)
@@ -392,6 +395,7 @@ struct PanelRevealSample: NSViewRepresentable {
     let appearance: ShelfAppearance
     let style: TaskbarStyle
     let motion: ShelfAnimation
+    var centeredPresentation: Bool = false
     var alignment: TaskbarAlignment = .center
     var showAppsLabel: Bool = true
     var liveAnchor: PanelPreviewAnchor? = nil
@@ -400,14 +404,18 @@ struct PanelRevealSample: NSViewRepresentable {
 
     func makeNSView(context: Context) -> PanelRevealPreviewView {
         PanelRevealPreviewView(configuration: configuration, appearance: appearance,
-                               style: style, motion: motion, alignment: alignment,
+                               style: style, motion: motion,
+                               centeredPresentation: centeredPresentation,
+                               alignment: alignment,
                                showAppsLabel: showAppsLabel, liveAnchor: liveAnchor,
                                fallbackScreenWidth: fallbackScreenWidth, reduceMotion: reduceMotion)
     }
 
     func updateNSView(_ view: PanelRevealPreviewView, context: Context) {
         view.update(configuration: configuration, appearance: appearance,
-                    style: style, motion: motion, alignment: alignment,
+                    style: style, motion: motion,
+                    centeredPresentation: centeredPresentation,
+                    alignment: alignment,
                     showAppsLabel: showAppsLabel, liveAnchor: liveAnchor,
                     fallbackScreenWidth: fallbackScreenWidth, reduceMotion: reduceMotion)
     }
@@ -426,6 +434,7 @@ struct PanelRevealSample: NSViewRepresentable {
     private var shelfAppearance: ShelfAppearance
     private var style: TaskbarStyle
     private var motion: ShelfAnimation
+    private var centeredPresentation: Bool
     private var alignment: TaskbarAlignment
     private var showAppsLabel: Bool
     private var liveAnchor: PanelPreviewAnchor?
@@ -437,13 +446,14 @@ struct PanelRevealSample: NSViewRepresentable {
     override var isFlipped: Bool { true }
 
     init(configuration: ShelfConfiguration, appearance: ShelfAppearance,
-         style: TaskbarStyle, motion: ShelfAnimation, alignment: TaskbarAlignment,
-         showAppsLabel: Bool, liveAnchor: PanelPreviewAnchor?,
+         style: TaskbarStyle, motion: ShelfAnimation, centeredPresentation: Bool = false,
+         alignment: TaskbarAlignment, showAppsLabel: Bool, liveAnchor: PanelPreviewAnchor?,
          fallbackScreenWidth: CGFloat?, reduceMotion: Bool) {
         self.configuration = configuration
         self.shelfAppearance = appearance
         self.style = style
         self.motion = motion
+        self.centeredPresentation = centeredPresentation
         self.alignment = alignment
         self.showAppsLabel = showAppsLabel
         self.liveAnchor = liveAnchor
@@ -468,16 +478,17 @@ struct PanelRevealSample: NSViewRepresentable {
     }
 
     func update(configuration: ShelfConfiguration, appearance: ShelfAppearance,
-                style: TaskbarStyle, motion: ShelfAnimation, alignment: TaskbarAlignment,
-                showAppsLabel: Bool, liveAnchor: PanelPreviewAnchor?,
+                style: TaskbarStyle, motion: ShelfAnimation, centeredPresentation: Bool = false,
+                alignment: TaskbarAlignment, showAppsLabel: Bool, liveAnchor: PanelPreviewAnchor?,
                 fallbackScreenWidth: CGFloat?, reduceMotion: Bool) {
         let motionChanged = self.motion != motion
         let sizeChanged = self.configuration.width != configuration.width || self.configuration.height != configuration.height
-        let contentChanged = self.configuration != configuration || self.shelfAppearance != appearance || self.style != style || motionChanged
+        let contentChanged = self.configuration != configuration || self.shelfAppearance != appearance || self.style != style || self.centeredPresentation != centeredPresentation || motionChanged
         self.configuration = configuration
         self.shelfAppearance = appearance
         self.style = style
         self.motion = motion
+        self.centeredPresentation = centeredPresentation
         self.alignment = alignment
         self.showAppsLabel = showAppsLabel
         self.liveAnchor = liveAnchor
@@ -527,7 +538,7 @@ struct PanelRevealSample: NSViewRepresentable {
 
     private func applyCanvasContent() {
         canvas.configuration = configuration
-        canvas.style(style, appearance: shelfAppearance, calibratedControls: motion.usesGenie)
+        canvas.style(style, appearance: shelfAppearance, calibratedControls: !centeredPresentation && motion.usesGenie)
         if canvas.items.isEmpty {
             canvas.project(PanelCanvasSample.items, scope: nil, title: "", searching: false, selection: nil)
         }
@@ -586,10 +597,37 @@ struct PanelRevealSample: NSViewRepresentable {
 
     private func playOpening(epoch: UInt64) {
         let reduced = reduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if centeredPresentation {
+            playCentered(reduced: reduced, epoch: epoch)
+            return
+        }
         if !reduced && motion.usesGenie && GenieLayerEffect.isAvailable {
             if playGenie(epoch: epoch) { return }
         }
         playRevealHost(reduced: reduced, epoch: epoch)
+    }
+
+    private func playCentered(reduced: Bool, epoch: UInt64) {
+        unwrapGenieSurface()
+        placeRevealHostForRest()
+        let centeredMotion = ShelfCenteredRevealMotion(
+            closing: false,
+            reduced: reduced,
+            from: 0,
+            speed: motion.speed
+        )
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.animationEpoch == epoch else { return }
+                self.revealHost.settleCenteredReveal()
+                self.placeRevealHostForRest()
+                self.revealHost.present(CGRect(origin: .zero, size: CGSize(width: self.configuration.width, height: self.configuration.height)))
+            }
+        }
+        revealHost.animateCentered(centeredMotion)
+        centeredMotion.start = CACurrentMediaTime()
+        CATransaction.commit()
     }
 
     private func playRevealHost(reduced: Bool, epoch: UInt64) {

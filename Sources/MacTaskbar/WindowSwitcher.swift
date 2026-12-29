@@ -1,10 +1,13 @@
 import AppKit
+import Carbon.HIToolbox
 import TaskbarCore
 
 @MainActor final class WindowSwitcher {
     private unowned let controller: TaskbarController
     private var input: SwitcherInput?
+    private var inputSourceObserver: NSObjectProtocol?
     private var enabled = false
+    private(set) var shortcut: KeyCombo = .commandTabSwitcher
     private var needsSurfaceSeed = true
     private(set) var recent: [SwitcherID] = []
     private var session: SwitcherSession?
@@ -15,9 +18,46 @@ import TaskbarCore
 
     init(controller: TaskbarController) { self.controller = controller }
 
-    func configure(enabled: Bool, paused: Bool) {
+    deinit {
+        if let inputSourceObserver {
+            DistributedNotificationCenter.default().removeObserver(inputSourceObserver)
+        }
+    }
+
+    private static func actionKeyCodes() -> (close: Int, quit: Int) {
+        let close = Int(KeyCombo.keyCode(forLowercaseLetter: "w", fallback: UInt32(kVK_ANSI_W)))
+        let quit = Int(KeyCombo.keyCode(forLowercaseLetter: "q", fallback: UInt32(kVK_ANSI_Q)))
+        return (close, quit)
+    }
+
+    private func startObservingInputSource() {
+        guard inputSourceObserver == nil else { return }
+        inputSourceObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let input = self.input else { return }
+                let actionKeys = Self.actionKeyCodes()
+                input.updateActionKeyCodes(close: actionKeys.close, quit: actionKeys.quit)
+            }
+        }
+    }
+
+    private func stopObservingInputSource() {
+        if let observer = inputSourceObserver {
+            DistributedNotificationCenter.default().removeObserver(observer)
+            inputSourceObserver = nil
+        }
+    }
+
+    func configure(enabled: Bool, paused: Bool, shortcut: KeyCombo) {
+        let shortcutChanged = !self.shortcut.sameBinding(shortcut)
         self.enabled = enabled
+        self.shortcut = shortcut
         if !enabled || paused {
+            stopObservingInputSource()
             input?.stop()
             input = nil
             failed = false
@@ -28,10 +68,26 @@ import TaskbarCore
             if active { dismiss() }
             return
         }
-        guard input == nil else { return }
-        let tap = SwitcherInput { [weak self] command in self?.handle(command) }
+        if let input {
+            if shortcutChanged {
+                if active { dismiss() }
+                input.update(shortcut: shortcut)
+            }
+            return
+        }
+        let actionKeys = Self.actionKeyCodes()
+        let tap = SwitcherInput(
+            shortcut: shortcut,
+            closeKeyCode: actionKeys.close,
+            quitKeyCode: actionKeys.quit
+        ) { [weak self] command in
+            self?.handle(command)
+        }
         failed = !WindowControlPermission.granted || !tap.start()
-        if !failed { input = tap }
+        if !failed {
+            input = tap
+            startObservingInputSource()
+        }
     }
 
     private func remember(_ id: SwitcherID) {
@@ -153,7 +209,7 @@ import TaskbarCore
 
     private func handle(_ command: SwitcherCommand) {
         if command == .disabled {
-            configure(enabled: enabled, paused: true)
+            configure(enabled: enabled, paused: true, shortcut: shortcut)
             failed = true
             controller.refreshSetupAlerts()
             return

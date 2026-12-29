@@ -37,7 +37,19 @@ public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
     public static let numberRowKeyCodes: [UInt32] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
     public static let modifierKeyCodes: Set<UInt32> = [54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
     public static let reservedSingleCommandKeyCodes: Set<UInt32> = [0, 4, 6, 7, 8, 9, 12, 13, 48]
+    public static let switcherReservedKeyCodes: Set<UInt32> = [50, 53, 123, 124, 125, 126]
+    public static let switcherReservedKeyNames: Set<String> = ["w", "q"]
     public static let defaultAppPanelCustom = KeyCombo(keyCode: 118, modifiers: 0, keyName: "F4")
+    public static let commandTabSwitcher = KeyCombo(keyCode: 48, modifiers: commandBit, keyName: "Tab")
+    public static let optionTabSwitcher = KeyCombo(keyCode: 48, modifiers: optionBit, keyName: "Tab")
+
+    public enum WindowSwitcherValidation: Equatable, Sendable {
+        case valid
+        case requiresModifier
+        case shiftReserved
+        case reservedBySystem
+        case unsupportedKey
+    }
 
     public var isValid: Bool {
         keyCode < 128 &&
@@ -56,13 +68,92 @@ public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
         isValid && !isReservedBySystem
     }
 
+    public var windowSwitcherValidation: WindowSwitcherValidation {
+        let trimmedName = keyName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard keyCode < 128,
+              !trimmedName.isEmpty,
+              !Self.modifierKeyCodes.contains(keyCode),
+              (modifiers & ~Self.modifierMask) == 0 else {
+            return .unsupportedKey
+        }
+        if keyCode == 53 {
+            return .unsupportedKey
+        }
+        if (modifiers & Self.shiftBit) != 0 {
+            return .shiftReserved
+        }
+        if (modifiers & Self.requiredModifierMask) == 0 {
+            return .requiresModifier
+        }
+        if modifiers == Self.commandBit && Self.reservedSingleCommandKeyCodes.contains(keyCode) && keyCode != 48 {
+            return .reservedBySystem
+        }
+        if Self.switcherReservedKeyCodes.contains(keyCode) ||
+            Self.switcherReservedKeyNames.contains(trimmedName.lowercased()) {
+            return .unsupportedKey
+        }
+        return .valid
+    }
+
+    public var isAcceptableForWindowSwitcher: Bool {
+        windowSwitcherValidation == .valid
+    }
+
+    public var switcherReverse: KeyCombo {
+        KeyCombo(keyCode: keyCode, modifiers: modifiers | Self.shiftBit, keyName: keyName)
+    }
+
+    /// Extra modifier added to held switcher modifier(s) for switching app groups with Left/Right.
+    /// Both ⌘Tab and ⌥Tab map group switching to ⌥⌘← / ⌥⌘→.
+    public var switcherGroupModifiers: UInt64 {
+        let held = modifiers & Self.requiredModifierMask
+        if (held & Self.commandBit) != 0 && (held & Self.optionBit) == 0 {
+            return held | Self.optionBit
+        }
+        if (held & Self.optionBit) != 0 && (held & Self.commandBit) == 0 {
+            return held | Self.commandBit
+        }
+        if (held & Self.commandBit) == 0 && (held & Self.optionBit) == 0 {
+            return held | Self.optionBit
+        }
+        if (held & Self.controlBit) == 0 {
+            return held | Self.controlBit
+        }
+        return held | Self.shiftBit
+    }
+
+    public var windowSwitcherPreset: WindowSwitcherShortcutPreset {
+        if sameBinding(.commandTabSwitcher) { return .commandTab }
+        if sameBinding(.optionTabSwitcher) { return .optionTab }
+        return .custom
+    }
+
+    public func normalizedForWindowSwitcher() -> KeyCombo {
+        if sameBinding(.commandTabSwitcher) { return .commandTabSwitcher }
+        if sameBinding(.optionTabSwitcher) { return .optionTabSwitcher }
+        if keyCode == 48 { return KeyCombo(keyCode: 48, modifiers: modifiers, keyName: "Tab") }
+        return self
+    }
+
+    public static func modifierSymbols(for modifiers: UInt64) -> String {
+        ((modifiers & controlBit) != 0 ? "⌃" : "") +
+            ((modifiers & optionBit) != 0 ? "⌥" : "") +
+            ((modifiers & shiftBit) != 0 ? "⇧" : "") +
+            ((modifiers & commandBit) != 0 ? "⌘" : "")
+    }
+
+    public var switcherKeyTitle: String {
+        if keyCode == 48 { return "Tab" }
+        return keyName == "Space" ? L10n.tr("Space") : keyName
+    }
+
+    public var switcherPairTitle: String {
+        "\(title) / \(switcherReverse.title)"
+    }
+
     public var title: String {
         let displayKey = keyName == "Space" ? L10n.tr("Space") : keyName
-        return ((modifiers & Self.controlBit) != 0 ? "⌃" : "") +
-            ((modifiers & Self.optionBit) != 0 ? "⌥" : "") +
-            ((modifiers & Self.shiftBit) != 0 ? "⇧" : "") +
-            ((modifiers & Self.commandBit) != 0 ? "⌘" : "") +
-            displayKey
+        return Self.modifierSymbols(for: modifiers) + displayKey
     }
 
     public func sameBinding(_ other: Self) -> Bool {
@@ -217,8 +308,28 @@ public enum TaskbarSlotModifier: String, Codable, CaseIterable, Sendable {
     }
 }
 
+public enum WindowSwitcherShortcutPreset: String, CaseIterable, Sendable {
+    case commandTab
+    case optionTab
+    case custom
+
+    public var title: String {
+        switch self {
+        case .commandTab: return "⌘Tab"
+        case .optionTab: return L10n.tr("⌥Tab (Alt Tab)")
+        case .custom: return L10n.tr("Custom…")
+        }
+    }
+}
+
 public enum ShortcutConflict: Equatable, Sendable {
     case action(ShortcutAction)
+    case taskbarSlots(TaskbarSlotModifier)
+    case windowSwitcher(KeyCombo)
+}
+
+public enum WindowSwitcherShortcutConflict: Equatable, Sendable {
+    case actions([ShortcutAction])
     case taskbarSlots(TaskbarSlotModifier)
 }
 
@@ -226,6 +337,7 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
     public var appPanelMode: AppPanelShortcutMode
     public var bindings: [ShortcutAction: KeyCombo]
     public var taskbarSlotModifier: TaskbarSlotModifier
+    public var switcherShortcut: KeyCombo
 
     public var switcherCurrentDesktop = false
     public var switcherMinimized = true
@@ -237,17 +349,22 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
     public init(
         appPanelMode: AppPanelShortcutMode = .doubleTapRightCommand,
         bindings: [ShortcutAction: KeyCombo] = [:],
-        taskbarSlotModifier: TaskbarSlotModifier = .off
+        taskbarSlotModifier: TaskbarSlotModifier = .off,
+        switcherShortcut: KeyCombo = .commandTabSwitcher
     ) {
         self.appPanelMode = appPanelMode
         self.bindings = bindings
         self.taskbarSlotModifier = taskbarSlotModifier
+        self.switcherShortcut = switcherShortcut.isAcceptableForWindowSwitcher
+            ? switcherShortcut.normalizedForWindowSwitcher()
+            : .commandTabSwitcher
     }
 
     private enum CodingKeys: String, CodingKey {
         case appPanelMode
         case bindings
         case taskbarSlotModifier
+        case switcherShortcut
         case switcherCurrentDesktop, switcherMinimized, switcherHidden
     }
 
@@ -264,6 +381,12 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
             .flatMap(AppPanelShortcutMode.init(rawValue:)) ?? .doubleTapRightCommand
         taskbarSlotModifier = (try? container.decodeIfPresent(String.self, forKey: .taskbarSlotModifier))
             .flatMap(TaskbarSlotModifier.init(rawValue:)) ?? .off
+        if let decodedSwitcher = try? container.decodeIfPresent(KeyCombo.self, forKey: .switcherShortcut),
+           decodedSwitcher.isAcceptableForWindowSwitcher {
+            switcherShortcut = decodedSwitcher.normalizedForWindowSwitcher()
+        } else {
+            switcherShortcut = .commandTabSwitcher
+        }
         switcherCurrentDesktop = (try? container.decode(Bool.self, forKey: .switcherCurrentDesktop)) ?? Self.defaults.switcherCurrentDesktop
         switcherMinimized = (try? container.decode(Bool.self, forKey: .switcherMinimized)) ?? Self.defaults.switcherMinimized
         switcherHidden = (try? container.decode(Bool.self, forKey: .switcherHidden)) ?? Self.defaults.switcherHidden
@@ -284,6 +407,7 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(appPanelMode, forKey: .appPanelMode)
         try container.encode(taskbarSlotModifier, forKey: .taskbarSlotModifier)
+        try container.encode(switcherShortcut, forKey: .switcherShortcut)
         try container.encode(switcherCurrentDesktop, forKey: .switcherCurrentDesktop)
         try container.encode(switcherMinimized, forKey: .switcherMinimized)
         try container.encode(switcherHidden, forKey: .switcherHidden)
@@ -294,6 +418,7 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
     public mutating func resetShortcuts() {
         appPanelMode = Self.defaults.appPanelMode
         taskbarSlotModifier = Self.defaults.taskbarSlotModifier
+        switcherShortcut = Self.defaults.switcherShortcut
         bindings = Self.defaults.bindings
     }
 
@@ -301,6 +426,7 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
         let norm = normalized
         return norm.appPanelMode == .doubleTapRightCommand &&
             norm.taskbarSlotModifier == .off &&
+            norm.switcherShortcut.sameBinding(.commandTabSwitcher) &&
             norm.bindings.keys.allSatisfy { $0 == .toggleAppPanel }
     }
 
@@ -308,17 +434,34 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
         let bindingList = ShortcutAction.allCases
             .compactMap { action in bindings[action].map { "\(action.rawValue)=\($0.keyCode):\($0.modifiers)" } }
             .joined(separator: ",")
-        return "\(switcherCurrentDesktop)|\(switcherMinimized)|\(switcherHidden)|\(appPanelMode.rawValue)|\(taskbarSlotModifier.rawValue)|\(bindingList)"
+        return "\(switcherCurrentDesktop)|\(switcherMinimized)|\(switcherHidden)|\(switcherShortcut.keyCode):\(switcherShortcut.modifiers)|\(appPanelMode.rawValue)|\(taskbarSlotModifier.rawValue)|\(bindingList)"
+    }
+
+    public func switcherMatches(_ combo: KeyCombo) -> Bool {
+        switcherShortcut.sameBinding(combo) || switcherShortcut.switcherReverse.sameBinding(combo)
+    }
+
+    public func conflictsWithWindowSwitcher(for slotModifier: TaskbarSlotModifier) -> Bool {
+        slotModifier.matches(switcherShortcut) || slotModifier.matches(switcherShortcut.switcherReverse)
     }
 
     public var normalized: Self {
         var copy = self
+        if copy.switcherShortcut.isAcceptableForWindowSwitcher {
+            copy.switcherShortcut = copy.switcherShortcut.normalizedForWindowSwitcher()
+        } else {
+            copy.switcherShortcut = .commandTabSwitcher
+        }
+        if copy.conflictsWithWindowSwitcher(for: copy.taskbarSlotModifier) {
+            copy.switcherShortcut = .commandTabSwitcher
+        }
         var kept: [ShortcutAction: KeyCombo] = [:]
 
         if copy.appPanelMode == .custom,
            let appPanelCombo = copy.bindings[.toggleAppPanel],
            appPanelCombo.isAcceptable,
-           !copy.taskbarSlotModifier.matches(appPanelCombo) {
+           !copy.taskbarSlotModifier.matches(appPanelCombo),
+           !copy.switcherMatches(appPanelCombo) {
             kept[.toggleAppPanel] = appPanelCombo
         }
 
@@ -326,6 +469,7 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
             guard let combo = copy.bindings[action],
                   combo.isAcceptable,
                   !copy.taskbarSlotModifier.matches(combo),
+                  !copy.switcherMatches(combo),
                   !kept.values.contains(where: { $0.sameBinding(combo) }) else {
                 continue
             }
@@ -336,6 +480,7 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
            let preserved = copy.bindings[.toggleAppPanel],
            preserved.isAcceptable,
            !copy.taskbarSlotModifier.matches(preserved),
+           !copy.switcherMatches(preserved),
            !kept.values.contains(where: { $0.sameBinding(preserved) }) {
             kept[.toggleAppPanel] = preserved
         }
@@ -379,6 +524,9 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
         if taskbarSlotModifier.matches(combo) {
             return .taskbarSlots(taskbarSlotModifier)
         }
+        if switcherMatches(combo) {
+            return .windowSwitcher(switcherShortcut)
+        }
         for action in ShortcutAction.allCases where action != target {
             if action == .toggleAppPanel && appPanelMode != .custom { continue }
             if let existing = bindings[action], existing.sameBinding(combo) {
@@ -397,6 +545,24 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
         }
     }
 
+    public func switcherConflict(for combo: KeyCombo) -> WindowSwitcherShortcutConflict? {
+        guard combo.isAcceptableForWindowSwitcher else { return nil }
+        let normalized = combo.normalizedForWindowSwitcher()
+        let reverse = normalized.switcherReverse
+        if taskbarSlotModifier.matches(normalized) || taskbarSlotModifier.matches(reverse) {
+            return .taskbarSlots(taskbarSlotModifier)
+        }
+        let actions = ShortcutAction.allCases.filter { action in
+            if action == .toggleAppPanel && appPanelMode != .custom { return false }
+            guard let existing = bindings[action] else { return false }
+            return existing.sameBinding(normalized) || existing.sameBinding(reverse)
+        }
+        if !actions.isEmpty {
+            return .actions(actions)
+        }
+        return nil
+    }
+
     public mutating func assign(_ combo: KeyCombo?, to action: ShortcutAction, replacingConflicts: Bool = false) {
         guard let combo else {
             bindings.removeValue(forKey: action)
@@ -406,6 +572,9 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
         if replacingConflicts {
             if taskbarSlotModifier.matches(combo) {
                 taskbarSlotModifier = .off
+            }
+            if switcherMatches(combo) {
+                switcherShortcut = .commandTabSwitcher
             }
             for other in ShortcutAction.allCases where other != action {
                 if let existing = bindings[other], existing.sameBinding(combo) {
@@ -423,14 +592,39 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
             taskbarSlotModifier = .off
             return
         }
+        let switcherConflicting = conflictsWithWindowSwitcher(for: modifier)
         let conflicts = conflictingActions(for: modifier)
-        if !conflicts.isEmpty {
+        if switcherConflicting || !conflicts.isEmpty {
             guard clearingConflicts else { return }
+            if switcherConflicting {
+                switcherShortcut = .commandTabSwitcher
+            }
             for action in conflicts {
                 bindings.removeValue(forKey: action)
             }
         }
         taskbarSlotModifier = modifier
+    }
+
+    @discardableResult
+    public mutating func setSwitcherShortcut(_ combo: KeyCombo, replacingConflicts: Bool = false) -> Bool {
+        guard combo.isAcceptableForWindowSwitcher else { return false }
+        let normalized = combo.normalizedForWindowSwitcher()
+        let reverse = normalized.switcherReverse
+        if switcherConflict(for: normalized) != nil {
+            guard replacingConflicts else { return false }
+            if taskbarSlotModifier.matches(normalized) || taskbarSlotModifier.matches(reverse) {
+                taskbarSlotModifier = .off
+            }
+        }
+        for action in ShortcutAction.allCases {
+            if let existing = bindings[action],
+               existing.sameBinding(normalized) || existing.sameBinding(reverse) {
+                bindings.removeValue(forKey: action)
+            }
+        }
+        switcherShortcut = normalized
+        return true
     }
 }
 

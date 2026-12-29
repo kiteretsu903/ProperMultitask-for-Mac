@@ -212,24 +212,51 @@ final class WindowAndDesktopModelTests: XCTestCase {
         XCTAssertThrowsError(try failCoord.enable(requiredGap: 46, processToken: "p"))
         XCTAssertEqual(failPrefs.writes, 0)
 
-        let p = MockRectPrefs(), j = MockRectJournal(); p.value = try RectangleGapValue(number: 8)
+        let p = MockRectPrefs(), j = MockRectJournal(); p.value = try RectangleGapValue(number: 25)
         let c = try RectangleGapCoordinator(preferences: p, journal: j)
         try c.enable(requiredGap: 34, processToken: "p1")
+        XCTAssertEqual(p.value.number, 34)
+        // Taskbar off or auto-hide actively sets Rectangle bottom gap to 0 while retaining the 25 pt backup.
+        try c.reconcile(requiredGap: 0, processToken: "p1")
+        XCTAssertEqual(p.value.number, 0)
+        XCTAssertEqual(c.state?.original.number, 25)
+        XCTAssertEqual(c.state?.restartToken, "p1")
+        // External edit while at 0 pt triggers conflict and is preserved on disable or adopted on reapply.
         p.value = try RectangleGapValue(number: 16)
-        XCTAssertThrowsError(try c.reconcile(requiredGap: 34, processToken: "p1"))
+        XCTAssertThrowsError(try c.reconcile(requiredGap: 0, processToken: "p1"))
         try c.reapply(requiredGap: 34, processToken: "p1")
         XCTAssertEqual(c.state?.original.number, 16)
-        XCTAssertEqual(c.state?.restartBaseline?.number, 8)
+        XCTAssertEqual(c.state?.restartBaseline?.number, 25)
         XCTAssertThrowsError(try c.reapply(requiredGap: .nan, processToken: "p1"))
+        try c.reconcile(requiredGap: 0, processToken: "p1")
+        XCTAssertEqual(p.value.number, 0)
         XCTAssertFalse(try c.disable(processToken: "p1"))
         XCTAssertEqual(p.value.number, 16); XCTAssertEqual(c.state?.restartToken, "p1")
 
+        // Enabling while Taskbar is off/auto-hide writes 0 over nonzero baseline; disabling restores 25 and clears restart when unchanged from process baseline.
+        let p0 = MockRectPrefs(), j0 = MockRectJournal(); p0.value = try RectangleGapValue(number: 25)
+        let c0 = try RectangleGapCoordinator(preferences: p0, journal: j0)
+        try c0.enable(requiredGap: 0, processToken: "p2")
+        XCTAssertEqual(p0.value.number, 0)
+        XCTAssertEqual(c0.state?.original.number, 25)
+        XCTAssertEqual(c0.state?.restartToken, "p2")
+        XCTAssertFalse(try c0.disable(processToken: "p2"))
+        XCTAssertEqual(p0.value.number, 25)
+        XCTAssertNil(c0.state?.restartToken)
+
         let wp = MockRectPrefs(), wj = MockRectJournal()
+        wp.value = try RectangleGapValue(number: 25)
         let worker = RectangleGapWorker(preferences: wp, journal: wj)
         let ctx1 = RectangleGapContext(barHeight: 34, bottomInsets: [0], mainScreenBottomInsets: [0], processToken: "p1")
         let enabled = await withCheckedContinuation { cont in worker.setEnabled(true, context: ctx1) { cont.resume(returning: $0) } }
         let deferred = RectangleGapDeferredRestart(restartToken: "p1", targetGap: try XCTUnwrap(enabled.state?.lastApplied))
         XCTAssertEqual(enabled.restartSettlement(isRunning: true, autoRestart: false, deferred: deferred), .none)
+
+        let ctxZero = RectangleGapContext(barHeight: 0, bottomInsets: [0], mainScreenBottomInsets: [0], processToken: "p1")
+        let hidden = await worker.flush(ctxZero)
+        XCTAssertEqual(wp.value.number, 0)
+        XCTAssertEqual(hidden.state?.original.number, 25)
+        XCTAssertEqual(hidden.restartSettlement(isRunning: true, autoRestart: false, deferred: deferred), .prompt)
 
         let ctx2 = RectangleGapContext(barHeight: 46, bottomInsets: [0], mainScreenBottomInsets: [0], processToken: "p1")
         let resized = await worker.flush(ctx2)
@@ -243,6 +270,9 @@ final class WindowAndDesktopModelTests: XCTestCase {
         XCTAssertEqual(reapplied.restartSettlement(isRunning: true, autoRestart: true, deferred: nil), .restartAutomatically)
         let badSnap = await withCheckedContinuation { cont in worker.reapply(.init(barHeight: .nan, bottomInsets: [0], mainScreenBottomInsets: [0], processToken: "p1")) { cont.resume(returning: $0) } }
         XCTAssertFalse(badSnap.error.isEmpty)
+        let disabled = await withCheckedContinuation { cont in worker.setEnabled(false, context: ctxZero) { cont.resume(returning: $0) } }
+        XCTAssertFalse(disabled.preservedEdit)
+        XCTAssertEqual(wp.value.number, 18)
 
         let domain = "app.mactaskbar.tests.lh.\(UUID().uuidString)"
         let prefs = RectanglePreferences(domain: domain)

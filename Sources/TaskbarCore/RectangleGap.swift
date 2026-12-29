@@ -93,8 +93,8 @@ public final class RectangleGapCoordinator {
         guard var s = state, s.restartToken != nil, s.restartToken != token else { return }
         s.restartToken = nil; s.restartBaseline = nil; try save(s)
     }
-    public func enable(requiredGap: Double?, processToken: String?) throws {
-        if let gap = requiredGap { guard Self.isValidGap(gap) else { throw RectangleGapError.invalidGap } }
+    public func enable(requiredGap: Double, processToken: String?) throws {
+        guard Self.isValidGap(requiredGap) else { throw RectangleGapError.invalidGap }
         try recover()
         if state?.enabled != true {
             let original = try preferences.read()
@@ -107,9 +107,9 @@ public final class RectangleGapCoordinator {
         }
         try reconcile(requiredGap: requiredGap,processToken: processToken)
     }
-    /// nil restores the baseline temporarily (auto-hide); enabled spacing matches the bar exactly.
-    public func reconcile(requiredGap: Double?, processToken: String?) throws {
-        if let gap = requiredGap { guard Self.isValidGap(gap) else { throw RectangleGapError.invalidGap } }
+    /// Reconciles Rectangle's bottom gap to the required value while integration is enabled.
+    public func reconcile(requiredGap: Double, processToken: String?) throws {
+        guard Self.isValidGap(requiredGap) else { throw RectangleGapError.invalidGap }
         try recover(); try observeProcess(processToken)
         guard var s = state else { return }
         if !s.enabled {
@@ -119,10 +119,7 @@ public final class RectangleGapCoordinator {
             return
         }
         guard try preferences.read() == s.lastApplied else { throw RectangleGapError.externalChange }
-        let target: RectangleGapValue
-        if let gap = requiredGap {
-            target = s.original.number == gap ? s.original : try RectangleGapValue(number: gap)
-        } else { target = s.original }
+        let target = s.original.number == requiredGap ? s.original : try RectangleGapValue(number: requiredGap)
         try apply(target,processToken: processToken)
         s = state!
         if s.restartToken != nil, s.restartBaseline == nil || s.lastApplied == s.restartBaseline {
@@ -130,8 +127,8 @@ public final class RectangleGapCoordinator {
         }
     }
     /// Adopt a user's external Rectangle gap edit as the new backup baseline and re-apply taskbar spacing.
-    public func reapply(requiredGap: Double?, processToken: String?) throws {
-        if let gap = requiredGap { guard Self.isValidGap(gap) else { throw RectangleGapError.invalidGap } }
+    public func reapply(requiredGap: Double, processToken: String?) throws {
+        guard Self.isValidGap(requiredGap) else { throw RectangleGapError.invalidGap }
         try observeProcess(processToken)
         var recovered = false
         do {

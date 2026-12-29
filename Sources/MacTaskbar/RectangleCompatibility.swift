@@ -82,7 +82,7 @@ import TaskbarCore
     var canEnable: Bool { allowed && snapshot.ready && installed && !restarting }
     private func context(_ c: TaskbarController) -> RectangleGapContext {
         let screens = c.displays.map(\.screen)
-        return RectangleGapContext(barHeight: (!c.settings.taskbarEnabled || c.settings.autoHideTaskbar) ? nil : c.settings.barStyle.metrics.barHeight,
+        return RectangleGapContext(barHeight: (!c.settings.taskbarEnabled || c.settings.autoHideTaskbar) ? 0 : c.settings.barStyle.metrics.barHeight,
             bottomInsets: screens.map { max(0,$0.visibleFrame.minY - $0.frame.minY) },
             mainScreenBottomInsets: screens.filter { $0 == NSScreen.screens.first }.map { max(0,$0.visibleFrame.minY - $0.frame.minY) },
             processToken: processToken)
@@ -511,13 +511,13 @@ import TaskbarCore
         }
         if !c.settings.taskbarEnabled {
             return gapNeedsRestart
-                ? L10n.tr("Paused while Taskbar is off. Restart Rectangle to apply.")
-                : L10n.tr("Paused while Taskbar is off.")
+                ? L10n.tr("0 pt bottom gap while Taskbar is off. Restart Rectangle to apply.")
+                : L10n.tr("0 pt bottom gap while Taskbar is off.")
         }
         if c.settings.autoHideTaskbar {
             return gapNeedsRestart
-                ? L10n.tr("Paused during auto-hide. Restart Rectangle to apply.")
-                : L10n.tr("Paused during auto-hide.")
+                ? L10n.tr("0 pt bottom gap during auto-hide. Restart Rectangle to apply.")
+                : L10n.tr("0 pt bottom gap during auto-hide.")
         }
         let scope = snapshot.mainScreenOnly ? L10n.tr("main display only") : L10n.tr("all displays")
         let gap = snapshot.state?.lastApplied.number ?? 0

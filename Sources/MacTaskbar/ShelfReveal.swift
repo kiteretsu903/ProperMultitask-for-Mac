@@ -56,15 +56,17 @@ final class ShelfCenteredRevealMotion {
     let closing: Bool
     let poses: [Double]
 
-    init(closing: Bool, reduced: Bool, from: Double) {
+    init(closing: Bool, reduced: Bool, from: Double, speed: ShelfAnimationSpeed = .normal) {
         start = CACurrentMediaTime()
         self.closing = closing
         self.reduced = reduced
         let origin = min(1, max(0, from))
         let target = closing ? 0.0 : 1.0
         let distance = abs(target - origin)
-        let base = reduced ? Self.reducedDuration : (closing ? Self.closeDuration : Self.openDuration)
-        duration = distance > 0 ? max(reduced ? 0.04 : 0.06, base * distance) : 0
+        let rate = reduced ? 1 : speed.centeredPlaybackRate
+        let base = reduced ? Self.reducedDuration : (closing ? Self.closeDuration : Self.openDuration) / rate
+        let floor = reduced ? 0.04 : 0.06 / rate
+        duration = distance > 0 ? max(floor, base * distance) : 0
         let steps = max(2, Int(ceil(max(duration, 0.04) * 120)))
         poses = (0...steps).map { i in
             let t = Double(i) / Double(steps)

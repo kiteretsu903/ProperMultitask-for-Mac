@@ -1,5 +1,6 @@
 "%1$@ conflicts with %2$@." = "%1$@ conflicts with %2$@.";
 "%1$@ conflicts with Switch to items 1–9 (%2$@)." = "%1$@ conflicts with Switch to items 1–9 (%2$@).";
+"%1$@ conflicts with Window Switcher (%2$@)." = "%1$@ conflicts with Window Switcher (%2$@).";
 "%1$@ is already used by %2$@." = "%1$@ is already used by %2$@.";
 "%1$@ pt bottom gap, %2$@." = "%1$@ pt bottom gap, %2$@.";
 "%1$@ pt bottom gap, %2$@. Restart Rectangle to apply." = "%1$@ pt bottom gap, %2$@. Restart Rectangle to apply.";
@@ -18,6 +19,10 @@
 "%lld apps · Click any category to review or adjust" = "%lld apps · Click any category to review or adjust";
 "%lld of %lld apps" = "%lld of %lld apps";
 "%lld selected" = "%lld selected";
+"0 pt bottom gap during auto-hide." = "0 pt bottom gap during auto-hide.";
+"0 pt bottom gap during auto-hide. Restart Rectangle to apply." = "0 pt bottom gap during auto-hide. Restart Rectangle to apply.";
+"0 pt bottom gap while Taskbar is off." = "0 pt bottom gap while Taskbar is off.";
+"0 pt bottom gap while Taskbar is off. Restart Rectangle to apply." = "0 pt bottom gap while Taskbar is off. Restart Rectangle to apply.";
 "1 app" = "1 app";
 "1 app kept a fallback category." = "1 app kept a fallback category.";
 "A category with that name already exists." = "A category with that name already exists.";
@@ -60,16 +65,17 @@
 "Always Merge" = "Always Merge";
 "Always Restart" = "Always Restart";
 "Animation" = "Animation";
+"Animation speed" = "Animation speed";
 "App Management…" = "App Management…";
 "App Panel" = "App Panel";
 "App Panel (when open)" = "App Panel (when open)";
 "App Panel Hidden Apps" = "App Panel Hidden Apps";
 "App Panel arrangement could not be saved" = "App Panel arrangement could not be saved";
-"App Panel defaults to Double-tap Right ⌘; all other shortcuts are unset." = "App Panel defaults to Double-tap Right ⌘; all other shortcuts are unset.";
+"App Panel defaults to Double-tap Right ⌘ and Window Switcher defaults to ⌘Tab; all other shortcuts are unset." = "App Panel defaults to Double-tap Right ⌘ and Window Switcher defaults to ⌘Tab; all other shortcuts are unset.";
 "App Panel gesture" = "App Panel gesture";
 "App Panel is turned off." = "App Panel is turned off.";
 "App Panel view" = "App Panel view";
-"App Panel will reset to Double-tap Right ⌘ and all other shortcuts will be cleared." = "App Panel will reset to Double-tap Right ⌘ and all other shortcuts will be cleared.";
+"App Panel will reset to Double-tap Right ⌘, Window Switcher will reset to ⌘Tab, and all other shortcuts will be cleared." = "App Panel will reset to Double-tap Right ⌘, Window Switcher will reset to ⌘Tab, and all other shortcuts will be cleared.";
 "App metadata" = "App metadata";
 "Appearance" = "Appearance";
 "Appearance & Effects" = "Appearance & Effects";
@@ -205,7 +211,7 @@
 "Continuous bar" = "Continuous bar";
 "Control • ProperTaskbar manages windows in the background, reads Dock badges and responds to gestures." = "Control • ProperTaskbar manages windows in the background, reads Dock badges and responds to gestures.";
 "Could Not Import Stickies" = "Could Not Import Stickies";
-"Could not capture ⌘Tab. Check Accessibility access." = "Could not capture ⌘Tab. Check Accessibility access.";
+"Could not capture %@. Check Accessibility access." = "Could not capture %@. Check Accessibility access.";
 "Could not disable login startup: %@" = "Could not disable login startup: %@";
 "Could not enable login startup: %@" = "Could not enable login startup: %@";
 "Could not establish the current user's Trash context." = "Could not establish the current user's Trash context.";
@@ -236,7 +242,9 @@
 "Custom Shortcut" = "Custom Shortcut";
 "Custom categories and app assignments will be replaced with the default categories." = "Custom categories and app assignments will be replaced with the default categories.";
 "Custom color" = "Custom color";
+"Custom shortcut" = "Custom shortcut";
 "Customize gestures and the window switcher in Settings." = "Customize gestures and the window switcher in Settings.";
+"Custom…" = "Custom…";
 "Cyan" = "Cyan";
 "Cycle Stacked Windows" = "Cycle Stacked Windows";
 "Cycle Stacked Windows Backward" = "Cycle Stacked Windows Backward";
@@ -316,6 +324,7 @@
 "Exported %lld stickies." = "Exported %lld stickies.";
 "Exported 1 sticky." = "Exported 1 sticky.";
 "Export…" = "Export…";
+"Fast" = "Fast";
 "Fifth Vertical Eighth" = "Fifth Vertical Eighth";
 "Fifth Vertical Sixth" = "Fifth Vertical Sixth";
 "Files and accounts • App removal moves selected apps to the Trash. Stickies are saved locally and can be exported to a file you choose." = "Files and accounts • App removal moves selected apps to the Trash. Stickies are saved locally and can be exported to a file you choose.";
@@ -365,7 +374,6 @@
 "Games" = "Games";
 "General" = "General";
 "Genie" = "Genie";
-"Genie Fast" = "Genie Fast";
 "Gesture Settings" = "Gesture Settings";
 "Gesture capture is unavailable. Gestures are paused." = "Gesture capture is unavailable. Gestures are paused.";
 "Gesture capture stopped." = "Gesture capture stopped.";
@@ -398,6 +406,7 @@
 "Hide from App Panel" = "Hide from App Panel";
 "High" = "High";
 "Hold the modifier key to preview 1–9 badges on the taskbar." = "Hold the modifier key to preview 1–9 badges on the taskbar.";
+"Hold ⌃, ⌥, or ⌘ + key" = "Hold ⌃, ⌥, or ⌘ + key";
 "Home" = "Home";
 "Hover" = "Hover";
 "Hover Previews" = "Hover Previews";
@@ -435,6 +444,7 @@
 "Keep on Quit Windowless" = "Keep on Quit Windowless";
 "Keep snapped windows above the taskbar." = "Keep snapped windows above the taskbar.";
 "Kept on Quit Windowless" = "Kept on Quit Windowless";
+"Key used by Window Switcher" = "Key used by Window Switcher";
 "Keyboard shortcuts" = "Keyboard shortcuts";
 "Keyboard shortcuts and trackpad gestures need reconnection." = "Keyboard shortcuts and trackpad gestures need reconnection.";
 "Large" = "Large";
@@ -576,6 +586,7 @@
 "No trackpad found." = "No trackpad found.";
 "None" = "None";
 "None configured" = "None configured";
+"Normal" = "Normal";
 "Not enabled" = "Not enabled";
 "Not needed" = "Not needed";
 "Not needed with your current modules." = "Not needed with your current modules.";
@@ -626,11 +637,7 @@
 "Paused" = "Paused";
 "Paused during Mission Control" = "Paused during Mission Control";
 "Paused during Show Desktop" = "Paused during Show Desktop";
-"Paused during auto-hide." = "Paused during auto-hide.";
-"Paused during auto-hide. Restart Rectangle to apply." = "Paused during auto-hide. Restart Rectangle to apply.";
 "Paused while App Panel is open." = "Paused while App Panel is open.";
-"Paused while Taskbar is off." = "Paused while Taskbar is off.";
-"Paused while Taskbar is off. Restart Rectangle to apply." = "Paused while Taskbar is off. Restart Rectangle to apply.";
 "Per-App Display" = "Per-App Display";
 "Performance" = "Performance";
 "Permissions" = "Permissions";
@@ -652,8 +659,8 @@
 "Pointer’s display" = "Pointer’s display";
 "Preferences and app lists stay local. Future optional update checks will not send user data." = "Preferences and app lists stay local. Future optional update checks will not send user data.";
 "Preparing…" = "Preparing…";
+"Press %@ again to show the switcher immediately." = "Press %@ again to show the switcher immediately.";
 "Press Shortcut…" = "Press Shortcut…";
-"Press Tab again to show the switcher immediately." = "Press Tab again to show the switcher immediately.";
 "Prevents distorted previews when Stage Manager is active." = "Prevents distorted previews when Stage Manager is active.";
 "Prevents maximized windows from overlapping the taskbar." = "Prevents maximized windows from overlapping the taskbar.";
 "Preview Behavior" = "Preview Behavior";
@@ -725,7 +732,6 @@
 "Rename…" = "Rename…";
 "Replace" = "Replace";
 "Replace All" = "Replace All";
-"Replace system ⌘Tab with a visual window switcher." = "Replace system ⌘Tab with a visual window switcher.";
 "Replaced stickies with %lld imported stickies." = "Replaced stickies with %lld imported stickies.";
 "Replaced stickies with 1 imported sticky." = "Replaced stickies with 1 imported sticky.";
 "Replay" = "Replay";
@@ -743,6 +749,7 @@
 "Reset custom categories?" = "Reset custom categories?";
 "Reset keyboard shortcuts?" = "Reset keyboard shortcuts?";
 "Reset preview height" = "Reset preview height";
+"Reset shortcut" = "Reset shortcut";
 "Reset show delay" = "Reset show delay";
 "Reset to Defaults" = "Reset to Defaults";
 "Resize Sticky Cards" = "Resize Sticky Cards";
@@ -777,7 +784,6 @@
 "Saved stickies" = "Saved stickies";
 "Saving categories…" = "Saving categories…";
 "Scale" = "Scale";
-"Scale Fast" = "Scale Fast";
 "Scanning installed apps…" = "Scanning installed apps…";
 "Scope" = "Scope";
 "Screen & System Audio Recording" = "Screen & System Audio Recording";
@@ -806,6 +812,7 @@
 "Settings…" = "Settings…";
 "Setup & Permissions (%lld)…" = "Setup & Permissions (%lld)…";
 "Seventh Vertical Eighth" = "Seventh Vertical Eighth";
+"Shift is reserved for reverse" = "Shift is reserved for reverse";
 "Shortcut" = "Shortcut";
 "Shortcut monitor unavailable." = "Shortcut monitor unavailable.";
 "Shortcut unavailable (error %lld)." = "Shortcut unavailable (error %lld).";
@@ -847,7 +854,6 @@
 "Snap with" = "Snap with";
 "Social Networking" = "Social Networking";
 "Soft Focus" = "Soft Focus";
-"Soft Focus Fast" = "Soft Focus Fast";
 "Softly dims other windows behind the full-size preview." = "Softly dims other windows behind the full-size preview.";
 "Some mapped actions require Rectangle. Switch Snap with to Automatic or Rectangle." = "Some mapped actions require Rectangle. Switch Snap with to Automatic or Rectangle.";
 "Sort" = "Sort";
@@ -895,6 +901,7 @@
 "Switch pages" = "Switch pages";
 "Switch to items 1–9" = "Switch to items 1–9";
 "Switch windows" = "Switch windows";
+"Switch windows visually with %@." = "Switch windows visually with %@.";
 "System" = "System";
 "System & App Protection Override" = "System & App Protection Override";
 "Taskbar" = "Taskbar";
@@ -1084,4 +1091,5 @@
 "⌃⌥⌘  Control + Option + Command + 1–9" = "⌃⌥⌘  Control + Option + Command + 1–9";
 "⌘← / ⌘→ or ⇞ / ⇟" = "⌘← / ⌘→ or ⇞ / ⇟";
 "⌥  Option + 1–9" = "⌥  Option + 1–9";
+"⌥Tab (Alt Tab)" = "⌥Tab (Alt Tab)";
 "⌥⇧  Option + Shift + 1–9" = "⌥⇧  Option + Shift + 1–9";
