@@ -20,7 +20,7 @@ enum SettingsSidebarSection: String, CaseIterable {
         case .general: return [.general]
         case .modules: return [.taskbar, .launchpad, .switcher, .gestures]
         case .taskbarFeatures: return [.windows, .previews, .runningApps, .stickies]
-        case .other: return [.shortcuts, .exclusions, .advanced]
+        case .other: return [.shortcuts, .exclusions, .advanced, .about]
         }
     }
 }
@@ -36,7 +36,7 @@ enum SettingsIconStyle {
 }
 
 enum SettingsPage: String, CaseIterable {
-    case general, taskbar, launchpad, switcher, gestures, windows, previews, runningApps, stickies, shortcuts, exclusions, advanced
+    case general, taskbar, launchpad, switcher, gestures, windows, previews, runningApps, stickies, shortcuts, exclusions, advanced, about
 
     var title: String {
         switch self {
@@ -52,6 +52,7 @@ enum SettingsPage: String, CaseIterable {
         case .gestures: return L10n.tr("Window Gestures")
         case .exclusions: return L10n.tr("Exclusions")
         case .advanced: return L10n.tr("Advanced")
+        case .about: return L10n.tr("About")
         }
     }
 
@@ -98,6 +99,8 @@ enum SettingsPage: String, CaseIterable {
             return .silverGray(symbol: "keyboard.fill", size: 12.5)
         case .gestures:
             return .teal(symbol: "hand.draw.fill", size: 13)
+        case .about:
+            return .systemBlue(symbol: "info.circle", size: 14)
         case .advanced:
             return .silverGray(symbol: "slider.horizontal.3", size: 12.5)
         }

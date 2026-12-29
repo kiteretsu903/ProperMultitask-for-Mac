@@ -285,21 +285,6 @@ struct SettingsSidebarIcon: View {
                             .accessibilityValue(showsOffBadge ? L10n.tr("Off") : (hasWarning ? L10n.tr("Attention needed") : ""))
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
-                        if section == .other {
-                            Button(action: AboutView.show) {
-                                HStack(spacing: 10) {
-                                    SettingsSidebarIcon(style: .systemBlue(symbol: "info.circle", size: 14), selected: false)
-                                    Text(L10n.tr("About")).font(.system(size: 13))
-                                }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                            .focusEffectDisabled()
-                            .accessibilityLabel(L10n.tr("About"))
-                        }
                     }
                 }
             }

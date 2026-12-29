@@ -414,7 +414,7 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
             [.general],
             [.taskbar, .launchpad, .switcher, .gestures],
             [.windows, .previews, .runningApps, .stickies],
-            [.shortcuts, .exclusions, .advanced],
+            [.shortcuts, .exclusions, .advanced, .about],
         ])
         XCTAssertNil(SettingsSidebarSection.general.title)
         XCTAssertTrue(controller.accessibilityRequired && controller.timer != nil)
@@ -495,14 +495,6 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
             }
         }
 
-        let aboutTitle = L10n.tr("About ProperMultitask")
-        let about = try XCTUnwrap(controller.statusMenu().items.first { $0.title == aboutTitle })
-        about.perform()
-        let window = try XCTUnwrap(NSApp.windows.first { $0.title == aboutTitle && $0.isVisible })
-        about.perform()
-        XCTAssertEqual(NSApp.windows.filter { $0.title == aboutTitle && $0.isVisible }, [window])
-        window.close()
-
         // Hover previews OFF + Window Switcher OFF with Taskbar ON still keeps snapshot
         // caching, Stage Manager protection, and Screen Recording permission active for
         // explicit grouped/overflow click previews.
@@ -539,8 +531,12 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         XCTAssertEqual(controller.settings.windowGestureSettings.fingers, 3)
         XCTAssertEqual(controller.settings.windowGestureSettings.up, .center)
         controller.handleAppIconReopen()
-        XCTAssertNotNil(controller.settingsWindow)
-        controller.settingsWindow?.window.orderOut(nil)
+        let settingsWindow = try XCTUnwrap(controller.settingsWindow?.window)
+        let about = try XCTUnwrap(controller.statusMenu().items.first { $0.title == L10n.tr("About ProperMultitask") })
+        about.perform()
+        XCTAssertEqual(settingsWindow.title, L10n.tr("About"))
+        XCTAssertTrue(settingsWindow.isVisible)
+        settingsWindow.orderOut(nil)
 
         // Window Gestures off does not affect App Panel pinch independence.
         controller.settings.appPanelEnabled = true

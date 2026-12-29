@@ -4,21 +4,6 @@ import TaskbarCore
 
 @MainActor struct AboutView: View {
     static let repository = URL(string: "https://github.com/kiteretsu903/ProperMultitask-for-Mac")!
-    private static let window: NSWindow = {
-        let window = NSWindow(contentViewController: NSHostingController(rootView: AboutView()))
-        window.styleMask = [.titled, .closable, .fullSizeContentView]
-        window.title = L10n.tr("About ProperMultitask")
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.isReleasedWhenClosed = false
-        window.center()
-        return window
-    }()
-
-    static func show() {
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
-    }
 
     @State private var showingLicenses = false
     private let version: String? = {
@@ -37,9 +22,9 @@ import TaskbarCore
     }
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 20) {
             Image(nsImage: NSApp.applicationIconImage)
-                .resizable().frame(width: 96, height: 96).accessibilityHidden(true)
+                .resizable().frame(width: 120, height: 120).accessibilityHidden(true)
             VStack(spacing: 4) {
                 Text("ProperMultitask").font(.largeTitle.bold())
                 if let version {
@@ -68,9 +53,7 @@ import TaskbarCore
             Button(L10n.tr("Open Source Licenses")) { showingLicenses = true }
                 .buttonStyle(.link).font(.callout)
         }
-        .padding(.top, 10)
-        .padding(.bottom, 46)
-        .frame(width: 380)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: $showingLicenses) {
             VStack(spacing: 16) {
                 Text(L10n.tr("Open Source Licenses")).font(.headline)

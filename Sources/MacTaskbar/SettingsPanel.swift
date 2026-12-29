@@ -482,20 +482,21 @@ struct ShelfCategoryManagerData {
     private var settings: Settings { model.settings }
 
     var body: some View {
-        Form {
+        Group {
             switch page {
-            case .general: general
-            case .taskbar: taskbar
-            case .windows: windows
-            case .previews: previews
-            case .launchpad: launchpad
-            case .runningApps: runningApps
-            case .stickies: stickies
-            case .switcher: SwitcherSettingsSections(model: model)
-            case .shortcuts: ShortcutsSettingsSections(model: model)
-            case .gestures: gestures
-            case .exclusions: ExclusionsTabSections(model: model)
-            case .advanced: advanced
+            case .general: Form { general }
+            case .taskbar: Form { taskbar }
+            case .windows: Form { windows }
+            case .previews: Form { previews }
+            case .launchpad: Form { launchpad }
+            case .runningApps: Form { runningApps }
+            case .stickies: Form { stickies }
+            case .switcher: Form { SwitcherSettingsSections(model: model) }
+            case .shortcuts: Form { ShortcutsSettingsSections(model: model) }
+            case .gestures: Form { gestures }
+            case .exclusions: Form { ExclusionsTabSections(model: model) }
+            case .advanced: Form { advanced }
+            case .about: AboutView()
             }
         }
         .formStyle(.grouped)
