@@ -192,6 +192,12 @@ final class WindowAndDesktopRuntimeTests: XCTestCase {
         var config = WindowGestureSettings()
         withoutTiling.configure(settings: config, excludedApps: [])
         XCTAssertTrue(withoutTiling.needsRectangleLaunch)
+        var empty = config
+        for direction in WindowGestureDirection.allCases { empty[direction] = .none }
+        withoutTiling.configure(settings: empty, excludedApps: [])
+        XCTAssertFalse(withoutTiling.needsRectangleLaunch)
+        XCTAssertFalse(withoutTiling.needsEngineAlert)
+        XCTAssertEqual(withoutTiling.settingsFeedback, .note(withoutTiling.status))
         config.enabled = false
         withoutTiling.configure(settings: config, excludedApps: [])
         XCTAssertFalse(withoutTiling.needsRectangleLaunch)
@@ -227,11 +233,6 @@ final class WindowAndDesktopRuntimeTests: XCTestCase {
         desktop.mode = .normal; desktop.changed?()
         gesture.configure(settings: config, excludedApps: [], paused: true); XCTAssertEqual(gesture.settingsFeedback, .none)
         gesture.configure(settings: config, excludedApps: [], paused: false)
-
-        var empty = config; empty.up = .none; empty.down = .none; empty.left = .none; empty.right = .none
-        gesture.configure(settings: empty, excludedApps: [])
-        XCTAssertEqual(gesture.settingsFeedback, .note(gesture.status))
-        gesture.configure(settings: config, excludedApps: [])
 
         system = ShelfGestureSystemSettings(occupiedSwipeFingers: [4]); gesture.refreshSystemSettings()
         XCTAssertTrue(gesture.systemConflict); XCTAssertFalse(gesture.registered)

@@ -250,7 +250,7 @@ final class WindowGestureRuntime: @unchecked Sendable {
         guard requestedSettings.enabled else { return false }
         switch resolvedEngine {
         case .unavailable:
-            return true
+            return requestedSettings.hasAnyAction
         case .macOS:
             return requestedSettings.hasRectangleOnlyAction
         case .rectangle:
@@ -518,11 +518,11 @@ final class WindowGestureRuntime: @unchecked Sendable {
         } else if !runtime.available {
             let message = L10n.tr("Trackpad gestures are unavailable on this system.")
             blocked = (message, .warning(message))
-        } else if case .unavailable(let message) = engine {
-            blocked = (message, .warning(message))
         } else if !requestedSettings.hasAnyAction {
             let message = L10n.tr("Choose an action for at least one direction.")
             blocked = (message, .note(message))
+        } else if case .unavailable(let message) = engine {
+            blocked = (message, .warning(message))
         } else if !requestedSettings.hasExecutableAction(with: engine) {
             let message = requestedSettings.snapMode == .macOS
                 ? L10n.tr("Mapped actions require Rectangle. Switch Snap with to Automatic or Rectangle.")
