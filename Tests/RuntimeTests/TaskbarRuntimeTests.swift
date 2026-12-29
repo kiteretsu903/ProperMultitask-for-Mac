@@ -37,6 +37,33 @@ import XCTest
                       title: title, frame: frame, spaces: spaces, minimized: false, appHidden: false, focused: focused)
     }
 
+    func testSingleWindowCapsuleClickDismissesHoverPanelsWithoutAnotherPointerEvent() async throws {
+        _ = NSApplication.shared
+        let display = try XCTUnwrap(DisplayState.read().first)
+        let (c, cleanup) = makeController()
+        defer { cleanup() }
+        await c.stickies.loadNow()
+        let anchor = NSRect(x: display.screen.frame.midX, y: display.screen.frame.minY + 10, width: 32, height: 26)
+        c.displays = [display]
+        c.windows = [makeWindow(id: 1, pid: .max, app: "Fixture", bundleID: "test.fixture", title: "Window",
+                                frame: display.geometry.frame.insetBy(dx: 100, dy: 100))]
+        let bar = c.makePanel(display: display)
+        c.panels[display.geometry.id] = bar
+        c.renderPanel(bar, on: display, space: 1, preparing: true)
+        let click = try XCTUnwrap(bar.buttons.first?.clicked)
+
+        c.runningApps.open(at: anchor, on: display.screen, style: c.settings.style, mode: .hover)
+        XCTAssertTrue(c.runningApps.isVisible)
+        click()
+        XCTAssertFalse(c.runningApps.isVisible)
+
+        c.stickies.open(at: anchor, on: display.screen, style: c.settings.style,
+                        cardSize: .standard, customCardHeight: nil, mode: .hover)
+        XCTAssertTrue(c.stickies.isVisible)
+        click()
+        XCTAssertFalse(c.stickies.isVisible)
+    }
+
     func testFivePointDragConsumesClickAndTargetChangeCancelsPress() {
         _ = NSApplication.shared
         let panel = NSPanel(contentRect: NSRect(x: 40, y: 40, width: 160, height: 80),

@@ -3272,6 +3272,8 @@ import TaskbarCore
         cancelPendingHover()
         suppressedPreviewCapsule = (displayID,button.accessibilityIdentifier())
         preview.hide(animated:animated)
+        if runningApps.mode == .hover { runningApps.hide(animated: animated) }
+        if stickies.mode == .hover { stickies.hide(animated: animated) }
     }
     func updatePreviewHoverSuppression(at point: NSPoint) {
         guard let suppressed = suppressedPreviewCapsule else { return }
