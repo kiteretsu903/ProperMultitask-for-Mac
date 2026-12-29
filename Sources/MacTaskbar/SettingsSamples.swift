@@ -134,23 +134,23 @@ struct HoverSample: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            VStack(spacing: PreviewLayout.cardInset) {
-                Text(L10n.tr("Documents")).font(.system(size: 12, weight: .medium))
-                    .frame(maxWidth: .infinity).frame(height: 32)
-                FinderSample(height: height).content
-                    .clipShape(PreviewCardGeometry.innerShape)
-            }
-            .fixedSize().padding(PreviewLayout.imageInset)
-            .background(PreviewPlate(style: style, shape: PreviewCardGeometry.plateShape))
-            .shadow(color: .black.opacity(0.14), radius: 7, y: 2)
-            .environment(\.colorScheme, style.dark ? .dark : .light)
-            .opacity(visible ? 1 : 0)
-            .overlay {
-                if !visible {
-                    Text(L10n.tr("Hover to try the show and hide delays."))
-                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            FinderSample(height: height).content
+                .clipShape(PreviewCardGeometry.innerShape)
+                .padding(.top, PreviewLayout.titleIconSize + PreviewLayout.cardInset)
+                .overlay(alignment: .topLeading) {
+                    PreviewWindowTitle(icon: SampleArt.finder, title: L10n.tr("Documents"), style: style)
                 }
-            }
+                .fixedSize().padding(PreviewLayout.imageInset)
+                .background(PreviewPlate(style: style, shape: PreviewCardGeometry.plateShape))
+                .shadow(color: .black.opacity(0.14), radius: 7, y: 2)
+                .environment(\.colorScheme, style.dark ? .dark : .light)
+                .opacity(visible ? 1 : 0)
+                .overlay {
+                    if !visible {
+                        Text(L10n.tr("Hover to try the show and hide delays."))
+                            .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                }
             Image(nsImage: SampleArt.finder).resizable().frame(width: 32, height: 32)
                 .padding(4).contentShape(Rectangle())
                 .onHover { inside in

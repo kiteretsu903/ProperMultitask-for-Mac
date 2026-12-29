@@ -33,7 +33,7 @@ struct SwitcherItem {
 /// Frames are in flipped document coordinates. Each tile is independently selectable.
 struct SwitcherLayout {
     static let margin: CGFloat = 16
-    static let iconSize: CGFloat = 20
+    static let iconSize: CGFloat = PreviewLayout.titleIconSize
     static let previewInset: CGFloat = 6
     static let selectionInset: CGFloat = 5
     static let cardContour = ConcentricCapsule(iconSide:iconSize,padding:7)

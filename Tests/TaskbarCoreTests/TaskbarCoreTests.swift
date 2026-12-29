@@ -247,10 +247,11 @@ final class TaskbarCoreTests: XCTestCase {
 
         // Overflows horizontally across automatic two rows when even two rows exceed available width.
         let fourteenWide = Array(repeating: wide, count: 14)
-        let twoRowOverflow = PreviewLayout(windowSizes: fourteenWide, height: 240, availableWidth: 900, availableHeight: 800)
+        let twoRowOverflow = PreviewLayout(windowSizes: fourteenWide, height: 240, availableWidth: 900, availableHeight: 320)
         XCTAssertEqual(twoRowOverflow.imageHeight, PreviewLayout.automaticMinimumHeight)
         XCTAssertEqual(Set(twoRowOverflow.frames.map(\.minY)).count, 2)
         XCTAssertEqual(twoRowOverflow.size.width, 900)
+        XCTAssertLessThanOrEqual(twoRowOverflow.size.height, 320)
         XCTAssertGreaterThan(twoRowOverflow.documentSize.width, twoRowOverflow.size.width)
         XCTAssertEqual(twoRowOverflow.initialScrollX(focusedIndex: nil), 0)
         XCTAssertGreaterThan(twoRowOverflow.initialScrollX(focusedIndex: 12), 0)

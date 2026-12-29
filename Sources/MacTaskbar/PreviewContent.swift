@@ -44,7 +44,7 @@ struct PreviewCardGeometry: Equatable {
         }
         let inset = CGFloat(PreviewLayout.cardInset)
         image = CGRect(x:inset,y:inset,width:size.width-2*inset,height:imageHeight)
-        title = CGRect(x:inset,y:image.maxY+inset,width:image.width,height:32)
+        title = CGRect(x:inset,y:image.maxY+inset,width:image.width,height:PreviewLayout.titleIconSize)
         let capsuleY = image.maxY-Self.capsuleInset-Self.capsuleHeight
         quitAction = CGRect(x:image.maxX-Self.capsuleInset-Self.quitWidth,y:capsuleY,width:Self.quitWidth,height:Self.capsuleHeight)
     }
@@ -627,6 +627,24 @@ private struct TrafficLightGlyph: View {
     }
 }
 
+@MainActor struct PreviewWindowTitle: View {
+    let icon: NSImage
+    let title: String
+    let style: TaskbarStyle
+
+    var body: some View {
+        HStack(spacing:SwitcherLayout.labelGap) {
+            Image(nsImage:icon).resizable().scaledToFit()
+                .frame(width:SwitcherLayout.iconSize,height:SwitcherLayout.iconSize)
+                .accessibilityHidden(true)
+            Text(title).font(.system(size:13,weight:.medium))
+                .lineLimit(1).truncationMode(.tail)
+                .opacity(style.dark ? 0.87 : 0.8)
+        }
+        .allowedDynamicRange(.standard)
+    }
+}
+
 @MainActor private struct PreviewCardContent: View {
     @ObservedObject var card: PreviewCard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -644,10 +662,8 @@ private struct TrafficLightGlyph: View {
                 .accessibilityIdentifier("preview-select-\(card.identity.token)")
                 .accessibilityAction { card.activate() }
                 .position(position(geometry.image))
-            Text(card.displayName).font(.system(size:12,weight:.medium))
-                .lineLimit(1).truncationMode(.middle).padding(.horizontal,12)
-                .frame(width:geometry.title.width,height:geometry.title.height)
-                .allowedDynamicRange(.standard)
+            PreviewWindowTitle(icon:card.icon ?? TaskbarIconCache.fallbackApplicationIcon,title:card.displayName,style:card.style)
+                .frame(width:geometry.title.width,height:geometry.title.height,alignment:.leading)
                 .contentShape(Rectangle()).help(card.displayName)
                 .position(position(geometry.title))
             if card.actionsPresented {

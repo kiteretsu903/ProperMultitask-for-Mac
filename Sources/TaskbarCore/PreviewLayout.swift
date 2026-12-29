@@ -8,6 +8,7 @@ public struct PreviewLayout {
     public static let chromeInset: Double = 4
     public static let documentInset: Double = 4
     public static let cardInset: Double = 8
+    public static let titleIconSize: Double = 20
     public static let cardSpacing: Double = 8
     public static var imageInset: Double { chromeInset+documentInset+cardInset }
     // Left 3-dot capsule (70 pt), 8 pt gap, Quit capsule (48 pt), two 12 pt insets, and card padding.
@@ -27,7 +28,8 @@ public struct PreviewLayout {
     public init(windowSizes: [CGSize], height: Double, availableWidth: Double, availableHeight: Double) {
         let outerInset = 2 * (Self.chromeInset + Self.documentInset)
         let maxRowWidth = max(Self.minimumCardWidth, availableWidth - outerInset)
-        let maxImageHeight = min(height, max(40, availableHeight - 72))
+        let cardChrome = 3 * Self.cardInset + Self.titleIconSize
+        let maxImageHeight = min(height, max(40, availableHeight - outerInset - cardChrome))
         let floorHeight = min(maxImageHeight, Self.automaticMinimumHeight)
         let ratios = windowSizes.map { size -> Double in
             size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0
@@ -67,7 +69,7 @@ public struct PreviewLayout {
         } else {
             resolvedHeight = floorHeight
             let widthsAtFloor = ratios.map { cardWidth(ratio: $0, at: floorHeight) }
-            let twoRowOuterHeight = 2 * (floorHeight + 56 + Self.cardSpacing) + 2 * Self.chromeInset
+            let twoRowOuterHeight = 2 * (floorHeight + cardChrome + Self.cardSpacing) + 2 * Self.chromeInset
             if widthsAtFloor.count > 1 && twoRowOuterHeight <= availableHeight {
                 // The sum of both row widths is fixed. Prefer the wider top row on a tie.
                 let total = widthsAtFloor.reduce(0, +) + Double(widthsAtFloor.count - 2) * Self.cardSpacing
@@ -89,7 +91,7 @@ public struct PreviewLayout {
         }
 
         imageHeight = resolvedHeight
-        let cardHeight = resolvedHeight + 56
+        let cardHeight = resolvedHeight + cardChrome
         let contentHeight = rowWidths.isEmpty ? 2 * Self.documentInset : Double(rowWidths.count) * (cardHeight + Self.cardSpacing)
         var builtFrames: [CGRect] = []
         builtFrames.reserveCapacity(windowSizes.count)
