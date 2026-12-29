@@ -24,7 +24,7 @@ enum PanelMotionCurve {
     private let content: NSView
     private let host: NSView
     private let source: NSRect
-    private let destination: NSRect
+    let destination: NSRect
     private let sourceAlpha: CGFloat
     private let destinationAlpha: CGFloat
     private let envelope: NSRect
@@ -116,7 +116,7 @@ enum PanelMotionCurve {
         CATransaction.commit()
         let end = DispatchWorkItem { [weak self] in
             guard let self, !self.finished else { return }
-            self.restore(frame:self.destination,alpha:self.destinationAlpha); completion()
+            self.settle(); completion()
         }
         ending = end; DispatchQueue.main.asyncAfter(deadline:.now()+completionDelay,execute:end)
     }
@@ -139,6 +139,9 @@ enum PanelMotionCurve {
             Self.animationKeys.forEach { layer.removeAnimation(forKey:$0) }
         }
         return (frame,alpha)
+    }
+    func settle() {
+        restore(frame: destination, alpha: destinationAlpha)
     }
     func cancel() {
         guard !finished else { return }

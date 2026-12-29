@@ -1908,7 +1908,7 @@ private struct StickyGridLayout: Layout {
     static let motionBottomSlack: CGFloat = 10
 
     let model: StickiesSceneModel
-    private let presentationContainer = NSView()
+    let presentationContainer = NSView()
     private let plateHost: NSHostingView<StickiesPlateView>
     private let contentHost: NSHostingView<StickiesStripView>
 
@@ -1991,40 +1991,6 @@ private struct StickyGridLayout: Layout {
         layer.opacity = opacity
         layer.transform = CATransform3DMakeTranslation(0, translationY, 0)
         CATransaction.commit()
-    }
-
-    func animatePresentation(fromOpacity: Float, toOpacity: Float, fromY: CGFloat, toY: CGFloat,
-                             duration: TimeInterval, timing: CAMediaTimingFunction) {
-        guard let layer = presentationContainer.layer else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.removeAnimation(forKey: "stickies-opacity")
-        layer.removeAnimation(forKey: "stickies-translation-y")
-        layer.opacity = toOpacity
-        layer.transform = CATransform3DMakeTranslation(0, toY, 0)
-        CATransaction.commit()
-
-        let opacityAnim = CABasicAnimation(keyPath: "opacity")
-        opacityAnim.fromValue = fromOpacity
-        opacityAnim.toValue = toOpacity
-        opacityAnim.duration = duration
-        opacityAnim.timingFunction = timing
-        opacityAnim.fillMode = .both
-        opacityAnim.isRemovedOnCompletion = true
-        ShelfMotionRate.configure(opacityAnim)
-        layer.add(opacityAnim, forKey: "stickies-opacity")
-
-        if abs(fromY - toY) > 0.01 {
-            let moveAnim = CABasicAnimation(keyPath: "transform.translation.y")
-            moveAnim.fromValue = fromY
-            moveAnim.toValue = toY
-            moveAnim.duration = duration
-            moveAnim.timingFunction = timing
-            moveAnim.fillMode = .both
-            moveAnim.isRemovedOnCompletion = true
-            ShelfMotionRate.configure(moveAnim)
-            layer.add(moveAnim, forKey: "stickies-translation-y")
-        }
     }
 
     func animateCrossHandoffContentFadeIn() {

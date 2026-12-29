@@ -37,6 +37,7 @@ import TaskbarCore
     @Published var message: String?
     @Published var rows: [ClipRecord] = []
     @Published var selected: String?
+    @Published var searching = false
     @Published var query = "" { didSet { if query != oldValue { reload(.first) } } }
     @Published var favorites = false { didSet { if favorites != oldValue { reload(.first) } } }
     @Published var kind: ClipKind? { didSet { if kind != oldValue { reload(.first) } } }
@@ -56,7 +57,8 @@ import TaskbarCore
     @Published private var viewport = 0..<0
     var visibleRows: ArraySlice<ClipRecord> { rows[viewport.clamped(to: rows.indices)] }
     var panel: StickiesPanel?
-    var visible: Bool { panel != nil }
+    private var handoff: PanelMotion?
+    var visible: Bool { displayID != nil }
     var displayID: UInt32?
     var anchor = NSRect.zero
     private var screen: NSScreen?
@@ -65,7 +67,7 @@ import TaskbarCore
     var canPaste: Bool { focus != nil }
     private var dismissWork: DispatchWorkItem?
     var hoverWork: DispatchWorkItem?
-    weak var search: NSSearchField?
+    weak var search: NSTextField?
     var current: ClipRecord? { rows.first { $0.id == selected } }
     var onPresentationChanged: (() -> Void)?
 
@@ -97,7 +99,7 @@ import TaskbarCore
     func stop() {
         monitor.stop()
         expiry?.invalidate()
-        hide()
+        hide(animated: false)
     }
     func prune() {
         let value = options
@@ -128,7 +130,7 @@ import TaskbarCore
     }
 
     // Keep two overlapping pages. End reads from the oldest edge, including for filtered results.
-    private enum Page { case first, last, refresh, forward, backward }
+    private enum Page { case first, home, last, refresh, forward, backward }
 
     private func reload(_ page: Page) {
         guard visible else { return }
@@ -137,10 +139,11 @@ import TaskbarCore
         let limit = 2 * step
         let nextOffset: Int
         switch page {
-        case .first, .last:
+        case .first, .home, .last:
             fromEnd = page == .last
             nextOffset = 0
             offset = 0
+            if page == .first && previewing { previewing = false }
             if !previewing {
                 selected = nil
                 rows = []
@@ -158,8 +161,6 @@ import TaskbarCore
                     reload(.first)
                     return
                 }
-                let follow = page == .refresh && !fromEnd && offset == 0 && !previewing && selected == rows.first?.id
-                    && visibleRows.first?.id == selected
                 let visibleIDs = visibleRows.map(\.id)
                 pageAnchor = nextOffset == offset || previewing ? nil : visibleIDs.first
                 offset = nextOffset
@@ -167,8 +168,8 @@ import TaskbarCore
                 let next = result.prefix(limit)
                 rows = fromEnd ? Array(next.reversed()) : Array(next)
                 if page == .last { selected = rows.last?.id }
-                else if page == .first || follow { selected = rows.first?.id }
-                else if current == nil {
+                else if page == .home { selected = rows.first?.id }
+                else if selected != nil && current == nil {
                     selected = rows.first(where: { visibleIDs.contains($0.id) })?.id ?? rows.first?.id
                 }
                 if rows.isEmpty { previewing = false }
@@ -239,7 +240,7 @@ import TaskbarCore
         Task {
             do {
                 let bytes = try await store.payload(row.id)
-                guard panel === source else { return }
+                guard visible, panel === source else { return }
                 if row.kind == .file && replacement == nil
                     && !bytes.fileURLs.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) })
                 {
@@ -275,7 +276,11 @@ import TaskbarCore
         }
     }
 
-    func show(at rect: CGRect, screen: NSScreen, id: UInt32, hover: Bool) {
+    func show(at rect: CGRect, screen: NSScreen, id: UInt32, hover: Bool, handoffFrom source: HoverPopoverPose? = nil) {
+        dismissWork?.cancel()
+        dismissWork = nil
+        let interrupted = self.screen == screen && source == nil ? presentationPose : nil
+        if panel != nil { finishHide() }
         monitor.check()
         anchor = rect
         self.screen = screen
@@ -300,23 +305,58 @@ import TaskbarCore
         p.onPanelKey = { [weak self] in self?.key($0) ?? false }
         let view = NSHostingView(rootView: ClipboardStrip(model: self))
         view.sizingOptions = []
+        view.wantsLayer = true
         p.contentView = view
         panel = p
         resize()
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            if let source {
+                let frame = p.frame
+                let inset = PreviewChrome.shadowInset
+                let start = source.motionSourceWindowFrame(forTargetWindowFrame: frame, shadowInset: inset)
+                handoff = PanelMotion(
+                    panel: p, to: frame, alpha: 1,
+                    curve: HoverPopoverMotion.handoffCurve(from: source.plateFrame, to: frame.insetBy(dx: inset, dy: inset)),
+                    from: (start, source.alpha)
+                ) { [weak self] in
+                    guard let self else { return }
+                    handoff = nil
+                    resize()
+                }
+            } else {
+                HoverPopoverMotion.animatePresentation(
+                    on: view.layer, fromOpacity: interrupted?.opacity ?? 0, fromY: interrupted?.y ?? -10, opening: true)
+            }
+        }
         p.orderFrontRegardless()
         if locked {
             p.makeKey()
             p.makeFirstResponder(nil)
         }
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            view.wantsLayer = true
-            HoverPopoverMotion.animateContentHandoffFadeIn(on: view.layer)
-        }
         if host.settings.clipboardActivated { reload(.first) }
         onPresentationChanged?()
     }
+    private var presentationPose: (opacity: Float, y: CGFloat)? {
+        guard let layer = panel?.contentView?.layer else { return nil }
+        let live = layer.presentation() ?? layer
+        return (live.opacity, live.transform.m42)
+    }
+
+    var visiblePlatePose: HoverPopoverPose? {
+        guard let panel, visible else { return nil }
+        let inset = PreviewChrome.shadowInset
+        if let handoff {
+            let plate = HoverPopoverPose.livePlateFrame(
+                visualWindowFrame: handoff.visibleFrame, restingWindowFrame: handoff.destination, shadowInset: inset)
+            return HoverPopoverPose(plateFrame: plate, alpha: handoff.visibleAlpha)
+        }
+        guard let pose = presentationPose else { return nil }
+        return HoverPopoverPose(plateFrame: panel.frame.insetBy(dx: inset, dy: inset).offsetBy(dx: 0, dy: pose.y),
+                                alpha: CGFloat(pose.opacity))
+    }
+
     func resize() {
-        guard let p = panel, let screen else { return }
+        guard let p = panel, visible, handoff == nil, let screen else { return }
         let bounds = screen.frame.insetBy(dx: 8, dy: 8)
         let width = min(bounds.width, max(520, CGFloat(min(usage.0, 6)) * (options.width + 10) + (usage.0 > 6 ? 64 : 20)))
         let height = min(bounds.height, previewing ? 600 : (options.height ?? options.width) + 66)
@@ -331,39 +371,64 @@ import TaskbarCore
     }
     func lock() {
         guard !locked else { return }
+        if let handoff {
+            handoff.settle()
+            self.handoff = nil
+            resize()
+        }
         locked = true
         dismissWork?.cancel()
         panel?.allowKeyFocus = true
         panel?.makeKey()
+        panel?.makeFirstResponder(nil)
         onPresentationChanged?()
     }
-    func hide() {
+    func hide(animated: Bool = true) {
         hoverWork?.cancel()
+        guard let p = panel, visible || !animated else { return }
         dismissWork?.cancel()
         dismissWork = nil
-        guard let p = panel else { return }
-        panel = nil
-        p.orderOut(nil)
-        p.contentView = nil
+        queryTask?.cancel()
         displayID = nil
-        screen = nil
         target = nil
         focus = nil
         locked = false
+        if animated, let handoff {
+            handoff.cancel()
+            self.handoff = nil
+        }
+        p.allowKeyFocus = false
+        p.ignoresMouseEvents = true
+        p.makeFirstResponder(nil)
+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let pose = presentationPose {
+            HoverPopoverMotion.animatePresentation(on: p.contentView?.layer, fromOpacity: pose.opacity, fromY: pose.y, opening: false)
+            let work = DispatchWorkItem { [weak self] in self?.finishHide() }
+            dismissWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + HoverPopoverMotion.closeDuration, execute: work)
+        } else {
+            finishHide()
+        }
+        onPresentationChanged?()
+    }
+
+    private func finishHide() {
+        _ = handoff?.interrupt()
+        handoff = nil
+        panel?.orderOut(nil)
+        panel?.contentView = nil
+        panel = nil
+        screen = nil
         previewing = false
+        searching = false
         query = ""
         kind = nil
         favorites = false
         selected = nil
-        queryTask?.cancel()
         viewport = 0..<0
         rows = []
-        onPresentationChanged?()
     }
     func pointer(_ point: CGPoint, event: NSEvent.EventType?) {
-        guard let panel else { return }
-        let inset = PreviewChrome.shadowInset
-        let plate = panel.frame.insetBy(dx: inset, dy: inset)
+        guard let panel, let plate = visiblePlatePose?.plateFrame else { return }
         let inside = plate.contains(point)
         if NSEvent.pressedMouseButtons == 0 { panel.ignoresMouseEvents = !inside }
         let click = event == .leftMouseDown || event == .rightMouseDown
@@ -383,13 +448,16 @@ import TaskbarCore
     }
     func startSearch() {
         lock()
+        searching = true
         panel?.makeFirstResponder(search)
     }
     func escape() {
         if previewing {
             previewing = false
-        } else if !query.isEmpty || panel?.firstResponder is NSTextView {
+        } else if !query.isEmpty {
             query = ""
+        } else if searching {
+            searching = false
             panel?.makeFirstResponder(nil)
         } else {
             hide()
@@ -428,20 +496,23 @@ import TaskbarCore
             perform(visibleRows[visibleRows.startIndex + number - 1], copy: false)
             return true
         }
-        if let row = current, let index = rows.firstIndex(where: { $0.id == row.id }) {
+        if let row = current ?? visibleRows.first ?? rows.first, let index = rows.firstIndex(where: { $0.id == row.id }) {
             switch event.keyCode {
             case 123, 124:
-                let next = event.keyCode == 123 ? max(0, index - 1) : min(rows.count - 1, index + 1)
+                let step = selected == nil ? 0 : (event.keyCode == 123 ? -1 : 1)
+                let next = min(max(0, index + step), rows.count - 1)
                 selected = rows[next].id
                 if previewing { loadAdjacentPage(next..<(next + 1)) }
-            case 115: reload(.first)
+            case 115: reload(.home)
             case 119: reload(.last)
-            case 49: previewing.toggle()
+            case 49:
+                selected = row.id
+                previewing.toggle()
             case 36, 76:
                 perform(row, copy: options.copyOnly, plain: flags.contains(.shift) && row.kind != .image && row.kind != .file)
-            case 51 where cmd: delete(row)
+            case 51 where cmd && selected != nil: delete(row)
             case 8 where cmd: perform(row, copy: true)
-            case 2 where cmd: favorite(row)
+            case 2 where cmd && selected != nil: favorite(row)
             default: return typeToSearch(event)
             }
             return true

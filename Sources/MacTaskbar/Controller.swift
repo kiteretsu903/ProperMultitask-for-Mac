@@ -292,7 +292,7 @@ import TaskbarCore
             guard let self else { return }
             guard !self.handlingSpaceChange else { return }
             if presence.occupiesTaskbar {
-                self.clipboard.hide()
+                self.clipboard.hide(animated: false)
                 self.globalShortcut.cancelSlotOverlay()
                 self.cancelPreviewHover(); self.preview.hide(); self.stickies.hide(animated: false); self.runningApps.hide(animated: false)
             }
@@ -304,7 +304,7 @@ import TaskbarCore
             self.scheduleBadgeTimerIfNeeded()
         }
         stickies.onWillPresent = { [weak self] in
-            self?.clipboard.hide()
+            self?.clipboard.hide(animated: false)
             self?.globalShortcut.cancelSlotOverlay()
             self?.cancelPreviewHover()
             self?.preview.hide()
@@ -351,7 +351,7 @@ import TaskbarCore
         }
         runningApps.onRefreshBackgroundApps = { [weak self] in self?.runningAppsMonitor.refreshBackgroundApps() }
         runningApps.onWillPresent = { [weak self] in
-            self?.clipboard.hide()
+            self?.clipboard.hide(animated: false)
             self?.globalShortcut.cancelSlotOverlay()
             self?.cancelPreviewHover()
             self?.preview.hide()
@@ -419,7 +419,7 @@ import TaskbarCore
             }
             if taskbarChanged { self.clipboard.monitor.configure() }
             if taskbarChanged && !self.settings.taskbarEnabled {
-                self.clipboard.hide()
+                self.clipboard.hide(animated: false)
                 self.disableTaskbarSurface()
             }
             if previousInventoryActive && !nextInventoryActive {
@@ -1050,7 +1050,7 @@ import TaskbarCore
     func prepareForWindowSwitcher() {
         globalShortcut.cancelModifierShortcuts()
         if shelf.occupied { shelf.dismiss(.escape) }
-        clipboard.hide()
+        clipboard.hide(animated: false)
         stickies.hide(animated:false)
         runningApps.hide(animated:false)
         cancelPreviewHover()
@@ -1118,15 +1118,16 @@ import TaskbarCore
     }
     private func showClipboard(_ bar: BarPanel, hover: Bool) {
         guard settings.taskbarEnabled, let screen = displays.first(where: { $0.geometry.id == bar.displayID })?.screen else { return }
+        let handoff = hover ? activeHoverPopoverPose(on: bar.displayID, excluding: .clipboard) : nil
+        handoff?.dismiss()
         cancelPreviewHover()
         preview.hide(animated:false)
         runningApps.hide(animated:false)
-        clipboard.hide()
         stickies.hide(animated:false)
         if shelf.occupied { shelf.dismiss(.escape) }
         globalShortcut.cancelSlotOverlay()
         let rect = bar.clipboardButton.isHidden ? bar.frame : screenRect(bar.clipboardButton)
-        clipboard.show(at:rect,screen:screen,id:bar.displayID,hover:hover)
+        clipboard.show(at:rect,screen:screen,id:bar.displayID,hover:hover,handoffFrom:handoff?.pose)
     }
     private func handleStickyShortcut(_ action: ShortcutAction) {
         guard settings.taskbarEnabled, settings.stickiesEnabled else { return }
@@ -1401,7 +1402,7 @@ import TaskbarCore
         let start = ProcessInfo.processInfo.systemUptime
         spaceRevision &+= 1
         workArea.cancel()
-        cancelPreviewHover(); preview.hide(); clipboard.hide(); stickies.hide(animated: false); runningApps.hide(animated: false)
+        cancelPreviewHover(); preview.hide(); clipboard.hide(animated: false); stickies.hide(animated: false); runningApps.hide(animated: false)
         let latest = readActiveSpaces()
         let queried = ProcessInfo.processInfo.systemUptime
         // An unavailable display query must not turn a retained inventory into
@@ -2440,7 +2441,7 @@ import TaskbarCore
             else { self.showClipboard(p,hover:false) }
         }
         p.clipboardButton.enter = { [weak self,weak p] in
-            guard let self, self.clipboard.options.hover, !self.clipboard.visible else { return }
+            guard let self, let p, self.clipboard.options.hover, !self.clipboard.visible else { return }
             self.clipboard.hoverWork?.cancel()
             let item = DispatchWorkItem { [weak self,weak p] in
                 guard let self, let p, !self.trackingMenu, !self.shelf.occupied, !self.windowSwitcher.active,
@@ -2449,7 +2450,11 @@ import TaskbarCore
                 self.showClipboard(p,hover:true)
             }
             self.clipboard.hoverWork = item
-            DispatchQueue.main.asyncAfter(deadline:.now()+self.settings.previewShowDelay/1000,execute:item)
+            if self.activeHoverPopoverPose(on: p.displayID, excluding: .clipboard) != nil {
+                item.perform()
+            } else {
+                DispatchQueue.main.asyncAfter(deadline:.now()+self.settings.previewShowDelay/1000,execute:item)
+            }
         }
         p.clipboardButton.leave = { [weak self] in
             self?.clipboard.hoverWork?.cancel()
@@ -2545,7 +2550,7 @@ import TaskbarCore
         if geometryChanged {
             if settings.taskbarEnabled {
                 preview.hide()
-                clipboard.hide()
+                clipboard.hide(animated: false)
                 stickies.hide()
                 runningApps.hide()
             }
@@ -3421,6 +3426,7 @@ import TaskbarCore
     }
 
     private enum HoverPopoverKind {
+        case clipboard
         case runningApps
         case stickies
         case preview
@@ -3430,6 +3436,10 @@ import TaskbarCore
         on displayID: UInt32,
         excluding: HoverPopoverKind
     ) -> (pose: HoverPopoverPose, dismiss: () -> Void)? {
+        if excluding != .clipboard, !clipboard.locked, clipboard.displayID == displayID,
+           let pose = clipboard.visiblePlatePose {
+            return (pose, { [weak self] in self?.clipboard.hide(animated: false) })
+        }
         if excluding != .runningApps,
            runningApps.mode == .hover,
            let pose = runningApps.visiblePlatePose(on: displayID) {
@@ -4714,7 +4724,7 @@ import TaskbarCore
     }
     func showSettings(page: SettingsPage? = nil) {
         cancelPreviewHover(); preview.hide(animated:false)
-        clipboard.hide()
+        clipboard.hide(animated: false)
         stickies.hide(animated:false)
         runningApps.hide(animated:false)
         shelf.dismiss(.settings)

@@ -2,7 +2,7 @@ import AppKit
 import QuartzCore
 
 /// Live visible glass plate geometry (excluding outer shadow padding) and composited opacity
-/// used to morph seamlessly between hover popovers (Window Previews, Stickies, Running Apps).
+/// used to morph seamlessly between hover popovers (Window Previews, Stickies, Clipboard, Running Apps).
 struct HoverPopoverPose: Equatable {
     let plateFrame: NSRect
     let alpha: CGFloat
@@ -86,8 +86,12 @@ struct HoverPopoverPose: Equatable {
 
 enum HoverPopoverMotion {
     static let anchorGap: CGFloat = 8
-    static let openCurve: PanelMotionCurve = .timing(duration: 0.20, function: CAMediaTimingFunction(controlPoints: 1.0 / 3, 1, 2.0 / 3, 1))
-    static let closeCurve: PanelMotionCurve = .timing(duration: 0.16, function: CAMediaTimingFunction(controlPoints: 1.0 / 3, 0, 2.0 / 3, 1.0 / 3))
+    static let openDuration: TimeInterval = 0.20
+    static let closeDuration: TimeInterval = 0.16
+    static let openTiming = CAMediaTimingFunction(controlPoints: 1.0 / 3, 1, 2.0 / 3, 1)
+    static let closeTiming = CAMediaTimingFunction(controlPoints: 1.0 / 3, 0, 2.0 / 3, 1.0 / 3)
+    static let openCurve: PanelMotionCurve = .timing(duration: openDuration, function: openTiming)
+    static let closeCurve: PanelMotionCurve = .timing(duration: closeDuration, function: closeTiming)
     static let contentFadeKey = "hover-popover-handoff-content-fade"
     static let contentFadeFromOpacity: Float = 0.2
     static let contentFadeDuration: TimeInterval = 0.12
@@ -128,6 +132,43 @@ enum HoverPopoverMotion {
 
     static func containsHoverPoint(_ point: NSPoint, plateFrame: NSRect, anchorRect: NSRect) -> Bool {
         plateFrame.contains(point) || hoverBridgeRect(plateFrame: plateFrame, anchorRect: anchorRect).contains(point)
+    }
+
+    @MainActor static func animatePresentation(on layer: CALayer?, fromOpacity: Float, fromY: CGFloat, opening: Bool) {
+        guard let layer else { return }
+        let duration = opening ? openDuration : closeDuration
+        let timing = opening ? openTiming : closeTiming
+        let toOpacity: Float = opening ? 1 : 0
+        let toY: CGFloat = opening ? 0 : -8
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeAnimation(forKey: "stickies-opacity")
+        layer.removeAnimation(forKey: "stickies-translation-y")
+        layer.opacity = toOpacity
+        layer.transform = CATransform3DMakeTranslation(0, toY, 0)
+        CATransaction.commit()
+
+        let opacityAnim = CABasicAnimation(keyPath: "opacity")
+        opacityAnim.fromValue = fromOpacity
+        opacityAnim.toValue = toOpacity
+        opacityAnim.duration = duration
+        opacityAnim.timingFunction = timing
+        opacityAnim.fillMode = .both
+        opacityAnim.isRemovedOnCompletion = true
+        ShelfMotionRate.configure(opacityAnim)
+        layer.add(opacityAnim, forKey: "stickies-opacity")
+
+        if abs(fromY - toY) > 0.01 {
+            let moveAnim = CABasicAnimation(keyPath: "transform.translation.y")
+            moveAnim.fromValue = fromY
+            moveAnim.toValue = toY
+            moveAnim.duration = duration
+            moveAnim.timingFunction = timing
+            moveAnim.fillMode = .both
+            moveAnim.isRemovedOnCompletion = true
+            ShelfMotionRate.configure(moveAnim)
+            layer.add(moveAnim, forKey: "stickies-translation-y")
+        }
     }
 
     @MainActor static func animateContentHandoffFadeIn(on layer: CALayer?) {

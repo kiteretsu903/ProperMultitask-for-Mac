@@ -7,27 +7,66 @@ import UniformTypeIdentifiers
 
 @MainActor private struct ClipSearch: NSViewRepresentable {
     @ObservedObject var model: ClipboardController
-    final class Delegate: NSObject, NSSearchFieldDelegate {
+    final class Delegate: NSObject, NSTextFieldDelegate {
         let model: ClipboardController
         init(_ model: ClipboardController) { self.model = model }
         func controlTextDidChange(_ obj: Notification) {
-            guard let field = obj.object as? NSSearchField, (field.currentEditor() as? NSTextView)?.hasMarkedText() != true else {
+            guard let field = obj.object as? NSTextField, (field.currentEditor() as? NSTextView)?.hasMarkedText() != true else {
                 return
             }
             model.query = field.stringValue
         }
     }
     func makeCoordinator() -> Delegate { Delegate(model) }
-    func makeNSView(context: Context) -> NSSearchField {
-        let field = NSSearchField()
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField()
         field.placeholderString = L10n.tr("Search content or app")
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.font = .systemFont(ofSize: 13)
+        field.setAccessibilityLabel(field.placeholderString)
         field.delegate = context.coordinator
         model.search = field
         return field
     }
-    func updateNSView(_ field: NSSearchField, context: Context) {
+    func updateNSView(_ field: NSTextField, context: Context) {
         if field.stringValue != model.query && (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
             field.stringValue = model.query
+        }
+    }
+}
+
+private struct ClipTool: View {
+    let title: String
+    let symbol: String
+    var active = false
+    @State private var hovered = false
+    @Environment(\.isFocused) private var focused
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(active || hovered ? Color.primary : Color.secondary)
+            .frame(width: 28, height: 28)
+            .background(Color.primary.opacity(active ? 0.16 : hovered ? 0.09 : 0), in: Circle())
+            .overlay { if focused { Circle().strokeBorder(Color.primary.opacity(0.65), lineWidth: 1.5) } }
+            .contentShape(Circle())
+            .onHover { hovered = $0 }
+            .accessibilityLabel(title)
+            .help(title)
+    }
+}
+
+private extension ClipKind {
+    var symbol: String {
+        switch self {
+        case .text: "text.alignleft"
+        case .image: "photo"
+        case .link: "link"
+        case .file: "doc"
+        case .color: "paintpalette"
         }
     }
 }
@@ -36,6 +75,8 @@ import UniformTypeIdentifiers
     @ObservedObject var model: ClipboardController
     @State private var initialHeight: CGFloat?
     @State private var hovered: String?
+    @State private var resizing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         VStack(spacing: 8) {
             if !model.host.settings.clipboardActivated && !model.options.enabled {
@@ -89,7 +130,15 @@ import UniformTypeIdentifiers
                 .shadow(color: .black.opacity(style.dark ? 0.24 : 0.16), radius: 12, y: 3)
         }
         .overlay(alignment: .top) {
-            Capsule().fill(.secondary).frame(width: 36, height: 3).padding(4).contentShape(Rectangle())
+            Capsule().fill(.secondary).frame(width: 36, height: 3)
+                .opacity(resizing || initialHeight != nil ? 1 : 0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: resizing)
+                .frame(width: 140, height: 12).contentShape(Rectangle())
+                .onHover { inside in
+                    resizing = inside
+                    (inside ? NSCursor.resizeUpDown : NSCursor.arrow).set()
+                }
+                .onDisappear { if resizing { NSCursor.arrow.set() } }
                 .onTapGesture(count: 2) { model.options.height = nil }
                 .gesture(
                     DragGesture(coordinateSpace: .global).onChanged { _ in
@@ -103,31 +152,60 @@ import UniformTypeIdentifiers
     }
 
     private var toolbar: some View {
-        HStack(spacing: 8) {
-            Picker("", selection: $model.favorites) {
-                Text(L10n.tr("History")).tag(false)
-                Text(L10n.tr("Favorites")).tag(true)
-            }.labelsHidden().pickerStyle(.segmented).fixedSize()
-            Menu {
-                Button(L10n.tr("All Types")) { model.kind = nil }
-                ForEach([ClipKind.text, .image, .link, .file], id: \.self) { kind in
-                    Button(kind.title) { model.kind = kind }
-                }
-            } label: {
-                ViewThatFits {
-                    Label(model.kind?.title ?? L10n.tr("All Types"), systemImage: "line.3.horizontal.decrease.circle")
-                    Image(systemName: "line.3.horizontal.decrease.circle")
-                }
-            }.frame(maxWidth: 118)
+        HStack(spacing: 4) {
+            Button { model.favorites = false } label: {
+                ClipTool(title: L10n.tr("History"), symbol: model.favorites ? "clock" : "clock.fill", active: !model.favorites)
+            }.accessibilityAddTraits(model.favorites ? [] : .isSelected)
+            Button { model.favorites = true } label: {
+                ClipTool(title: L10n.tr("Favorites"), symbol: model.favorites ? "star.fill" : "star", active: model.favorites)
+            }.accessibilityAddTraits(model.favorites ? .isSelected : [])
             Spacer(minLength: 0)
-            if model.deleted != nil { Button(L10n.tr("Undo")) { model.undo() } }
-            ClipSearch(model: model).frame(minWidth: 60, maxWidth: 220)
+            if model.deleted != nil {
+                Button { model.undo() } label: { ClipTool(title: L10n.tr("Undo"), symbol: "arrow.uturn.backward") }
+            }
+            Menu {
+                Picker("", selection: $model.kind) {
+                    Text(L10n.tr("All Types")).tag(nil as ClipKind?)
+                    ForEach(ClipKind.allCases, id: \.self) { kind in
+                        Label(kind.title, systemImage: kind.symbol).tag(Optional(kind))
+                    }
+                }.pickerStyle(.inline)
+            } label: {
+                ClipTool(title: model.kind?.title ?? L10n.tr("All Types"),
+                         symbol: model.kind?.symbol ?? "line.3.horizontal.decrease", active: model.kind != nil)
+            }
+            searchBar
             Menu {
                 AppMenuContent(menu: model.menu())
             } label: {
-                Label(L10n.tr("Clipboard Settings…"), systemImage: "gearshape").labelStyle(.iconOnly)
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                ClipTool(title: L10n.tr("Clipboard Settings…"), symbol: "ellipsis")
+            }
         }
+        .buttonStyle(.plain)
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .focusEffectDisabled()
+    }
+
+    private var searchBar: some View {
+        let expanded = model.searching
+        return HStack(spacing: 0) {
+            Button { model.startSearch() } label: {
+                ClipTool(title: L10n.tr("Search content or app"), symbol: "magnifyingglass")
+            }
+            HStack(spacing: 0) {
+                ClipSearch(model: model).frame(width: 164)
+                Button { model.escape() } label: {
+                    ClipTool(title: model.query.isEmpty ? L10n.tr("Close Filter") : L10n.tr("Clear Filter"), symbol: "xmark.circle.fill")
+                }
+            }
+            .frame(width: expanded ? 192 : 0, alignment: .leading).clipped()
+            .opacity(expanded ? 1 : 0).accessibilityHidden(!expanded).allowsHitTesting(expanded)
+        }
+        .background(Color.primary.opacity(expanded ? 0.1 : 0), in: Capsule())
+        .animation(reduceMotion ? nil : (expanded
+            ? .timingCurve(0.2, 0.9, 0.25, 1.0, duration: 0.22)
+            : .timingCurve(0.4, 0.0, 0.8, 0.4, duration: 0.18)), value: expanded)
     }
 
     private var cards: some View {
@@ -180,9 +258,10 @@ import UniformTypeIdentifiers
     @State private var formatted: AttributedString?
     private var selected: Bool { model.selected == row.id }
     private var textual: Bool { row.kind != .image && row.kind != .file }
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 12) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: StickyStripLayout.cardCornerRadius, style: .continuous) }
 
-    var body: some View {
+    @State private var pressed = false
+    private var cardBody: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 if model.options.source {
@@ -200,7 +279,7 @@ import UniformTypeIdentifiers
                         systemImage: row.favorite > 0 ? "star.fill" : "star"
                     )
                     .labelStyle(.iconOnly).frame(width: 24, height: 24).contentShape(Rectangle())
-                }.buttonStyle(.plain).opacity(hovered || row.favorite > 0 || selected ? 1 : 0)
+                }.buttonStyle(.plain).opacity(hovered || row.favorite > 0 ? 1 : 0)
                 if full {
                     Button {
                         model.previewing = false
@@ -213,11 +292,10 @@ import UniformTypeIdentifiers
             content.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
                 .overlay {
                     if !full, let payload {
-                        ClipDrag(model: model, row: row, payload: payload, available: !unavailable)
+                        ClipDrag(model: model, row: row, payload: payload, available: !unavailable, pressed: $pressed)
                     }
                 }
             HStack(spacing: 5) {
-                if selected && !full { Image(systemName: "checkmark") }
                 Text(row.kind == .image ? row.text : row.kind.title)
                 if model.options.time {
                     Text(row.time.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))).lineLimit(1)
@@ -232,13 +310,25 @@ import UniformTypeIdentifiers
                 }
             }.font(.system(size: 12)).foregroundStyle(.secondary).padding(.horizontal, 10).frame(height: 30)
         }
+    }
+
+    var body: some View {
+        cardBody
         .background(Color(nsColor: .textBackgroundColor))
         .clipShape(shape)
-        .overlay(shape.strokeBorder(hovered ? Color.primary.opacity(0.2) : Color.clear))
-        .overlay(shape.inset(by: -2).stroke(selected && !full ? Color.accentColor : Color.clear, lineWidth: 2))
+        .overlay {
+            if pressed { shape.fill(Color.black.opacity(0.10)).allowsHitTesting(false) }
+            else if hovered && !full { shape.fill(Color.white.opacity(0.05)).allowsHitTesting(false) }
+        }
+        .overlay(shape.strokeBorder(hovered && !full ? Color.primary.opacity(0.2) : Color.clear).allowsHitTesting(false))
+        .overlay {
+            if selected && !full {
+                shape.inset(by: -1.5).stroke(Color.primary.opacity(0.75), lineWidth: 1.5).allowsHitTesting(false)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel((model.options.source ? row.app + ", " : "") + row.kind.title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAddTraits(selected && !full ? .isSelected : [])
         .accessibilityAction { model.perform(row, copy: model.options.copyOnly) }
         .contextMenu { actions }
         .onTapGesture {
@@ -437,6 +527,7 @@ private struct ClipDrag: NSViewRepresentable {
     let row: ClipRecord
     let payload: ClipPayload
     let available: Bool
+    @Binding var pressed: Bool
     func makeNSView(context: Context) -> Surface { Surface() }
     func updateNSView(_ view: Surface, context: Context) {
         view.card = self
@@ -446,8 +537,12 @@ private struct ClipDrag: NSViewRepresentable {
         var card: ClipDrag!
         var origin = NSPoint.zero
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func mouseDown(with event: NSEvent) { origin = event.locationInWindow }
+        override func mouseDown(with event: NSEvent) {
+            origin = event.locationInWindow
+            card.pressed = true
+        }
         override func mouseUp(with event: NSEvent) {
+            card.pressed = false
             guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
             let plain = event.modifierFlags.contains(.shift) && card.row.kind != .file && card.row.kind != .image
             card.model.perform(card.row, copy: event.modifierFlags.contains(.command) || card.model.options.copyOnly, plain: plain)
@@ -463,6 +558,7 @@ private struct ClipDrag: NSViewRepresentable {
                     contents: NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil))
                 return item
             }
+            card.pressed = false
             beginDraggingSession(with: items, event: event, source: self)
         }
         func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {

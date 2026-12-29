@@ -190,6 +190,7 @@ extension ClipboardTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let suite = "app.clipboard.test." + UUID().uuidString
         let host = TaskbarController(stateDirectory: dir, settingsSuite: suite)
+        host.settings.clipboardOptions = try PropertyListEncoder().encode(ClipboardOptions())
         host.settings.clipboardActivated = true
         let model = host.clipboard
         defer {
@@ -205,8 +206,8 @@ extension ClipboardTests {
         await model.pendingWrite?.value
         model.show(at: screen.frame, screen: screen, id: 1, hover: false)
         let panel = try XCTUnwrap(model.panel)
-        func press(_ key: UInt16) throws {
-            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        func press(_ key: UInt16, flags: NSEvent.ModifierFlags = []) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
                 windowNumber: panel.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: key))
             panel.sendEvent(event)
         }
@@ -215,7 +216,13 @@ extension ClipboardTests {
             while !condition() && CACurrentMediaTime() < deadline { try await Task.sleep(for: .milliseconds(15)) }
             XCTAssertTrue(condition(), label)
         }
-        try await waitFor("initial cards") { model.current?.text == "Item 246" && model.visibleRows.first?.id == model.selected }
+        try await waitFor("initial cards") { model.visibleRows.first?.text == "Item 246" }
+        XCTAssertNil(model.selected)
+        try press(124)
+        XCTAssertEqual(model.current?.text, "Item 246")
+        model.kind = .text
+        try await waitFor("filtered cards") { !model.rows.isEmpty }
+        XCTAssertNil(model.selected)
         try press(119)
         try await waitFor("End") { model.current?.text == "Item 0" && model.visibleRows.last?.id == model.selected }
         XCTAssertLessThan(model.rows.count, model.usage.0)
@@ -227,6 +234,16 @@ extension ClipboardTests {
         }
         try press(115)
         try await waitFor("Home") { model.current?.text == "Item 246" && model.visibleRows.first?.id == model.selected }
+        let old = ClipPayload(items: [["public.utf8-plain-text": Data("Saved".utf8)]])
+        try await model.store.capture(old, app: "Notes", bundle: "", time: .distantPast, options: .init(days: 0))
+        try await model.store.favorite(old.digest)
+        model.favorites = true
+        try await waitFor("unselected favorite") { model.visibleRows.first?.id == old.digest }
+        XCTAssertNil(model.selected)
+        try press(2, flags: .command)
+        await model.pendingWrite?.value
+        let retained = try await model.store.list(query: "Saved", favorites: false, kind: nil, offset: 0, limit: 1)
+        XCTAssertEqual(retained.first?.id, old.digest)
         host.activeSpaceDidChange()
         XCTAssertFalse(model.visible)
         XCTAssertFalse(model.locked)
@@ -256,11 +273,32 @@ extension ClipboardTests {
         model.pointer(NSPoint(x: anchor.midX, y: anchor.maxY + 4), event: .mouseMoved)
         model.lock()
         XCTAssertTrue(panel.canBecomeKey)
-        model.query = "search"
+        let typed = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: panel.windowNumber, context: nil, characters: "s", charactersIgnoringModifiers: "s", isARepeat: false, keyCode: 1))
+        panel.sendEvent(typed)
+        XCTAssertTrue(model.searching)
+        XCTAssertEqual(model.query, "s")
+        let editor = try XCTUnwrap(panel.firstResponder as? NSTextView)
+        editor.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: 1, length: 0))
+        XCTAssertTrue(editor.hasMarkedText())
+        XCTAssertEqual(model.query, "s")
+        editor.insertText("你", replacementRange: editor.markedRange())
+        XCTAssertEqual(model.query, "s你")
         panel.cancelOperation(nil)
         XCTAssertEqual(model.query, "")
+        XCTAssertTrue(model.searching)
+        panel.cancelOperation(nil)
+        XCTAssertFalse(model.searching)
         XCTAssertTrue(model.visible)
+        let pose = try XCTUnwrap(model.visiblePlatePose)
         model.pointer(.init(x: anchor.maxX + 900, y: anchor.minY), event: .leftMouseDown)
         XCTAssertFalse(model.visible)
+        model.show(at: anchor, screen: screen, id: 1, hover: true)
+        XCTAssertFalse(panel.isVisible)
+        model.hide(animated: false)
+        model.show(at: anchor, screen: screen, id: 1, hover: true, handoffFrom: pose)
+        model.lock()
+        XCTAssertEqual(try XCTUnwrap(model.visiblePlatePose).plateFrame.minY, anchor.maxY + HoverPopoverMotion.anchorGap, accuracy: 1)
+        XCTAssertTrue(model.locked)
     }
 }

@@ -625,14 +625,8 @@ import TaskbarCore
             p.orderFrontRegardless()
         }
 
-        let openDuration: TimeInterval = 0.20
-        contentChrome.animatePresentation(
-            fromOpacity: startOpacity,
-            toOpacity: 1,
-            fromY: startY,
-            toY: 0,
-            duration: openDuration,
-            timing: CAMediaTimingFunction(controlPoints: 1.0 / 3, 1, 2.0 / 3, 1)
+        HoverPopoverMotion.animatePresentation(
+            on: contentChrome.presentationContainer.layer, fromOpacity: startOpacity, fromY: startY, opening: true
         )
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.generation == token, let panel = self.panel else { return }
@@ -642,7 +636,7 @@ import TaskbarCore
                                                openingFocusRevision: openingFocusRevision)
         }
         presentationCompletionWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + openDuration, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + HoverPopoverMotion.openDuration, execute: work)
         onPresentationChanged?()
     }
 
@@ -729,8 +723,8 @@ import TaskbarCore
             return
         }
 
-        let closeDuration: TimeInterval = 0.16
-        let closeTiming = CAMediaTimingFunction(controlPoints: 1.0 / 3, 0, 2.0 / 3, 1.0 / 3)
+        let closeDuration = HoverPopoverMotion.closeDuration
+        let closeTiming = HoverPopoverMotion.closeTiming
         if let motion = handoffMotion {
             let liveFrame = motion.visibleFrame
             let liveAlpha = motion.visibleAlpha
@@ -786,13 +780,8 @@ import TaskbarCore
 
         let startPose = chrome?.presentationMotionState ?? (opacity: Float(1), translationY: CGFloat(0))
         isAnimatingOut = true
-        chrome?.animatePresentation(
-            fromOpacity: startPose.opacity,
-            toOpacity: 0,
-            fromY: startPose.translationY,
-            toY: -8,
-            duration: closeDuration,
-            timing: closeTiming
+        HoverPopoverMotion.animatePresentation(
+            on: chrome?.presentationContainer.layer, fromOpacity: startPose.opacity, fromY: startPose.translationY, opening: false
         )
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.mode == .hidden, self.generation == hideToken else { return }
