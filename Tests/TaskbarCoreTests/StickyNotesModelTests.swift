@@ -104,6 +104,19 @@ final class StickyNotesModelTests: XCTestCase {
         XCTAssertEqual(capped.cardHeight(afterDraggingBy: 21), capped.cardBodyHeight + 21)
     }
 
+    func testHeightDragReversesAcrossScrollLimitAfterRelease() {
+        func layout(_ height: CGFloat) -> StickyStripLayout {
+            StickyStripLayout(noteCount: 6, cardSize: .standard, customCardHeight: height,
+                              availableWidth: 1424, availableHeight: 823)
+        }
+        for (height, distance): (CGFloat, CGFloat) in [(304, 80), (344, -80)] {
+            let start = layout(height)
+            let resized = layout(start.cardHeight(afterDraggingBy: distance))
+            XCTAssertNotEqual(resized.needsVerticalScroll, start.needsVerticalScroll)
+            XCTAssertEqual(layout(resized.cardHeight(afterDraggingBy: -distance)), start)
+        }
+    }
+
     func testStripLayoutWrappingClampingAndInfiniteBounds() {
         let screen = CGRect(x: 0, y: 0, width: 1000, height: 800), visible = CGRect(x: 0, y: 36, width: 1000, height: 764), anchor = CGRect(x: 10, y: 0, width: 32, height: 32)
         let grid = StickyStripLayout.plateFrame(noteCount: 6, cardSize: .standard, anchor: anchor, screenFrame: screen, visibleFrame: visible)

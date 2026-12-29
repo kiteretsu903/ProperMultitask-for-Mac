@@ -25,15 +25,18 @@ public struct StickyStripLayout: Equatable, Sendable {
     public let plateSize: CGSize
     public let needsVerticalScroll: Bool
     public let addButtonOnNewRow: Bool
+    private let dragDistanceToScrollLimit: CGFloat
 
     public func cardHeight(afterDraggingBy distance: CGFloat) -> CGFloat {
-        // While the panel can grow, the grabber moves by the sum of all row changes.
-        cardBodyHeight + distance / CGFloat(needsVerticalScroll ? 1 : rowCount)
+        // Below the limit all rows share the drag. Beyond it each card tracks the pointer 1:1.
+        let panelTravel = min(distance, dragDistanceToScrollLimit) - min(0, dragDistanceToScrollLimit)
+        let scrolledTravel = distance - panelTravel
+        return cardBodyHeight + panelTravel / CGFloat(rowCount) + scrolledTravel
     }
 
     public static func clampedCardHeight(_ value: CGFloat) -> CGFloat {
         guard value.isFinite else { return cardHeightRange.lowerBound }
-        return min(cardHeightRange.upperBound, max(cardHeightRange.lowerBound, value.rounded()))
+        return min(cardHeightRange.upperBound, max(cardHeightRange.lowerBound, value))
     }
 
     public static func normalizedCustomCardHeight(_ value: Double?) -> Double? {
@@ -59,6 +62,7 @@ public struct StickyStripLayout: Equatable, Sendable {
             plateSize = CGSize(width: w, height: h)
             needsVerticalScroll = false
             addButtonOnNewRow = false
+            dragDistanceToScrollLimit = 0
         } else {
             let maxBodyForViewport = max(120, maxContentHeight - Self.topBarHeight - Self.topBarSpacing - Self.titleBarHeight - Self.titleSpacing)
             let requestedBody = Self.clampedCardHeight(customCardHeight ?? cardSize.cardHeight)
@@ -109,6 +113,8 @@ public struct StickyStripLayout: Equatable, Sendable {
             let h = min(safeHeight, desiredHeight)
             plateSize = CGSize(width: w, height: h)
             needsVerticalScroll = desiredHeight > safeHeight + 0.5
+            let remainingHeight = safeHeight - desiredHeight
+            dragDistanceToScrollLimit = remainingHeight >= 0 ? remainingHeight : remainingHeight / CGFloat(totalRows)
         }
     }
 

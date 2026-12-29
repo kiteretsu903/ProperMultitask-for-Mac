@@ -153,10 +153,10 @@ private extension ClipKind {
                         if initialHeight == nil {
                             initialHeight = mouseY + drag.translation.height - (model.options.height ?? model.options.width)
                         }
-                        model.resize(cardHeight: StickyStripLayout.clampedCardHeight(mouseY - initialHeight!))
+                        model.resize(cardHeight: StickyStripLayout.clampedCardHeight(mouseY - initialHeight!).rounded())
                     }.onEnded { _ in
                         if let initialHeight {
-                            model.options.height = StickyStripLayout.clampedCardHeight(NSEvent.mouseLocation.y - initialHeight)
+                            model.options.height = StickyStripLayout.clampedCardHeight(NSEvent.mouseLocation.y - initialHeight).rounded()
                         }
                         initialHeight = nil
                     })
