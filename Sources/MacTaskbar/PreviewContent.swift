@@ -21,7 +21,7 @@ final class PreviewWindowList {
 struct PreviewCardGeometry: Equatable {
     static let capsuleHeight: CGFloat = 28
     static let innerShape = SwitcherShape(contour:SwitcherLayout.previewContour)
-    static let plateShape = SwitcherShape(contour:SwitcherLayout.previewContour.inset(by:-PreviewLayout.imageInset))
+    static let plateShape = SwitcherShape(contour:SwitcherLayout.selectionContour)
     static let capsuleInset: CGFloat = 12
     static let dotSize: CGFloat = 14
     static let dotPitch: CGFloat = 21
@@ -44,7 +44,8 @@ struct PreviewCardGeometry: Equatable {
         }
         let inset = CGFloat(PreviewLayout.cardInset)
         image = CGRect(x:inset,y:inset,width:size.width-2*inset,height:imageHeight)
-        title = CGRect(x:inset,y:image.maxY+inset,width:image.width,height:PreviewLayout.titleIconSize)
+        let padding = PreviewLayout.titlePadding
+        title = CGRect(x:padding,y:image.maxY+padding,width:size.width-2*padding,height:PreviewLayout.titleIconSize)
         let capsuleY = image.maxY-Self.capsuleInset-Self.capsuleHeight
         quitAction = CGRect(x:image.maxX-Self.capsuleInset-Self.quitWidth,y:capsuleY,width:Self.quitWidth,height:Self.capsuleHeight)
     }

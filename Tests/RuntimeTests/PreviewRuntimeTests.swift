@@ -722,6 +722,15 @@ import XCTest
         XCTAssertEqual(Set(preview.cards.map { Int($0.frame.minY.rounded()) }).count, 1)
         XCTAssertEqual(preview.cards[0].geometry.image.height, 240, accuracy: 0.5)
         XCTAssertNil(scrollView.layer?.mask)
+
+        panel.layoutIfNeeded()
+        let plate = panel.frame.insetBy(dx: PreviewChrome.shadowInset, dy: PreviewChrome.shadowInset)
+        let left = try XCTUnwrap(preview.cards.first?.imageScreenRect)
+        let right = try XCTUnwrap(preview.cards.last?.imageScreenRect)
+        let inset = SwitcherLayout.selectionContour.padding - SwitcherLayout.previewContour.padding
+        XCTAssertEqual(left.minX - plate.minX, inset, accuracy: 0.5)
+        XCTAssertEqual(plate.maxX - right.maxX, inset, accuracy: 0.5)
+        XCTAssertEqual(left.minY - plate.minY, inset, accuracy: 0.5)
     }
 
     func testUpdateAnchorRepositionsWithoutResizingAfterThumbnailAspectChange() async throws {

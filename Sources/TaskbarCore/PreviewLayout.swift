@@ -6,13 +6,14 @@ import Foundation
 public struct PreviewLayout {
     // Nested insets keep the image's sides and bottom equally spaced from the plate.
     public static let chromeInset: Double = 4
-    public static let documentInset: Double = 4
-    public static let cardInset: Double = 8
+    public static let selectionInset: Double = 5
+    private static let documentInset = selectionInset - chromeInset
+    public static let cardInset: Double = 6
+    public static let titlePadding: Double = 7
     public static let titleIconSize: Double = 20
     public static let cardSpacing: Double = 8
-    public static var imageInset: Double { chromeInset+documentInset+cardInset }
     // Left 3-dot capsule (70 pt), 8 pt gap, Quit capsule (48 pt), two 12 pt insets, and card padding.
-    public static let minimumCardWidth: Double = 166
+    public static let minimumCardWidth = 150 + 2 * cardInset
     public static let automaticMinimumHeight: Double = 100
     public static let defaultHeight: Double = 240
     public static let heightRange = 120.0...320.0
@@ -26,9 +27,9 @@ public struct PreviewLayout {
     public let size: CGSize
 
     public init(windowSizes: [CGSize], height: Double, availableWidth: Double, availableHeight: Double) {
-        let outerInset = 2 * (Self.chromeInset + Self.documentInset)
+        let outerInset = 2 * Self.selectionInset
         let maxRowWidth = max(Self.minimumCardWidth, availableWidth - outerInset)
-        let cardChrome = 3 * Self.cardInset + Self.titleIconSize
+        let cardChrome = Self.cardInset + Self.titleIconSize + 2 * Self.titlePadding
         let maxImageHeight = min(height, max(40, availableHeight - outerInset - cardChrome))
         let floorHeight = min(maxImageHeight, Self.automaticMinimumHeight)
         let ratios = windowSizes.map { size -> Double in
@@ -69,7 +70,7 @@ public struct PreviewLayout {
         } else {
             resolvedHeight = floorHeight
             let widthsAtFloor = ratios.map { cardWidth(ratio: $0, at: floorHeight) }
-            let twoRowOuterHeight = 2 * (floorHeight + cardChrome + Self.cardSpacing) + 2 * Self.chromeInset
+            let twoRowOuterHeight = 2 * (floorHeight + cardChrome) + Self.cardSpacing + outerInset
             if widthsAtFloor.count > 1 && twoRowOuterHeight <= availableHeight {
                 // The sum of both row widths is fixed. Prefer the wider top row on a tie.
                 let total = widthsAtFloor.reduce(0, +) + Double(widthsAtFloor.count - 2) * Self.cardSpacing
@@ -92,12 +93,13 @@ public struct PreviewLayout {
 
         imageHeight = resolvedHeight
         let cardHeight = resolvedHeight + cardChrome
-        let contentHeight = rowWidths.isEmpty ? 2 * Self.documentInset : Double(rowWidths.count) * (cardHeight + Self.cardSpacing)
+        let contentHeight = 2 * Self.documentInset + Double(rowWidths.count) * cardHeight
+            + Double(max(0, rowWidths.count - 1)) * Self.cardSpacing
         var builtFrames: [CGRect] = []
         builtFrames.reserveCapacity(windowSizes.count)
         for (rowIndex, widths) in rowWidths.enumerated() {
             var x = Self.documentInset
-            let y = contentHeight - Double(rowIndex + 1) * (cardHeight + Self.cardSpacing) + Self.documentInset
+            let y = contentHeight - Self.documentInset - cardHeight - Double(rowIndex) * (cardHeight + Self.cardSpacing)
             for width in widths {
                 builtFrames.append(CGRect(x: x, y: y, width: width, height: cardHeight))
                 x += width + Self.cardSpacing
@@ -108,7 +110,7 @@ public struct PreviewLayout {
         let documentWidth = rightEdge + Self.documentInset
         documentSize = CGSize(width: documentWidth, height: contentHeight)
         let clampedOuterWidth = min(documentWidth + 2 * Self.chromeInset, max(Self.minimumCardWidth + outerInset, availableWidth))
-        let clampedOuterHeight = min(contentHeight + 2 * Self.chromeInset, max(cardHeight + 2 * Self.documentInset + 2 * Self.chromeInset, availableHeight))
+        let clampedOuterHeight = min(contentHeight + 2 * Self.chromeInset, max(cardHeight + outerInset, availableHeight))
         size = CGSize(width: clampedOuterWidth, height: clampedOuterHeight)
     }
 

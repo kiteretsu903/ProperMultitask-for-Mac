@@ -138,11 +138,13 @@ struct HoverSample: View {
         VStack(spacing: 10) {
             FinderSample(height: height).content
                 .clipShape(PreviewCardGeometry.innerShape)
-                .padding(.top, PreviewLayout.titleIconSize + PreviewLayout.cardInset)
+                .padding([.horizontal, .bottom], PreviewLayout.cardInset)
+                .padding(.top, SwitcherLayout.cardContour.span)
                 .overlay(alignment: .topLeading) {
                     PreviewWindowTitle(icon: SampleArt.finder, title: L10n.tr("Documents"), style: style)
+                        .padding(PreviewLayout.titlePadding)
                 }
-                .fixedSize().padding(PreviewLayout.imageInset)
+                .fixedSize().padding(PreviewLayout.selectionInset)
                 .background(PreviewPlate(style: style, shape: PreviewCardGeometry.plateShape))
                 .shadow(color: .black.opacity(0.14), radius: 7, y: 2)
                 .environment(\.colorScheme, style.dark ? .dark : .light)

@@ -34,9 +34,9 @@ struct SwitcherItem {
 struct SwitcherLayout {
     static let margin: CGFloat = 16
     static let iconSize: CGFloat = PreviewLayout.titleIconSize
-    static let previewInset: CGFloat = 6
-    static let selectionInset: CGFloat = 5
-    static let cardContour = ConcentricCapsule(iconSide:iconSize,padding:7)
+    static let previewInset: CGFloat = PreviewLayout.cardInset
+    static let selectionInset: CGFloat = PreviewLayout.selectionInset
+    static let cardContour = ConcentricCapsule(iconSide:iconSize,padding:PreviewLayout.titlePadding)
     static let previewContour = cardContour.inset(by:previewInset)
     static let selectionContour = cardContour.inset(by:-selectionInset)
     static let capsuleContour = ConcentricCapsule(iconSide:20,padding:6)
