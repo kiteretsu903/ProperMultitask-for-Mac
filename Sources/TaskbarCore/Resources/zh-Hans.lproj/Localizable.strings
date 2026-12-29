@@ -8,6 +8,7 @@
 "%1$@, %2$lld windows" = "%1$@，%2$lld 个窗口";
 "%1$@: %2$@" = "%1$@：%2$@";
 "%1$lld %2$@ windows" = "%1$lld 个 %2$@ 窗口";
+"%@ is turned off." = "%@已关闭。";
 "%@\n\nEditing is disabled until the layout can be loaded." = "%@\n\n在布局正常加载前，编辑功能将暂时禁用。";
 "%@ (Requires Rectangle)" = "%@（需要 Rectangle）";
 "%@ is reserved by macOS on the current keyboard layout." = "%@ 在当前键盘布局下为 macOS 系统保留快捷键。";
@@ -248,6 +249,7 @@
 "Custom categories and app assignments will be replaced with the default categories." = "自定义分类及应用归属将被替换为默认分类。";
 "Custom color" = "自定义颜色";
 "Custom shortcut" = "自定义快捷键";
+"Customize Modules…" = "自定义模块…";
 "Customize gestures and the window switcher in Settings." = "你可以在设置中自定义手势和窗口切换器。";
 "Custom…" = "自定义…";
 "Cyan" = "青色";
@@ -289,6 +291,7 @@
 "Double Height Up" = "向上加倍高度";
 "Double Width Left" = "向左加倍宽度";
 "Double Width Right" = "向右加倍宽度";
+"Double-tap Right ⌘ to open App Panel." = "连按两次右侧⌘键即可打开应用面板。";
 "Double-tap Right ⌘" = "双击右 ⌘ 键";
 "Downloads" = "下载";
 "Drag vertically to resize card height, double-click to reset" = "上下拖动可调整卡片高度，双击恢复默认";
@@ -350,7 +353,6 @@
 "First Vertical Sixth" = "纵向第 1 个 1/6 屏";
 "Float Above Windows" = "置顶悬浮显示";
 "Float Sticky Window" = "将便签置顶悬浮";
-"Float notes above other windows." = "让便签悬浮在其他窗口上方。";
 "Floating Capsules" = "悬浮胶囊";
 "Floating capsules" = "悬浮胶囊";
 "Folder Size" = "文件夹大小";
@@ -413,6 +415,7 @@
 "Hold the modifier key to preview 1–9 badges on the taskbar." = "按住修饰键可在任务栏上预览 1–9 编号角标。";
 "Hold ⌃, ⌥, or ⌘ + key" = "请按住 ⌃、⌥ 或 ⌘ 加按键";
 "Home" = "主页";
+"Hover over a taskbar button to preview its window." = "将指针悬停在任务栏按钮上即可预览窗口。";
 "Hover" = "悬停";
 "Hover Previews" = "悬停预览";
 "Hover to try the show and hide delays." = "悬停试试显示和隐藏延迟。";
@@ -601,10 +604,10 @@
 "Off. Restart Rectangle to apply." = "已关闭。请重启 Rectangle 以生效。";
 "Only apps in Other" = "仅“其他”中的应用";
 "Only available for apps shown in the Dock (pinned or running)." = "仅对显示在程序坞中的已固定或运行中应用有效。";
+"Open App Panel with %@." = "按%@打开应用面板。";
 "Open" = "打开";
 "Open %@ Settings" = "打开“%@”设置";
 "Open App Panel" = "打开应用面板";
-"Open Apps to find and launch your apps." = "打开“应用”面板，查找和启动应用。";
 "Open Category" = "打开分类";
 "Open Folder" = "打开文件夹";
 "Open ProperTaskbar from Applications or Spotlight to reopen Settings." = "从“应用程序”或聚焦搜索打开 ProperTaskbar 即可重新打开设置。";
@@ -806,7 +809,6 @@
 "Second Vertical Sixth" = "纵向第 2 个 1/6 屏";
 "Security & Network" = "安全与网络";
 "See live previews in the taskbar and Window Switcher." = "在任务栏和窗口切换器中查看实时预览。";
-"See what’s running and quit apps you no longer need." = "查看正在运行的应用，退出不再使用的应用。";
 "Select ProperTaskbar in Applications." = "在“应用程序”中选择ProperTaskbar。";
 "Select ProperTaskbar under Recently Requested." = "在最近请求的应用中选择ProperTaskbar。";
 "Select a category" = "请选择分类";
@@ -903,7 +905,6 @@
 "Switch and arrange windows, show Dock badges and use shortcuts and gestures." = "切换和排列窗口、显示程序坞角标、使用快捷键和手势。";
 "Switch and organize windows across your Mac." = "切换和整理Mac上的窗口。";
 "Switch app groups" = "切换应用组";
-"Switch between individual windows with ⌘ Tab." = "用⌘ Tab在各个窗口之间切换。";
 "Switch pages" = "翻页";
 "Switch to items 1–9" = "切换到第 1–9 项";
 "Switch windows" = "切换窗口";
@@ -1086,6 +1087,7 @@
 "macOS describes everything this permission allows, including access to personal data." = "macOS会说明这项权限允许的所有操作，包括访问个人数据。";
 "macOS describes everything this permission allows. ProperTaskbar uses it to manage windows and show Dock badges." = "macOS会说明这项权限允许的所有操作。ProperTaskbar用它管理窗口和显示程序坞角标。";
 "macOS did not return a Trash location." = "macOS 未返回废纸篓路径。";
+"macOS is using both three- and four-finger gestures." = "macOS已占用三指和四指手势。";
 "macOS is using four-finger gestures. Choose three fingers or change Trackpad settings." = "macOS 正在使用四指手势。请改选三指，或在“触控板”设置中调整。";
 "macOS is using three-finger gestures. Choose four fingers or change Trackpad settings." = "macOS 正在使用三指手势。请改选四指，或在“触控板”设置中调整。";
 "macOS uses %lld-finger gestures for system actions." = "macOS 正将 %lld 指手势用于系统操作。";

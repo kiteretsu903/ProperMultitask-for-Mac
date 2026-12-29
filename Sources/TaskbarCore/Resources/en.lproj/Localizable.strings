@@ -8,6 +8,7 @@
 "%1$@, %2$lld windows" = "%1$@, %2$lld windows";
 "%1$@: %2$@" = "%1$@: %2$@";
 "%1$lld %2$@ windows" = "%1$lld %2$@ windows";
+"%@ is turned off." = "%@ is turned off.";
 "%@\n\nEditing is disabled until the layout can be loaded." = "%@\n\nEditing is disabled until the layout can be loaded.";
 "%@ (Requires Rectangle)" = "%@ (Requires Rectangle)";
 "%@ is reserved by macOS on the current keyboard layout." = "%@ is reserved by macOS on the current keyboard layout.";
@@ -248,6 +249,7 @@
 "Custom categories and app assignments will be replaced with the default categories." = "Custom categories and app assignments will be replaced with the default categories.";
 "Custom color" = "Custom color";
 "Custom shortcut" = "Custom shortcut";
+"Customize Modules…" = "Customize Modules…";
 "Customize gestures and the window switcher in Settings." = "Customize gestures and the window switcher in Settings.";
 "Custom…" = "Custom…";
 "Cyan" = "Cyan";
@@ -289,6 +291,7 @@
 "Double Height Up" = "Double Height Up";
 "Double Width Left" = "Double Width Left";
 "Double Width Right" = "Double Width Right";
+"Double-tap Right ⌘ to open App Panel." = "Double-tap Right ⌘ to open App Panel.";
 "Double-tap Right ⌘" = "Double-tap Right ⌘";
 "Downloads" = "Downloads";
 "Drag vertically to resize card height, double-click to reset" = "Drag vertically to resize card height, double-click to reset";
@@ -350,7 +353,6 @@
 "First Vertical Sixth" = "First Vertical Sixth";
 "Float Above Windows" = "Float Above Windows";
 "Float Sticky Window" = "Float Sticky Window";
-"Float notes above other windows." = "Float notes above other windows.";
 "Floating Capsules" = "Floating Capsules";
 "Floating capsules" = "Floating capsules";
 "Folder Size" = "Folder Size";
@@ -413,6 +415,7 @@
 "Hold the modifier key to preview 1–9 badges on the taskbar." = "Hold the modifier key to preview 1–9 badges on the taskbar.";
 "Hold ⌃, ⌥, or ⌘ + key" = "Hold ⌃, ⌥, or ⌘ + key";
 "Home" = "Home";
+"Hover over a taskbar button to preview its window." = "Hover over a taskbar button to preview its window.";
 "Hover" = "Hover";
 "Hover Previews" = "Hover Previews";
 "Hover to try the show and hide delays." = "Hover to try the show and hide delays.";
@@ -601,10 +604,10 @@
 "Off. Restart Rectangle to apply." = "Off. Restart Rectangle to apply.";
 "Only apps in Other" = "Only apps in Other";
 "Only available for apps shown in the Dock (pinned or running)." = "Only available for apps shown in the Dock (pinned or running).";
+"Open App Panel with %@." = "Open App Panel with %@.";
 "Open" = "Open";
 "Open %@ Settings" = "Open %@ Settings";
 "Open App Panel" = "Open App Panel";
-"Open Apps to find and launch your apps." = "Open Apps to find and launch your apps.";
 "Open Category" = "Open Category";
 "Open Folder" = "Open Folder";
 "Open ProperTaskbar from Applications or Spotlight to reopen Settings." = "Open ProperTaskbar from Applications or Spotlight to reopen Settings.";
@@ -806,7 +809,6 @@
 "Second Vertical Sixth" = "Second Vertical Sixth";
 "Security & Network" = "Security & Network";
 "See live previews in the taskbar and Window Switcher." = "See live previews in the taskbar and Window Switcher.";
-"See what’s running and quit apps you no longer need." = "See what’s running and quit apps you no longer need.";
 "Select ProperTaskbar in Applications." = "Select ProperTaskbar in Applications.";
 "Select ProperTaskbar under Recently Requested." = "Select ProperTaskbar under Recently Requested.";
 "Select a category" = "Select a category";
@@ -903,7 +905,6 @@
 "Switch and arrange windows, show Dock badges and use shortcuts and gestures." = "Switch and arrange windows, show Dock badges and use shortcuts and gestures.";
 "Switch and organize windows across your Mac." = "Switch and organize windows across your Mac.";
 "Switch app groups" = "Switch app groups";
-"Switch between individual windows with ⌘ Tab." = "Switch between individual windows with ⌘ Tab.";
 "Switch pages" = "Switch pages";
 "Switch to items 1–9" = "Switch to items 1–9";
 "Switch windows" = "Switch windows";
@@ -1086,6 +1087,7 @@
 "macOS describes everything this permission allows, including access to personal data." = "macOS describes everything this permission allows, including access to personal data.";
 "macOS describes everything this permission allows. ProperTaskbar uses it to manage windows and show Dock badges." = "macOS describes everything this permission allows. ProperTaskbar uses it to manage windows and show Dock badges.";
 "macOS did not return a Trash location." = "macOS did not return a Trash location.";
+"macOS is using both three- and four-finger gestures." = "macOS is using both three- and four-finger gestures.";
 "macOS is using four-finger gestures. Choose three fingers or change Trackpad settings." = "macOS is using four-finger gestures. Choose three fingers or change Trackpad settings.";
 "macOS is using three-finger gestures. Choose four fingers or change Trackpad settings." = "macOS is using three-finger gestures. Choose four fingers or change Trackpad settings.";
 "macOS uses %lld-finger gestures for system actions." = "macOS uses %lld-finger gestures for system actions.";

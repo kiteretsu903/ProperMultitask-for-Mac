@@ -95,66 +95,124 @@ struct SetupArtwork: View {
 }
 
 private enum Highlight: Int, CaseIterable {
-    case switcher, running, stickies, panel
-    var title: String {
+    case taskbar, panel, switcher, gestures
+
+    var page: SettingsPage {
         switch self {
-        case .panel: L10n.tr("App Panel")
-        case .switcher: L10n.tr("Window Switcher")
-        case .running: L10n.tr("Running Apps")
-        case .stickies: L10n.tr("Stickies")
+        case .taskbar: .taskbar
+        case .panel: .launchpad
+        case .switcher: .switcher
+        case .gestures: .gestures
         }
     }
-    var detail: String {
+
+    var key: ReferenceWritableKeyPath<Settings, Bool> {
         switch self {
-        case .panel: L10n.tr("Open Apps to find and launch your apps.")
-        case .switcher: L10n.tr("Switch between individual windows with ⌘ Tab.")
-        case .running: L10n.tr("See what’s running and quit apps you no longer need.")
-        case .stickies: L10n.tr("Float notes above other windows.")
+        case .taskbar: \.taskbarEnabled
+        case .panel: \.appPanelEnabled
+        case .switcher: \.windowSwitcherEnabled
+        case .gestures: \.windowGesturesEnabled
         }
     }
 }
 
-struct Highlights: View {
-    let model: SettingsPanelModel
-    @State private var selected = Highlight.switcher
-    @State private var automatic = true
-    @State private var advanced = false
-    @State private var overMusic = false
+struct ModuleChoices: View {
+    @ObservedObject var model: SettingsPanelModel
+    let gestureUnavailableReason: String?
 
     var body: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 10) {
+            ForEach(Highlight.allCases, id: \.self) { module in
+                if module != .taskbar { Divider() }
+                let unavailable = module == .gestures ? gestureUnavailableReason : nil
+                HStack(spacing: 10) {
+                    SettingsSidebarIcon(style: module.page.iconStyle, selected: false,
+                                        dimmed: !model.settings[keyPath: module.key])
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(module.page.title).fontWeight(.medium)
+                        if let unavailable {
+                            Text(unavailable).foregroundStyle(.secondary).font(.caption)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Spacer()
+                    Toggle(module.page.title, isOn: model.binding(module.key))
+                        .toggleStyle(.switch).labelsHidden().disabled(unavailable != nil)
+                        .accessibilityIdentifier("setup-module-" + module.page.rawValue)
+                }
+            }
+        }.frame(width: 272).padding(18)
+    }
+}
+
+struct Highlights: View {
+    @ObservedObject var model: SettingsPanelModel
+    let gestureUnavailableReason: String?
+    let customizing: Bool
+    @State private var selected = Highlight.taskbar
+    @State private var automatic = true
+    @State private var advanced = false
+
+    private var settings: Settings { model.settings }
+    private var shortcut: String {
+        model.keyboardLayout.switcherTitle(for: settings.shortcutSettings.switcherShortcut)
+    }
+
+    private var detail: String {
+        if selected == .gestures, let gestureUnavailableReason { return gestureUnavailableReason }
+        guard settings[keyPath: selected.key] else { return L10n.fmt("%@ is turned off.", selected.page.title) }
+        switch selected {
+        case .taskbar: return L10n.tr("Hover over a taskbar button to preview its window.")
+        case .panel:
+            let shortcuts = settings.shortcutSettings
+            if shortcuts.appPanelMode == .doubleTapRightCommand {
+                return L10n.tr("Double-tap Right ⌘ to open App Panel.")
+            }
+            if let key = shortcuts.activeBinding(for: .toggleAppPanel) {
+                return L10n.fmt("Open App Panel with %@.", model.keyboardLayout.title(for: key))
+            }
+            return L10n.tr("Browse, search, organize, and launch installed apps.")
+        case .switcher: return L10n.fmt("Switch windows visually with %@.", shortcut)
+        case .gestures:
+            return settings.windowGestureSettings.fingers == 3
+                ? L10n.tr("Point at a window and swipe with three fingers.")
+                : L10n.tr("Point at a window and swipe with four fingers.")
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 16) {
             Text(L10n.tr("You’re all set.")).font(.largeTitle.bold())
-            BlueField().frame(height: 278)
+            BlueField().frame(height: 272)
                 .overlay { sample(selected, changed: advanced).id(selected) }
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .allowsHitTesting(false).accessibilityHidden(true)
-            Picker("", selection: Binding(get: { selected }, set: { choice in
+            Picker(L10n.tr("Modules"), selection: Binding(get: { selected }, set: { choice in
                 automatic = false
                 selected = choice
             })) {
-                ForEach(Highlight.allCases, id: \.self) { item in Text(item.title).tag(item) }
+                ForEach(Highlight.allCases, id: \.self) { item in Text(item.page.title).tag(item) }
             }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
-            Text(selected.detail).font(.title3).multilineTextAlignment(.center)
-        }.task(id: selected) {
-            overMusic = false
+            Text(detail).font(.title3).multilineTextAlignment(.center)
+        }.task(id: customizing ? nil : selected) {
+            guard !customizing else { return }
             advanced = false
             do {
                 repeat {
-                    if selected == .running {
-                        try await Task.sleep(for: .seconds(0.7))
-                        withAnimation(.smooth(duration: 0.8)) { overMusic = true }
-                        try await Task.sleep(for: .seconds(1.6))
-                    } else {
-                        try await Task.sleep(for: .seconds(1.5))
-                    }
-                    withAnimation(.smooth(duration: 0.65)) { advanced = true }
-                    try await Task.sleep(for: .seconds(selected == .running ? 2.2 : 3))
-                    overMusic = false
+                    try await Task.sleep(for: .seconds(1.2))
+                    withAnimation(.smooth(duration: 0.55)) { advanced = true }
+                    try await Task.sleep(for: .seconds(2.6))
                     withAnimation(.smooth(duration: 0.45)) { advanced = false }
-                    try await Task.sleep(for: .seconds(2.5))
+                    try await Task.sleep(for: .seconds(1.2))
                     if automatic {
-                        selected = Highlight.allCases[(selected.rawValue + 1) % Highlight.allCases.count]
-                        return
+                        let items = Highlight.allCases
+                        for offset in 1..<items.count {
+                            let next = items[(selected.rawValue + offset) % items.count]
+                            if settings[keyPath: next.key] {
+                                selected = next
+                                return
+                            }
+                        }
                     }
                 } while !Task.isCancelled
             } catch { return }
@@ -162,10 +220,29 @@ struct Highlights: View {
     }
 
     @ViewBuilder private func sample(_ item: Highlight, changed: Bool) -> some View {
-        let style = model.settings.style
+        let style = settings.style
         switch item {
+        case .taskbar:
+            let bar = settings.barStyle
+            let title = L10n.tr("Documents")
+            VStack(spacing: 9) {
+                ZStack {
+                    FinderSample(height: 154, layout: .pictures)
+                        .shadow(radius: 6, y: 4)
+                        .opacity(changed ? 0.2 : 1)
+                    HoverSample.preview(height: 110, style: style)
+                        .opacity(changed ? 1 : 0)
+                        .scaleEffect(changed ? 1 : 0.92, anchor: .bottom)
+                }
+                BarButtonSample(style: bar, button: .window(LayoutItem(app: "Finder", windows: [title])),
+                                title: title, width: 164, selected: changed)
+                    .frame(width: 164, height: bar.metrics.controlHeight)
+                    .padding(.horizontal, 36).frame(height: bar.metrics.barHeight)
+                    .background(TaskbarBackdropMaterial(style: bar))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay { DemoPointer().offset(x: changed ? 12 : 112, y: changed ? 0 : -54) }
+            }.environment(\.colorScheme, bar.dark ? .dark : .light)
         case .panel:
-            let settings = model.settings
             let config = settings.shelfConfiguration
             PanelCanvasSample(configuration: config, appearance: settings.shelfAppearance,
                               style: style, motion: settings.shelfAnimation)
@@ -181,26 +258,24 @@ struct Highlights: View {
                         .scaleEffect(selected == changed ? 1 : 0.88)
                 }
             }.fixedSize().offset(y: -13)
-            Text("⌘  Tab").font(.headline).foregroundStyle(.white).offset(y: 105)
-        case .running:
-            VStack(spacing: 1) {
-                ForEach(changed ? ["Maps", "Mail"] : ["Music", "Maps", "Mail"], id: \.self) { name in
-                    let path = "/System/Applications/" + name + ".app"
-                    let entry = RunningAppEntry(id: name, pid: nil, bundleID: "", name: name, bundlePath: path,
-                                                section: .running, windowCount: 1, isHidden: false, isMinimizedOnly: false,
-                                                isFrontmost: false, isFinder: false, canQuit: true, isSkippedOnQuitAll: false, coalitionPIDs: [])
-                    RunningAppRowView(entry: entry, icon: NSWorkspace.shared.icon(forFile: path), style: style,
-                                      optionKeyPressed: false, resetToken: UUID(), onOpen: {}, onAction: { _ in }, contextMenu: { AppMenu() },
-                                      previewHover: name == "Music" && overMusic)
+            Text(shortcut).font(.headline).foregroundStyle(.white).offset(y: 105)
+        case .gestures:
+            let count = settings.windowGestureSettings.fingers
+            FinderSample(height: 194, layout: .documents)
+                .shadow(color: .black.opacity(0.3), radius: 13, y: 6)
+                .offset(x: changed ? -162 : 162, y: -18)
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.left").opacity(changed ? 1 : 0.35)
+                ForEach(0..<count, id: \.self) { i in
+                    Circle().frame(width: 10, height: 10)
+                        .offset(y: i == 0 || i == count - 1 ? 2 : -2)
                 }
-            }.frame(width: 260).fixedSize().padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-                .shadow(radius: 8)
-            DemoPointer().offset(x: overMusic ? 109 : 56, y: overMusic ? -24 : 26).opacity(changed ? 0 : 1)
-        case .stickies:
-            FinderSample(height: 176).offset(x: changed ? 12 : -68)
-            StickySample(size: .standard, height: 120, dark: style.dark)
-                .fixedSize().offset(x: 96, y: -5).opacity(changed ? 1 : 0)
-                .shadow(radius: changed ? 8 : 2)
+                Image(systemName: "chevron.right").opacity(changed ? 0.35 : 1)
+            }
+            .font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+            .padding(.horizontal, 13).frame(height: 32)
+            .background(.black.opacity(0.52), in: Capsule())
+            .offset(x: changed ? -32 : 32, y: 109)
         }
     }
 }

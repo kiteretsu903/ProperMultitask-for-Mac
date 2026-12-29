@@ -14,11 +14,11 @@ extension View {
     enum Page: Int, CaseIterable { case welcome, permissions, configuration, gestures, highlights }
     let pages: [Page]
     let swipeFingers: Int?
+    let gestureUnavailableReason: String?
     let hasRectangle: Bool
     let hasLayoutHelper: Bool
     @Published var matchGap = true
     @Published var restartAutomatically = true
-    @Published var swipes = true
     @Published var layoutHelper = true
     @Published private(set) var applying = false
     var index: Int { pages.firstIndex(of: page)! }
@@ -39,9 +39,18 @@ extension View {
         model = SettingsPanelModel(settings: controller.settings, controller: controller)
         hasRectangle = controller.rectangle.installed
         hasLayoutHelper = controller.rectangle.supportsLayoutHelper
-        let available = ShelfGestureSystemSettings.read().availableSwipeFingers
-        if #available(macOS 15, *) { swipeFingers = available }
-        else { swipeFingers = hasRectangle ? available : nil }
+        let trackpad = ShelfGestureSystemSettings.read()
+        if #available(macOS 15, *) { swipeFingers = trackpad.availableSwipeFingers }
+        else { swipeFingers = hasRectangle ? trackpad.availableSwipeFingers : nil }
+        if !trackpad.hasTrackpad {
+            gestureUnavailableReason = L10n.tr("No trackpad connected")
+        } else if trackpad.availableSwipeFingers == nil {
+            gestureUnavailableReason = L10n.tr("macOS is using both three- and four-finger gestures.")
+        } else if swipeFingers == nil {
+            gestureUnavailableReason = L10n.tr("Requires macOS 15 Window Tiling or Rectangle.")
+        } else {
+            gestureUnavailableReason = nil
+        }
         pages = swipeFingers == nil ? Page.allCases.filter { $0 != .gestures } : Page.allCases
         page = controller.settings.resumePermissions ? .permissions : .welcome
         let visible = NSScreen.main!.visibleFrame
@@ -90,6 +99,13 @@ extension View {
             model.controller.render()
         } else if !hidesTaskbar {
             started = true
+            var gestures = model.settings.windowGestureSettings
+            if let swipeFingers {
+                gestures.fingers = swipeFingers
+            } else {
+                gestures.enabled = false
+            }
+            model.settings.windowGestureSettings = gestures
             delegate.start(launchedAtLogin: false)
         }
     }
@@ -99,19 +115,13 @@ extension View {
         applying = true
         let c = model.controller
         let r = c.rectangle
-        let enableSwipes = swipeFingers != nil && swipes
-        if let swipeFingers {
-            var gestures = model.settings.windowGestureSettings
-            gestures.enabled = swipes
-            gestures.fingers = swipeFingers
-            gestures.snapMode = .automatic
-            model.settings.windowGestureSettings = gestures
-        }
-        if hasRectangle && r.installed && (matchGap || enableSwipes) {
+        let applyGap = model.settings.taskbarEnabled && matchGap
+        let applyHelper = model.settings.windowGesturesEnabled && hasLayoutHelper && layoutHelper
+        if hasRectangle && r.installed && (applyGap || applyHelper) {
             let launch = r.running == nil
             model.settings.autoRestartRectangle = restartAutomatically
-            if matchGap { r.setEnabled(true, controller: c) }
-            if enableSwipes && hasLayoutHelper && layoutHelper {
+            if applyGap { r.setEnabled(true, controller: c) }
+            if applyHelper {
                 r.setLayoutHelperUrlEnabled(true, enableMaster: true, controller: c)
             }
             if restartAutomatically {
@@ -145,6 +155,7 @@ extension View {
 
 private struct SetupPages: View {
     @ObservedObject var setup: Onboarding
+    @State private var showModules = false
     @ObservedObject var model: SettingsPanelModel
     private var settings: Settings { model.settings }
 
@@ -189,19 +200,21 @@ private struct SetupPages: View {
                                     Text(fingers == 3 ? L10n.tr("Point at a window and swipe with three fingers.") :
                                             L10n.tr("Point at a window and swipe with four fingers."))
                                         .font(.title3).foregroundStyle(.secondary).padding(.top, -8)
-                                    SwipeOverview(fingers: fingers, enabled: setup.swipes)
+                                    SwipeOverview(fingers: fingers, enabled: settings.windowGesturesEnabled)
                                         .frame(height: setup.hasLayoutHelper ? 248 : 276)
                                     VStack(spacing: 12) {
-                                        option(L10n.tr("Window swipe gestures"), $setup.swipes)
+                                        option(L10n.tr("Window swipe gestures"), model.binding(\Settings.windowGesturesEnabled))
                                         if setup.hasLayoutHelper {
                                             Divider()
                                             option(L10n.tr("Rectangle’s Layout Helper"), $setup.layoutHelper)
-                                                .disabled(!setup.swipes)
+                                                .disabled(!settings.windowGesturesEnabled)
                                         }
                                     }.frame(maxWidth: 350).padding(.top, 6)
                                 }
                             case .highlights:
-                                Highlights(model: model).padding(.top, 34).padding(.horizontal, 24)
+                                Highlights(model: model, gestureUnavailableReason: setup.gestureUnavailableReason,
+                                           customizing: showModules)
+                                    .padding(.top, 34).padding(.horizontal, 24)
                             }
                         }.frame(maxWidth: .infinity).padding(.bottom, 8)
                     }.scrollBounceBehavior(.basedOnSize)
@@ -294,6 +307,13 @@ private struct SetupPages: View {
                 Button(L10n.tr("Back")) { setup.move(to: setup.pages[setup.index - 1]) }.setupButton()
             }
             Spacer()
+            if setup.page == .highlights {
+                Button(L10n.tr("Customize Modules…")) { showModules = true }
+                    .buttonStyle(.link)
+                    .popover(isPresented: $showModules, arrowEdge: .top) {
+                        ModuleChoices(model: model, gestureUnavailableReason: setup.gestureUnavailableReason)
+                    }
+            }
             Button(setup.page == .highlights ? L10n.tr("Get Started") : L10n.tr("Continue")) {
                 if setup.page == .highlights { Task { await setup.getStarted() } }
                 else { setup.move(to: setup.pages[setup.index + 1]) }

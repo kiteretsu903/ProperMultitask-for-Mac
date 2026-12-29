@@ -97,7 +97,7 @@ private struct GuideCard: View {
     let permission: SetupPermission
     @State private var adding = false
     @State private var paused = false
-    @State private var started = Date.now
+    @State private var started: Date?
     @State private var frozen: TimeInterval = 0
 
     static let width: CGFloat = 356
@@ -161,7 +161,7 @@ private struct GuideCard: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: paused)) { clock in
-            let elapsed = paused ? frozen : max(0, clock.date.timeIntervalSince(started))
+            let elapsed = paused ? frozen : max(0, clock.date.timeIntervalSince(started ?? guide.initialPlayback))
             let (index, phase) = position(elapsed)
             ViewThatFits(in: .vertical) {
                 VStack(spacing: 13) {
@@ -243,7 +243,7 @@ private struct GuideCard: View {
             }
             Button {
                 if paused { started = Date.now.addingTimeInterval(-frozen) }
-                else { frozen = Date.now.timeIntervalSince(started) }
+                else { frozen = max(0, Date.now.timeIntervalSince(started ?? guide.initialPlayback)) }
                 paused.toggle()
             } label: { Image(systemName: paused ? "play.fill" : "pause.fill").frame(width: 22, height: 24) }
             .buttonStyle(.plain).accessibilityLabel(paused ? L10n.tr("Play") : L10n.tr("Pause"))
@@ -397,6 +397,7 @@ private struct GuideCard: View {
     private var requestedAccessibility = false
     private var review: NSWindow?
     private var hud: NSPanel?
+    fileprivate private(set) var initialPlayback = Date.distantFuture
     private weak var host: NSWindow?
     private var session: Task<Void, Never>?
     private var previewSettingsPID: pid_t?
@@ -459,6 +460,7 @@ private struct GuideCard: View {
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = true
+        initialPlayback = .distantFuture
         let card = GuideCard(guide: self, permission: permission)
         let shape = RoundedRectangle(cornerRadius: 22)
         let view = NSHostingView(rootView: card.background {
@@ -548,6 +550,11 @@ private struct GuideCard: View {
                     if !panel.isVisible {
                         host?.orderOut(nil)
                         panel.orderFrontRegardless()
+                        // Start the 1.5s hold after layout and presentation. The pointer already
+                        // waits 1.2s on every loop, including Replay.
+                        if initialPlayback == .distantFuture {
+                            initialPlayback = Date.now.addingTimeInterval(0.3)
+                        }
                     }
                 } else if anchor != nil {
                     // The picker prompt can arrive before Done. Show the explanation

@@ -134,20 +134,24 @@ struct HoverSample: View {
     @State private var hovering: Bool?
     @State private var visible = true
 
+    static func preview(height: CGFloat, style: TaskbarStyle) -> some View {
+        FinderSample(height: height).content
+            .clipShape(PreviewCardGeometry.innerShape)
+            .padding([.horizontal, .bottom], PreviewLayout.cardInset)
+            .padding(.top, SwitcherLayout.cardContour.span)
+            .overlay(alignment: .topLeading) {
+                PreviewWindowTitle(icon: SampleArt.finder, title: L10n.tr("Documents"), style: style)
+                    .padding(PreviewLayout.titlePadding)
+            }
+            .fixedSize().padding(PreviewLayout.selectionInset)
+            .background(PreviewPlate(style: style, shape: PreviewCardGeometry.plateShape))
+            .shadow(color: .black.opacity(0.14), radius: 7, y: 2)
+            .environment(\.colorScheme, style.dark ? .dark : .light)
+    }
+
     var body: some View {
         VStack(spacing: 10) {
-            FinderSample(height: height).content
-                .clipShape(PreviewCardGeometry.innerShape)
-                .padding([.horizontal, .bottom], PreviewLayout.cardInset)
-                .padding(.top, SwitcherLayout.cardContour.span)
-                .overlay(alignment: .topLeading) {
-                    PreviewWindowTitle(icon: SampleArt.finder, title: L10n.tr("Documents"), style: style)
-                        .padding(PreviewLayout.titlePadding)
-                }
-                .fixedSize().padding(PreviewLayout.selectionInset)
-                .background(PreviewPlate(style: style, shape: PreviewCardGeometry.plateShape))
-                .shadow(color: .black.opacity(0.14), radius: 7, y: 2)
-                .environment(\.colorScheme, style.dark ? .dark : .light)
+            Self.preview(height: height, style: style)
                 .opacity(visible ? 1 : 0)
                 .overlay {
                     if !visible {
@@ -174,7 +178,7 @@ struct HoverSample: View {
     }
 }
 
-private struct BarButtonSample: View {
+struct BarButtonSample: View {
     let style: TaskbarStyle
     let button: Button
     let title: String
