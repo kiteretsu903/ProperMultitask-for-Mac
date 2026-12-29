@@ -2449,6 +2449,15 @@ final class ShelfTile: NSView {
                 self.clearContentMotion(returningToRoot:true)
                 completion?()
                 if self.folderPresented && !self.contentMotionActive { self.updateRootHeaderVisibility(); self.updateRootBackdrop() }
+                // The shared footer only has the root pages after the handoff.
+                if !self.folderPresented, self.pages > 1, !self.pageIndicators.isHidden {
+                    let fade = CABasicAnimation(keyPath:"opacity")
+                    fade.fromValue = 0; fade.toValue = 1
+                    fade.duration = ShelfInteractionMotion.reduced ? 0.10 : 0.18
+                    fade.timingFunction = CAMediaTimingFunction(name:.easeOut)
+                    ShelfMotionRate.configure(fade)
+                    self.pageIndicators.layer?.add(fade,forKey:"shelf-folder-opacity")
+                }
             } else { self.cancelContentMotion() }
         }
         contentMotionEnd = finishItem
