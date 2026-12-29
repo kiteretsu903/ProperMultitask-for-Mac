@@ -354,14 +354,12 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
     private(set) var baseFontSize: CGFloat = 13
 
     func updateStyle(palette newPalette: StickyColorPalette, fontSize newFontSize: CGFloat, force: Bool = false) {
-        let changed = force || palette != newPalette || abs(baseFontSize - newFontSize) > 0.05
+        guard force || palette != newPalette || abs(baseFontSize - newFontSize) > 0.05 else { return }
         palette = newPalette
         baseFontSize = newFontSize
         insertionPointColor = newPalette.ink
-        if changed {
-            forceFullRestyle = true
-            applyMarkdownStyling()
-        }
+        forceFullRestyle = true
+        applyMarkdownStyling()
     }
     var isLockedOpen = false
     var onContentChanged: ((String) -> Void)?
@@ -952,31 +950,20 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
 
     func blockquoteBarRects(in rect: NSRect) -> [NSRect] {
         guard let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return [] }
-        let totalGlyphs = layoutManager.numberOfGlyphs
-        guard totalGlyphs > 0 else { return [] }
-
         let origin = textContainerOrigin
-        let visibleGlyphRange = layoutManager.glyphRange(forBoundingRect: rect.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer)
+        // Extend beyond the dirty rect by the bar inset and rounded cap. A continuous
+        // quote then paints straight through the clip without walking its offscreen lines.
+        let region = rect.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: 0, dy: -4)
+        let visibleGlyphRange = layoutManager.glyphRange(forBoundingRect: region, in: textContainer)
         guard visibleGlyphRange.length > 0 else { return [] }
 
         let source = storage.string as NSString
         func isBlockquoteLine(atGlyph glyphIndex: Int) -> Bool {
-            guard glyphIndex >= 0, glyphIndex < totalGlyphs else { return false }
             let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
             guard charIndex < storage.length else { return false }
             let lineStart = source.lineRange(for: NSRange(location: charIndex, length: 0)).location
             guard lineStart < storage.length else { return false }
             return storage.attribute(Self.blockquoteAttributeKey, at: lineStart, effectiveRange: nil) as? Bool == true
-        }
-
-        var startRange = NSRange()
-        _ = layoutManager.lineFragmentRect(forGlyphAt: visibleGlyphRange.location, effectiveRange: &startRange)
-        var startGlyph = startRange.location
-        while startGlyph > 0 && isBlockquoteLine(atGlyph: startGlyph) {
-            var prevRange = NSRange()
-            _ = layoutManager.lineFragmentRect(forGlyphAt: startGlyph - 1, effectiveRange: &prevRange)
-            guard prevRange.location < startGlyph, isBlockquoteLine(atGlyph: prevRange.location) else { break }
-            startGlyph = prevRange.location
         }
 
         let endVisibleGlyph = NSMaxRange(visibleGlyphRange)
@@ -991,9 +978,8 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
             blockMaxY = nil
         }
 
-        var glyphIndex = startGlyph
-        while glyphIndex < totalGlyphs {
-            if glyphIndex >= endVisibleGlyph && blockMinY == nil { break }
+        var glyphIndex = visibleGlyphRange.location
+        while glyphIndex < endVisibleGlyph {
             var lineGlyphRange = NSRange()
             let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: &lineGlyphRange)
             let checkGlyph = lineGlyphRange.length > 0 ? lineGlyphRange.location : glyphIndex
@@ -1181,20 +1167,16 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
         textView.onCloseFloating = onCloseFloating
         textView.onEditingChanged = onEditingChanged
 
-        let textReplaced: Bool
-        if isInitial || context.coordinator.noteID != noteID {
+        let newNote = isInitial || context.coordinator.noteID != noteID
+        if newNote {
             context.coordinator.noteID = noteID
             textView.string = content
             textView.undoManager?.removeAllActions()
-            textReplaced = true
-        } else if textView.string != content && !textView.hasMarkedText() {
-            textView.updateExternalText(content)
-            textReplaced = true
         } else {
-            textReplaced = false
+            textView.updateExternalText(content)
         }
 
-        textView.updateStyle(palette: palette, fontSize: fontSize, force: textReplaced)
+        textView.updateStyle(palette: palette, fontSize: fontSize, force: newNote)
 
         if let focusToken, context.coordinator.lastFocusToken != focusToken {
             context.coordinator.lastFocusToken = focusToken

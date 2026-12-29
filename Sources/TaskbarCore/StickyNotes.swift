@@ -156,19 +156,15 @@ public struct StickyNote: Identifiable, Equatable, Codable, Sendable {
         return total > 0 ? StickyTodoProgress(completed: completed, total: total) : nil
     }
 
-    public func matchesSearch(_ query: String) -> Bool {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return true }
-        return content.localizedCaseInsensitiveContains(trimmed)
-            || derivedTitle.localizedCaseInsensitiveContains(trimmed)
-    }
-
     public var derivedTitle: String {
-        let lines = content.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        guard let first = lines.first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else {
-            return L10n.tr("New Sticky")
+        var remaining = content[...]
+        var line = ""
+        while !remaining.isEmpty && line.isEmpty {
+            let first = remaining.prefix { !$0.isNewline }
+            line = first.trimmingCharacters(in: .whitespaces)
+            remaining = remaining[first.endIndex...].dropFirst()
         }
-        var line = String(first).trimmingCharacters(in: .whitespaces)
+        guard !line.isEmpty else { return L10n.tr("New Sticky") }
         line = stripLeadingBlockPrefix(line)
         line = stripInlineMarkdown(line)
         line = line.trimmingCharacters(in: .whitespaces)

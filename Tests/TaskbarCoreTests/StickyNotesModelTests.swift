@@ -47,7 +47,6 @@ final class StickyNotesModelTests: XCTestCase {
 
         let tasks = StickyNote(content: "# **Launch Checklist**\n- [ ] Task A\n- [X] Task B\nCall Alice")
         XCTAssertEqual(tasks.todoProgress, StickyTodoProgress(completed: 1, total: 2))
-        XCTAssertTrue(tasks.matchesSearch("launch checklist") && tasks.matchesSearch("ALICE") && !tasks.matchesSearch("groceries"))
     }
 
     func testMarkdownParsingTogglesNewlineAndRangeScopedParity() {
@@ -90,6 +89,19 @@ final class StickyNotesModelTests: XCTestCase {
             XCTAssertEqual(StickyMarkdown.parse(doc, in: NSRange(location: start, length: 0)), full.filter { $0.range.location >= start && NSMaxRange($0.range) <= contentEnd })
             offset = max(end, offset + 1)
         }
+    }
+
+    func testHeightDragTracksPanelEdgeAndResizesCardsWhenScrolled() {
+        for count in [2, 4, 6] {
+            // One row, a partially filled second row, then a separate row for the add button.
+            let layout = StickyStripLayout(noteCount: count, cardSize: .standard, availableWidth: 794, availableHeight: 1500)
+            let resized = StickyStripLayout(noteCount: count, cardSize: .standard, customCardHeight: layout.cardHeight(afterDraggingBy: 42),
+                                            availableWidth: 794, availableHeight: 1500)
+            XCTAssertEqual(resized.plateSize.height - layout.plateSize.height, 42)
+        }
+
+        let capped = StickyStripLayout(noteCount: 6, cardSize: .standard, availableWidth: 794, availableHeight: 580)
+        XCTAssertEqual(capped.cardHeight(afterDraggingBy: 21), capped.cardBodyHeight + 21)
     }
 
     func testStripLayoutWrappingClampingAndInfiniteBounds() {

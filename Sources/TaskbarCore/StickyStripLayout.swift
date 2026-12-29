@@ -26,6 +26,11 @@ public struct StickyStripLayout: Equatable, Sendable {
     public let needsVerticalScroll: Bool
     public let addButtonOnNewRow: Bool
 
+    public func cardHeight(afterDraggingBy distance: CGFloat) -> CGFloat {
+        // While the panel can grow, the grabber moves by the sum of all row changes.
+        cardBodyHeight + distance / CGFloat(needsVerticalScroll ? 1 : rowCount)
+    }
+
     public static func clampedCardHeight(_ value: CGFloat) -> CGFloat {
         guard value.isFinite else { return cardHeightRange.lowerBound }
         return min(cardHeightRange.upperBound, max(cardHeightRange.lowerBound, value.rounded()))

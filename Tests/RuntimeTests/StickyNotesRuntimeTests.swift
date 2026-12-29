@@ -74,7 +74,14 @@ final class StickyNotesRuntimeTests: XCTestCase {
 
         let chrome = try XCTUnwrap(controller.panel?.contentView as? StickiesChrome)
         controller.openSearch(); XCTAssertTrue(chrome.model.isSearchActive)
-        controller.updateSearchQuery("alpha"); controller.createNewNote()
+        controller.updateSearchQuery("  GROCERIES ")
+        XCTAssertEqual(chrome.model.visibleCards.map(\.id), [betaID])
+        controller.updateSearchQuery("alpha")
+        controller.updateContent(noteID: betaID, content: "# **Al**pha")
+        XCTAssertEqual(chrome.model.visibleCards.map(\.id), [alphaID, betaID])
+        controller.updateContent(noteID: betaID, content: "# Beta")
+        XCTAssertEqual(chrome.model.visibleCards.map(\.id), [alphaID])
+        controller.createNewNote()
         let thirdID = controller.document.notes[2].id
         XCTAssertFalse(chrome.model.isSearchActive)
         controller.updateContent(noteID: thirdID, content: "Temp note")
@@ -107,6 +114,76 @@ final class StickyNotesRuntimeTests: XCTestCase {
         reloaded.openSearch(); reloaded.deleteNote(noteID: betaID); XCTAssertFalse(reloadedChrome.model.isSearchActive)
         reloaded.pointerEvent(.leftMouseDown, at: NSPoint(x: screen.frame.maxX - 5, y: screen.frame.maxY - 5), overButton: false, trackingMenu: false, hideDelay: 0.1)
         XCTAssertFalse(reloaded.isVisible); await reloaded.flush()
+    }
+
+    @MainActor
+    func testResizeAndDragPreserveEditorAndCommitCardOrder() async throws {
+        _ = NSApplication.shared
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("stickies.json")
+        let notes = [StickyNote(content: "One"), StickyNote(content: "Two")]
+        try StickyNotesDocument(notes: notes).encode().write(to: url, options: .atomic)
+        let controller = StickiesController(url: url)
+        await controller.loadNow()
+        defer { controller.hide(animated: false) }
+        let screen = try XCTUnwrap(NSScreen.main)
+        let anchor = NSRect(x: screen.frame.midX, y: screen.frame.minY, width: 32, height: 32)
+        controller.toggle(at: anchor, on: screen, style: TaskbarStyle(), cardSize: .standard)
+        let panel = try XCTUnwrap(controller.panel)
+        let chrome = try XCTUnwrap(panel.contentView as? StickiesChrome)
+        chrome.layoutSubtreeIfNeeded()
+        let firstID = "sticky-editor-\(notes[0].id.uuidString)"
+        let editor = try XCTUnwrap(findView(firstID, in: chrome) as? StickyMarkdownTextView)
+        XCTAssertTrue(panel.makeFirstResponder(editor))
+        let selection = NSRange(location: 1, length: 2)
+        editor.setSelectedRange(selection)
+        controller.previewCardHeight(221)
+        controller.commitCardHeight(221)
+        chrome.layoutSubtreeIfNeeded()
+        let first = try XCTUnwrap(editor.enclosingScrollView)
+        XCTAssertEqual(first.frame.height, 221)
+        XCTAssertTrue(panel.firstResponder === editor)
+        XCTAssertEqual(editor.selectedRange(), selection)
+
+        let second = try XCTUnwrap(findView("sticky-editor-\(notes[1].id.uuidString)", in: chrome)?.enclosingScrollView)
+        func header(_ scroll: NSScrollView) -> NSPoint {
+            let rect = scroll.convert(scroll.bounds, to: nil)
+            return NSPoint(x: rect.midX, y: rect.maxY + StickyStripLayout.titleSpacing + StickyStripLayout.titleBarHeight / 2)
+        }
+        let start = header(first), end = header(second)
+        controller.updateMousePassthrough(at: panel.convertPoint(toScreen: start))
+        for (type, point) in [(NSEvent.EventType.leftMouseDown, start), (.leftMouseDragged, end), (.leftMouseUp, end)] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
+            NSApp.sendEvent(event)
+            chrome.layoutSubtreeIfNeeded()
+        }
+        XCTAssertEqual(controller.document.notes.map(\.id), [notes[1].id, notes[0].id])
+        let deadline = CACurrentMediaTime() + 2
+        while (header(first) != end || header(second) != start) && CACurrentMediaTime() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(header(first), end)
+        XCTAssertEqual(header(second), start)
+        XCTAssertTrue(findView(firstID, in: chrome) === editor)
+        await controller.flush()
+    }
+
+    @MainActor
+    func testQuoteBarContinuesAcrossPartialRedraws() throws {
+        _ = NSApplication.shared
+        let editor = StickyMarkdownTextView(frame: NSRect(x: 0, y: 0, width: 248, height: 300))
+        editor.updateExternalText(String(repeating: "> One\n", count: 40) + "Plain\n> Two")
+        let bars = editor.blockquoteBarRects(in: NSRect(x: 0, y: 0, width: 248, height: 1500))
+        XCTAssertEqual(bars.count, 2)
+        let middle = try XCTUnwrap(bars.first).insetBy(dx: 0, dy: 100)
+        let dirty = NSRect(x: 0, y: middle.minY, width: 248, height: middle.height)
+        let section = try XCTUnwrap(editor.blockquoteBarRects(in: dirty).first)
+        XCTAssertLessThan(section.minY, dirty.minY)
+        XCTAssertGreaterThan(section.maxY, dirty.maxY)
     }
 
     @MainActor

@@ -465,6 +465,7 @@ import TaskbarCore
 
         if createNew && loadError == nil {
             appendNewNoteInMemory()
+            sceneModel?.setNotes(document.notes)
         }
 
         let computed = computePanelLayout(anchor: anchor, screen: screen, cardSize: cardSize, customCardHeight: customCardHeight)
@@ -500,7 +501,6 @@ import TaskbarCore
         }
 
         let model = sceneModel ?? makeSceneModel(style: style, cardSize: cardSize, layout: computed.layout, locked: targetMode == .locked)
-        model.setNotes(document.notes)
         if model.style != style { model.style = style }
         if model.cardSize != cardSize { model.cardSize = cardSize }
         model.applyLayout(computed.layout)
@@ -859,17 +859,9 @@ import TaskbarCore
         currentStyle = style
         currentCardSize = cardSize
         currentCustomCardHeight = customCardHeight
-        if let screen = currentScreen {
-            let computed = computePanelLayout(anchor: anchorRect, screen: screen, cardSize: cardSize, customCardHeight: customCardHeight)
-            chrome?.applyStyle(style, cardSize: cardSize,
-                               cardBodyHeight: computed.layout.cardBodyHeight,
-                               columns: computed.layout.columns,
-                               addButtonOnNewRow: computed.layout.addButtonOnNewRow,
-                               needsVerticalScroll: computed.layout.needsVerticalScroll)
-        } else {
-            let fallbackHeight = StickyStripLayout.clampedCardHeight(customCardHeight ?? cardSize.cardHeight)
-            chrome?.applyStyle(style, cardSize: cardSize, cardBodyHeight: fallbackHeight,
-                               columns: 1, addButtonOnNewRow: false, needsVerticalScroll: false)
+        if let model = sceneModel {
+            if model.style != style { model.style = style }
+            if model.cardSize != cardSize { model.cardSize = cardSize }
         }
         if let panel {
             panel.prefersActiveGlass = style.usesLiquidGlass
@@ -1314,14 +1306,10 @@ import TaskbarCore
         settleHandoffMotion()
         guard let panel, let screen = currentScreen else { return }
         let computed = computePanelLayout(anchor: anchorRect, screen: screen, cardSize: currentCardSize, customCardHeight: clamped)
-        sceneModel?.cardBodyHeight = computed.layout.cardBodyHeight
-        sceneModel?.columns = computed.layout.columns
-        sceneModel?.addButtonOnNewRow = computed.layout.addButtonOnNewRow
-        sceneModel?.needsVerticalScroll = computed.layout.needsVerticalScroll
+        sceneModel?.applyLayout(computed.layout)
+        guard targetPanelFrame != computed.frame else { return }
         targetPanelFrame = computed.frame
-        panel.setFrame(computed.frame, display: true)
-        chrome?.frame = NSRect(origin: .zero, size: computed.frame.size)
-        chrome?.needsLayout = true
+        panel.setFrame(computed.frame, display: false)
     }
 
     func commitCardHeight(_ proposedHeight: CGFloat?) {
@@ -1369,7 +1357,7 @@ import TaskbarCore
               toIndex >= 0, toIndex < document.notes.count, from != toIndex else { return }
         let moved = document.notes.remove(at: from)
         document.notes.insert(moved, at: toIndex)
-        sceneModel?.setNotes(document.notes)
+        sceneModel?.moveCard(from: from, to: toIndex)
         scheduleDebouncedSave()
     }
 
@@ -1441,8 +1429,8 @@ import TaskbarCore
             let snapshot = try await store.save(doc)
             loadError = snapshot.loadError
             saveError = nil
-            sceneModel?.loadError = snapshot.loadError
-            sceneModel?.saveError = nil
+            if sceneModel?.loadError != loadError { sceneModel?.loadError = loadError }
+            if sceneModel?.saveError != nil { sceneModel?.saveError = nil }
         } catch {
             if loadError == nil {
                 saveError = L10n.fmt("Could not save stickies: %@", error.localizedDescription)
@@ -1625,10 +1613,7 @@ import TaskbarCore
             notes: document.notes,
             style: style,
             cardSize: cardSize,
-            cardBodyHeight: layout.cardBodyHeight,
-            columns: layout.columns,
-            addButtonOnNewRow: layout.addButtonOnNewRow,
-            needsVerticalScroll: layout.needsVerticalScroll,
+            layout: layout,
             isLockedOpen: locked,
             loadError: loadError,
             saveError: saveError
