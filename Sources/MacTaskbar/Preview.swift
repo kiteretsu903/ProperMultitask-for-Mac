@@ -36,7 +36,7 @@ enum PreviewAction: CaseIterable, Hashable {
     func pointerEvent(_ event: NSEvent.EventType?, at point: NSPoint) {
         let overPanel = panel?.isVisible == true && containsPoint(point)
         for card in cards {
-            card.setTrafficLightCapsuleHovered(overPanel && card.trafficLightCapsuleContains(screenPoint: point))
+            card.updatePointerHover(at:overPanel ? point : nil)
         }
         if event == .leftMouseDown {
             if let card = cards.first(where:{ $0.identity == fullSize.identity && $0.selectionContains(point) }) {
@@ -905,6 +905,7 @@ enum PreviewAction: CaseIterable, Hashable {
         _ = TaskbarGlassAppearance.isPreviewInstalled
         let p = existing ?? PreviewPanel(contentRect: finalFrame,styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
         p.title = L10n.tr("Window previews"); p.level = .popUpMenu; p.isOpaque = false; p.backgroundColor = .clear
+        p.acceptsMouseMovedEvents = true
         p.prefersActiveGlass = style.usesLiquidGlass
         p.appearance = style.appearance; p.animationBehavior = .none
         p.hasShadow = false; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces,.transient,.ignoresCycle]

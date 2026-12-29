@@ -62,11 +62,12 @@ struct PreviewCardGeometry: Equatable {
     @Published private(set) var windowState: TrackedWindow
     @Published private(set) var style: TaskbarStyle
     @Published private(set) var actionsPresented = false
+    @Published private(set) var quitHovered = false
     @Published private(set) var showsTrafficLightSymbols = false
     @Published var newWindowAvailable = false {
         didSet {
             guard newWindowAvailable != oldValue, active, pointerHovered else { return }
-            setTrafficLightCapsuleHovered(trafficLightCapsuleContains(screenPoint: NSEvent.mouseLocation))
+            updatePointerHover(at: NSEvent.mouseLocation)
         }
     }
     @Published private(set) var active = true
@@ -119,16 +120,29 @@ struct PreviewCardGeometry: Equatable {
         if list != nil { return screenRect(for:geometry.rowClose)?.contains(screenPoint) == true }
         return (leftActionsScreenRect?.contains(screenPoint) ?? false) || (quitActionScreenRect?.contains(screenPoint) ?? false)
     }
-    func trafficLightCapsuleContains(screenPoint: CGPoint) -> Bool {
-        guard active,
-              let capsule = leftActionsScreenRect,
-              let viewport = container?.viewportScreenRect,
-              viewport.contains(screenPoint) else { return false }
-        return capsule.contains(screenPoint) && PreviewCardGeometry.innerShape.path(in:capsule).cgPath.contains(screenPoint)
-    }
-    func screenFrameContains(screenPoint: CGPoint) -> Bool {
-        guard active, let frame = screenFrame, let viewport = container?.viewportScreenRect else { return false }
-        return frame.intersection(viewport).contains(screenPoint)
+    func updatePointerHover(at point: CGPoint?) {
+        guard let point, active, container?.viewportScreenRect?.contains(point) == true,
+              let frame = screenFrame, frame.contains(point) else {
+            if setCardHovered(false) { hoverChanged?(false) }
+            return
+        }
+        if setCardHovered(true) { hoverChanged?(true) }
+        var lights = false, quit = false
+        if list == nil {
+            let local = CGPoint(x:point.x-frame.minX,y:point.y-frame.minY)
+            if local.y > geometry.image.maxY {
+                let rect = quitAction
+                quit = rect.contains(local) && PreviewCardGeometry.innerShape.path(in:rect).cgPath.contains(local)
+            } else {
+                let rect = geometry.leftActions(showsNewWindow:newWindowAvailable)
+                lights = rect.contains(local) && PreviewCardGeometry.innerShape.path(in:rect).cgPath.contains(local)
+            }
+        }
+        if quitHovered != quit { quitHovered = quit }
+        if trafficLightCapsuleHovered != lights {
+            trafficLightCapsuleHovered = lights
+            updateTrafficLightSymbols()
+        }
     }
     var isVisibleInViewport: Bool {
         guard active, let frame = screenFrame, let viewport = container?.viewportScreenRect else { return false }
@@ -168,24 +182,18 @@ struct PreviewCardGeometry: Equatable {
     @discardableResult
     func setCardHovered(_ value: Bool) -> Bool {
         let next = active && value
-        let changed = pointerHovered != next
+        guard pointerHovered != next else { return false }
         pointerHovered = next
         if !next {
-            if trafficLightCapsuleHovered { trafficLightCapsuleHovered = false }
+            if quitHovered { quitHovered = false }
+            trafficLightCapsuleHovered = false
             if actionPressSuppressed { actionPressSuppressed = false }
         }
         updateActionsPresented()
         updateTrafficLightSymbols()
-        return changed
+        return true
     }
     func setActionsPresented(_ value: Bool) { _ = setCardHovered(value) }
-    func setTrafficLightCapsuleHovered(_ value: Bool) {
-        let next = active && value
-        if trafficLightCapsuleHovered != next {
-            trafficLightCapsuleHovered = next
-            updateTrafficLightSymbols()
-        }
-    }
     func suppressFullSizeAfterActionPress() {
         guard active, !actionPressSuppressed else { return }
         actionPressSuppressed = true
@@ -215,7 +223,8 @@ struct PreviewCardGeometry: Equatable {
     func retire() {
         if active { active = false }
         pointerHovered = false
-        if trafficLightCapsuleHovered { trafficLightCapsuleHovered = false }
+        if quitHovered { quitHovered = false }
+        trafficLightCapsuleHovered = false
         if actionPressSuppressed { actionPressSuppressed = false }
         focusedActions.removeAll()
         if showsTrafficLightSymbols { showsTrafficLightSymbols = false }
@@ -462,7 +471,6 @@ private struct TrafficLightGlyph: View {
     let size: CGSize
     @ObservedObject var card: PreviewCard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hovered = false
     @FocusState private var keyboardFocused: Bool
     @AccessibilityFocusState private var accessibilityFocused: Bool
 
@@ -472,15 +480,14 @@ private struct TrafficLightGlyph: View {
                 .font(Font(PreviewCard.quitFont))
                 .lineLimit(1).truncationMode(.middle)
                 .padding(.horizontal,8)
-                .foregroundStyle(hovered ? Color(nsColor:.systemRed) : Color.primary.opacity(0.78))
+                .foregroundStyle(card.quitHovered ? Color.white : Color.primary.opacity(0.78))
                 .frame(width:size.width,height:size.height)
-                .background(hovered ? Color(nsColor:.systemRed).opacity(card.style.dark ? 0.18 : 0.12) : Color.white.opacity(0.07),in:Capsule())
+                .background(card.quitHovered ? Color(nsColor:.systemRed) : Color.white.opacity(0.07),in:Capsule())
                 .contentShape(PreviewCardGeometry.innerShape)
                 .allowedDynamicRange(.standard)
-                .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:hovered)
+                .animation(reduceMotion || !card.quitHovered ? nil : .easeOut(duration:0.08),value:card.quitHovered)
         }
         .buttonStyle(PreviewActionStyle())
-        .onHover { hovered = $0 }
         .focused($keyboardFocused).accessibilityFocused($accessibilityFocused)
         .onChange(of:keyboardFocused || accessibilityFocused) { _,focused in card.setActionFocus(.quitApp,focused:focused) }
         .help(card.actionLabel(.quitApp))
@@ -687,11 +694,7 @@ private struct TrafficLightGlyph: View {
             .animation(reduceMotion ? nil : .easeOut(duration:0.13),value:card.actionsPresented)
             .animation(reduceMotion ? nil : .easeOut(duration:0.13),value:card.newWindowAvailable)
             .disabled(!card.active).allowsHitTesting(card.active).accessibilityHidden(!card.active)
-            .onHover { inside in
-                guard card.active else { return }
-                if card.setCardHovered(inside) { card.hoverChanged?(inside) }
-                if inside { card.setTrafficLightCapsuleHovered(card.trafficLightCapsuleContains(screenPoint:NSEvent.mouseLocation)) }
-            }
+            .onHover { _ in card.updatePointerHover(at:NSEvent.mouseLocation) }
     }
 }
 
@@ -978,12 +981,7 @@ private struct TrafficLightGlyph: View {
     }
     func reconcileHover() {
         let point = NSEvent.mouseLocation
-        let overViewport = viewportScreenRect?.contains(point) == true
-        for card in state.cards where card.active {
-            let hovered = overViewport && card.screenFrameContains(screenPoint: point)
-            if card.setCardHovered(hovered) { card.hoverChanged?(hovered) }
-            card.setTrafficLightCapsuleHovered(overViewport && card.trafficLightCapsuleContains(screenPoint: point))
-        }
+        for card in state.cards where card.active { card.updatePointerHover(at:point) }
     }
     private func reconcileHoverOnScroll() {
         reconcileHover()
