@@ -238,10 +238,11 @@ struct BarSample: View {
         let metrics = style.metrics
         let scale = style.size.scale
         let label = settings.showAppsLabel && !style.isVista
-        let launcher = style.launcherWidth(showLabel: label)
+        let appPanelEnabled = settings.appPanelEnabled
+        let launcher = appPanelEnabled ? style.launcherWidth(showLabel: label) : 0
         let count = settings.runningAppsShowCountBadge ? model.controller.cachedRunningAppsSnapshot.badgeCount : 0
         let runningWidth = TaskButton.utilityCapsuleWidth(count: count, showsCount: settings.runningAppsShowCountBadge, style: style)
-        let leading = launcher + metrics.spacing
+        let leading = (appPanelEnabled ? launcher + metrics.spacing : 0)
             + (settings.runningAppsEnabled ? runningWidth + metrics.spacing : 0)
             + (settings.stickiesEnabled ? metrics.controlHeight + metrics.spacing : 0)
         let available = (model.sampleScreenWidth ?? width) - metrics.horizontalInsets - leading
@@ -260,10 +261,12 @@ struct BarSample: View {
             + CGFloat(buttons.count - 1) * metrics.spacing + (layout.overflow.isEmpty ? 0 : 36 * scale + metrics.spacing)
         let fit = min(1, width / contentWidth)
         return HStack(alignment: .bottom, spacing: metrics.spacing) {
-            BarButtonSample(style: style, button: .shelf,
-                            title: label ? L10n.tr("Apps") : "", width: launcher, selected: false)
-                .frame(width: launcher, height: style.launcherHeight)
-                .padding(.bottom, style.isVista ? 0 : metrics.controlY)
+            if appPanelEnabled {
+                BarButtonSample(style: style, button: .shelf,
+                                title: label ? L10n.tr("Apps") : "", width: launcher, selected: false)
+                    .frame(width: launcher, height: style.launcherHeight)
+                    .padding(.bottom, style.isVista ? 0 : metrics.controlY)
+            }
             if settings.runningAppsEnabled {
                 BarButtonSample(style: style, button: .running(count), title: "", width: runningWidth, selected: false)
                     .padding(.bottom, metrics.controlY)

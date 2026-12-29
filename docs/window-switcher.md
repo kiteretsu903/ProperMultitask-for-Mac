@@ -52,7 +52,7 @@ During the show delay, prioritize missing previews for the opening viewport, sta
 
 ## Window Switcher settings
 
-Under Features, give Window Switcher its own page with the takeover switch, a live size illustration, scope filters and expandable keyboard help. Keep takeover off by default for new installations. Include all desktops, minimized windows and hidden applications by default. The show delay slider spans 0 to 400 ms and resets to 180 ms. Zero means immediate display. The preview size slider spans 140 to 300 pt, with a default mark and reset at 170 pt. It does not resize taskbar hover previews. Resetting keyboard shortcuts must preserve switcher preferences.
+Under Modules, give Window Switcher its own page with a live size illustration, scope filters and expandable keyboard help. Window Switcher is an independent default-on module (the single source of truth for replacing Command-Tab) and works alone without taskbars via shared window inventory, activation and snapshots. Include all desktops, minimized windows and hidden applications by default. The show delay slider spans 0 to 400 ms and resets to 180 ms. Zero means immediate display. The preview size slider spans 140 to 300 pt, with a default mark and reset at 170 pt. It does not resize taskbar hover previews. Resetting keyboard shortcuts must preserve switcher preferences.
 
 ## Earlier floating selection checklist (C)
 

@@ -42,7 +42,7 @@ enum ShelfReveal {
 
 }
 
-/// Centered scale + opacity response for App Panel Only Mode.
+/// Centered scale + opacity response when App Panel presents without a taskbar anchor.
 /// Uses the same centered geometry space as ShelfGestureOverpull without Genie,
 /// taskbar-anchored Scale, or Soft Focus blur.
 final class ShelfCenteredRevealMotion {

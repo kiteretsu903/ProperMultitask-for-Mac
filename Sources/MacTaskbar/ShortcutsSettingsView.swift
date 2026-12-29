@@ -52,10 +52,9 @@ import TaskbarCore
 
     var body: some View {
         Group {
-            appPanelSection
-            runningAppsSection
-            stickiesSection
             taskbarSection
+            appPanelSection
+            windowSwitcherSection
             applicationSection
             resetSection
             builtInSection
@@ -66,35 +65,55 @@ import TaskbarCore
     }
 
     private var appPanelSection: some View {
-        Section {
-            Picker(L10n.tr("Toggle App Panel"), selection: appPanelModeBinding) {
-                ForEach(AppPanelShortcutMode.allCases, id: \.self) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .accessibilityIdentifier("shortcut-app-panel-mode")
-
-            if shortcutSettings.appPanelMode == .custom {
-                HStack {
-                    Text(L10n.tr("Shortcut"))
-                    Spacer()
-                    ShortcutRecorder(
-                        value: shortcutSettings.bindings[.toggleAppPanel],
-                        label: L10n.tr("Toggle App Panel"),
-                        identifier: "shortcut-recorder-toggleAppPanel",
-                        autoStartToken: appPanelAutoStartToken,
-                        onChange: { handleChange($0, for: .toggleAppPanel) },
-                        onRecordingChanged: { model.controller.recordShortcut($0) }
-                    )
-                    .frame(width: 176, height: 26)
+        let enabled = settings.appPanelEnabled
+        return Section {
+            if !enabled {
+                HStack(spacing: 8) {
+                    Text(L10n.tr("App Panel is turned off."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button(L10n.tr("Enable App Panel")) {
+                        settings.appPanelEnabled = true
+                        model.refresh()
+                    }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("shortcut-enable-app-panel")
                 }
             }
 
-            if case .singleOverSingle(let target, _, _) = pendingConflict, target == .toggleAppPanel {
-                conflictView(for: pendingConflict!)
-            } else if case .singleOverSlots(let target, _, _) = pendingConflict, target == .toggleAppPanel {
-                conflictView(for: pendingConflict!)
+            Group {
+                Picker(L10n.tr("Toggle App Panel"), selection: appPanelModeBinding) {
+                    ForEach(AppPanelShortcutMode.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .accessibilityIdentifier("shortcut-app-panel-mode")
+
+                if shortcutSettings.appPanelMode == .custom {
+                    HStack {
+                        Text(L10n.tr("Shortcut"))
+                        Spacer()
+                        ShortcutRecorder(
+                            value: shortcutSettings.bindings[.toggleAppPanel],
+                            label: L10n.tr("Toggle App Panel"),
+                            identifier: "shortcut-recorder-toggleAppPanel",
+                            autoStartToken: appPanelAutoStartToken,
+                            onChange: { handleChange($0, for: .toggleAppPanel) },
+                            onRecordingChanged: { model.controller.recordShortcut($0) }
+                        )
+                        .frame(width: 176, height: 26)
+                    }
+                }
+
+                if case .singleOverSingle(let target, _, _) = pendingConflict, target == .toggleAppPanel {
+                    conflictView(for: pendingConflict!)
+                } else if case .singleOverSlots(let target, _, _) = pendingConflict, target == .toggleAppPanel {
+                    conflictView(for: pendingConflict!)
+                }
             }
+            .disabled(!enabled)
 
             appPanelStateNotice
         } header: {
@@ -126,130 +145,165 @@ import TaskbarCore
                 retryButton.accessibilityIdentifier("shortcut-retry-button")
             }
         }
-        if case .awaitingPermission(let message) = state {
-            HStack(spacing: 8) {
-                warning(message).accessibilityIdentifier("shortcut-app-panel-status")
-                Spacer(minLength: 8)
-                Button(L10n.fmt("Open %@ Settings", WindowControlPermission.name)) { model.controller.permissionGuide.begin(.windows) }
-                    .controlSize(.small)
-                    .accessibilityIdentifier("shortcut-open-ax")
-            }
-        } else if case .failed(let message) = state {
-            HStack(spacing: 8) {
-                warning(message).accessibilityIdentifier("shortcut-app-panel-status")
-                Spacer(minLength: 8)
-                retryButton.accessibilityIdentifier("shortcut-retry-button")
-            }
-        }
-    }
-
-    private var runningAppsSection: some View {
-        Section {
-            if settings.appPanelOnlyMode {
-                Text(L10n.tr("Unavailable in App Panel only mode."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if !settings.runningAppsEnabled {
+        if settings.appPanelEnabled {
+            if case .awaitingPermission(let message) = state {
                 HStack(spacing: 8) {
-                    Text(L10n.tr("Running Apps is turned off."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    warning(message).accessibilityIdentifier("shortcut-app-panel-status")
                     Spacer(minLength: 8)
-                    Button(L10n.tr("Enable Running Apps")) {
-                        settings.runningAppsEnabled = true
-                        model.refresh()
-                    }
-                    .controlSize(.small)
-                    .accessibilityIdentifier("shortcut-enable-running-apps")
+                    Button(L10n.fmt("Open %@ Settings", WindowControlPermission.name)) { model.controller.permissionGuide.begin(.windows) }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("shortcut-open-ax")
+                }
+            } else if case .failed(let message) = state {
+                HStack(spacing: 8) {
+                    warning(message).accessibilityIdentifier("shortcut-app-panel-status")
+                    Spacer(minLength: 8)
+                    retryButton.accessibilityIdentifier("shortcut-retry-button")
                 }
             }
-
-            shortcutRow(for: .toggleRunningApps)
-                .disabled(settings.appPanelOnlyMode || !settings.runningAppsEnabled)
-        } header: {
-            Text(L10n.tr("Running Apps")).font(.headline)
         }
-        .disabled(settings.appPanelOnlyMode)
-    }
-
-    private var stickiesSection: some View {
-        Section {
-            if settings.appPanelOnlyMode {
-                Text(L10n.tr("Unavailable in App Panel only mode."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if !settings.stickiesEnabled {
-                HStack(spacing: 8) {
-                    Text(L10n.tr("Stickies is turned off."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 8)
-                    Button(L10n.tr("Enable Stickies")) {
-                        settings.stickiesEnabled = true
-                        model.refresh()
-                    }
-                    .controlSize(.small)
-                    .accessibilityIdentifier("shortcut-enable-stickies")
-                }
-            }
-
-            ForEach(ShortcutAction.stickiesActions) { action in
-                shortcutRow(for: action)
-                    .disabled(settings.appPanelOnlyMode || !settings.stickiesEnabled)
-            }
-        } header: {
-            Text(L10n.tr("Stickies")).font(.headline)
-        }
-        .disabled(settings.appPanelOnlyMode)
     }
 
     private var taskbarSection: some View {
-        Section {
-            if settings.appPanelOnlyMode {
-                Text(L10n.tr("Unavailable in App Panel only mode."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Picker(L10n.tr("Switch to items 1–9"), selection: taskbarSlotModifierBinding) {
-                ForEach(TaskbarSlotModifier.allCases, id: \.self) { modifier in
-                    Text(modifier.pickerTitle).tag(modifier)
-                }
-            }
-            .accessibilityIdentifier("shortcut-taskbar-slots-modifier")
-
-            if shortcutSettings.taskbarSlotModifier != .off {
-                Text(L10n.tr("Hold the modifier key to preview 1–9 badges on the taskbar."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if case .slotsOverSingle = pendingConflict {
-                conflictView(for: pendingConflict!)
-            }
-
-            if case .failed(let message) = manager.taskbarSlotsState {
+        let enabled = settings.taskbarEnabled
+        return Section {
+            if !enabled {
                 HStack(spacing: 8) {
-                    warning(message)
-                        .accessibilityIdentifier("shortcut-slots-status")
+                    Text(L10n.tr("Taskbar is turned off."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
-                    retryButton
+                    Button(L10n.tr("Enable Taskbar")) {
+                        settings.taskbarEnabled = true
+                        model.refresh()
+                    }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("shortcut-enable-taskbar")
                 }
             }
 
-            ForEach(ShortcutAction.taskbarActions) { action in
-                shortcutRow(for: action)
+            Group {
+                Picker(L10n.tr("Switch to items 1–9"), selection: taskbarSlotModifierBinding) {
+                    ForEach(TaskbarSlotModifier.allCases, id: \.self) { modifier in
+                        Text(modifier.pickerTitle).tag(modifier)
+                    }
+                }
+                .accessibilityIdentifier("shortcut-taskbar-slots-modifier")
+
+                if shortcutSettings.taskbarSlotModifier != .off {
+                    Text(L10n.tr("Hold the modifier key to preview 1–9 badges on the taskbar."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if case .slotsOverSingle = pendingConflict {
+                    conflictView(for: pendingConflict!)
+                }
+
+                if enabled, case .failed(let message) = manager.taskbarSlotsState {
+                    HStack(spacing: 8) {
+                        warning(message)
+                            .accessibilityIdentifier("shortcut-slots-status")
+                        Spacer(minLength: 8)
+                        retryButton
+                    }
+                }
+
+                ForEach(ShortcutAction.taskbarActions) { action in
+                    shortcutRow(for: action)
+                }
+
+                Divider()
+
+                if enabled && !settings.runningAppsEnabled {
+                    HStack(spacing: 8) {
+                        Text(L10n.tr("Running Apps is turned off."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button(L10n.tr("Enable Running Apps")) {
+                            settings.runningAppsEnabled = true
+                            model.refresh()
+                        }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("shortcut-enable-running-apps")
+                    }
+                }
+
+                shortcutRow(for: .toggleRunningApps)
+                    .disabled(!enabled || !settings.runningAppsEnabled)
+
+                Divider()
+
+                if enabled && !settings.stickiesEnabled {
+                    HStack(spacing: 8) {
+                        Text(L10n.tr("Stickies is turned off."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button(L10n.tr("Enable Stickies")) {
+                            settings.stickiesEnabled = true
+                            model.refresh()
+                        }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("shortcut-enable-stickies")
+                    }
+                }
+
+                ForEach(ShortcutAction.stickiesActions) { action in
+                    shortcutRow(for: action)
+                        .disabled(!enabled || !settings.stickiesEnabled)
+                }
             }
+            .disabled(!enabled)
         } header: {
             Text(L10n.tr("Taskbar")).font(.headline)
         }
-        .disabled(settings.appPanelOnlyMode)
+    }
+
+    private var windowSwitcherSection: some View {
+        let enabled = settings.windowSwitcherEnabled
+        return Section {
+            if !enabled {
+                HStack(spacing: 8) {
+                    Text(L10n.tr("Window Switcher is turned off."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button(L10n.tr("Enable Window Switcher")) {
+                        settings.windowSwitcherEnabled = true
+                        model.refresh()
+                    }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("shortcut-enable-window-switcher")
+                }
+            }
+
+            HStack {
+                Text(L10n.tr("Switch windows"))
+                Spacer()
+                Text(enabled ? "⌘Tab / ⇧⌘Tab" : L10n.tr("Off"))
+                    .foregroundStyle(.secondary)
+            }
+            .disabled(!enabled)
+
+            if enabled && model.controller.windowSwitcher.failed {
+                warning(L10n.tr("Could not capture ⌘Tab. Check Accessibility access."))
+            }
+
+            Button(L10n.tr("Configure in Window Switcher…")) {
+                model.owner?.navigation.select(.switcher)
+            }
+            .controlSize(.small)
+            .accessibilityIdentifier("shortcut-open-switcher-tab")
+        } header: {
+            Text(L10n.tr("Window Switcher")).font(.headline)
+        }
     }
 
     private var applicationSection: some View {
@@ -281,14 +335,17 @@ import TaskbarCore
         Section {
             SettingsDisclosure(title: L10n.tr("Built-in shortcuts"), symbol: "keyboard") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(L10n.tr("App Panel (when open)"))
-                        .font(.subheadline.weight(.medium))
-                    builtInRow(L10n.tr("Close panel"), "⎋")
-                    builtInRow(L10n.tr("Search apps"), "⌘F")
-                    builtInRow(L10n.tr("Navigate grid"), "← ↑ ↓ →")
-                    builtInRow(L10n.tr("Switch pages"), L10n.tr("⌘← / ⌘→ or ⇞ / ⇟"))
-                    builtInRow(L10n.tr("Launch selected app"), L10n.tr("↩ or Space"))
-                    builtInRow(L10n.tr("Move focus"), "⇥")
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(L10n.tr("App Panel (when open)"))
+                            .font(.subheadline.weight(.medium))
+                        builtInRow(L10n.tr("Close panel"), "⎋")
+                        builtInRow(L10n.tr("Search apps"), "⌘F")
+                        builtInRow(L10n.tr("Navigate grid"), "← ↑ ↓ →")
+                        builtInRow(L10n.tr("Switch pages"), L10n.tr("⌘← / ⌘→ or ⇞ / ⇟"))
+                        builtInRow(L10n.tr("Launch selected app"), L10n.tr("↩ or Space"))
+                        builtInRow(L10n.tr("Move focus"), "⇥")
+                    }
+                    .opacity(settings.appPanelEnabled ? 1 : 0.5)
 
                     Divider().padding(.vertical, 2)
 
@@ -302,7 +359,7 @@ import TaskbarCore
                         builtInRow(L10n.tr("Font size"), "⌘+ / ⌘− / ⌘0")
                         builtInRow(L10n.tr("Dock floating sticky / Exit"), "⌘W / ⎋")
                     }
-                    .opacity(settings.appPanelOnlyMode ? 0.5 : 1)
+                    .opacity(settings.taskbarEnabled && settings.stickiesEnabled ? 1 : 0.5)
                 }
             }
         }
@@ -495,49 +552,61 @@ import TaskbarCore
     var body: some View {
         let settings = model.settings
         let shortcuts = model.binding(\Settings.shortcutSettings)
-        Section {
-            Toggle(L10n.tr("Replace system ⌘Tab"), isOn: shortcuts.replaceCommandTab)
-                .accessibilityIdentifier("switcher-enabled")
-                .disabled(settings.appPanelOnlyMode)
-            if settings.appPanelOnlyMode {
-                Text(L10n.tr("Unavailable in App Panel only mode.")).font(.caption).foregroundStyle(.secondary)
-            } else if model.controller.windowSwitcher.failed {
-                Text(L10n.tr("Could not capture ⌘Tab. Check Accessibility access."))
-                    .font(.caption).foregroundStyle(.orange)
-            }
-            slider(L10n.tr("Show delay"),key:\Settings.switcherShowDelay,
-                   range:Settings.switcherDelayRange,initial:Settings.defaultSwitcherDelay,unit:"ms",
-                   reset:L10n.tr("Reset show delay"),id:"switcher-show-delay",resetID:"switcher-delay-reset")
-            Text(L10n.tr("Press Tab again to show the switcher immediately."))
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        Section {
-            slider(L10n.tr("Preview height"),key:\Settings.switcherPreviewHeight,
-                   range:Settings.switcherHeightRange,initial:Settings.defaultSwitcherHeight,unit:"pt",
-                   reset:L10n.tr("Reset preview height"),id:"switcher-preview-height",resetID:"switcher-height-reset")
-            SwitcherSizeSample(height: settings.switcherPreviewHeight, style: settings.style)
-        } header: {
-            Text(L10n.tr("Appearance")).font(.headline)
-        }
-        Section {
-            Toggle(L10n.tr("Show windows from current desktop only"), isOn: shortcuts.switcherCurrentDesktop)
-            Toggle(L10n.tr("Include minimized windows"), isOn: shortcuts.switcherMinimized)
-            Toggle(L10n.tr("Include hidden apps"), isOn: shortcuts.switcherHidden)
-        } header: {
-            Text(L10n.tr("Windows to show")).font(.headline)
-        }
-        Section {
-            SettingsDisclosure(title: L10n.tr("Keyboard shortcuts"), symbol: "keyboard") {
-                VStack(alignment: .leading, spacing: 10) {
-                    builtInRow(L10n.tr("Switch windows"), "⌘Tab / ⇧⌘Tab")
-                    builtInRow(L10n.tr("Switch app groups"), "⌥⌘← / ⌥⌘→")
-                    builtInRow(L10n.tr("Cycle within group"), "⌘`")
-                    builtInRow(L10n.tr("Navigate grid"), "← ↑ ↓ →")
-                    builtInRow(L10n.tr("Close window"), "⌘W")
-                    builtInRow(L10n.tr("Quit app"), "⌘Q")
-                    builtInRow(L10n.tr("Close panel"), "⎋")
+        Group {
+            if !settings.windowSwitcherEnabled {
+                ModuleDisabledBanner(
+                    title: L10n.tr("Window Switcher is turned off."),
+                    detail: L10n.tr("Your existing settings are preserved and restored when you turn Window Switcher back on."),
+                    actionTitle: L10n.tr("Enable Window Switcher"),
+                    id: "enable-window-switcher-module"
+                ) {
+                    settings.windowSwitcherEnabled = true
+                    model.refresh()
                 }
             }
+
+            Group {
+                Section {
+                    if settings.windowSwitcherEnabled && model.controller.windowSwitcher.failed {
+                        Text(L10n.tr("Could not capture ⌘Tab. Check Accessibility access."))
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                    slider(L10n.tr("Show delay"),key:\Settings.switcherShowDelay,
+                           range:Settings.switcherDelayRange,initial:Settings.defaultSwitcherDelay,unit:"ms",
+                           reset:L10n.tr("Reset show delay"),id:"switcher-show-delay",resetID:"switcher-delay-reset")
+                    Text(L10n.tr("Press Tab again to show the switcher immediately."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section {
+                    slider(L10n.tr("Preview height"),key:\Settings.switcherPreviewHeight,
+                           range:Settings.switcherHeightRange,initial:Settings.defaultSwitcherHeight,unit:"pt",
+                           reset:L10n.tr("Reset preview height"),id:"switcher-preview-height",resetID:"switcher-height-reset")
+                    SwitcherSizeSample(height: settings.switcherPreviewHeight, style: settings.style)
+                } header: {
+                    Text(L10n.tr("Appearance")).font(.headline)
+                }
+                Section {
+                    Toggle(L10n.tr("Show windows from current desktop only"), isOn: shortcuts.switcherCurrentDesktop)
+                    Toggle(L10n.tr("Include minimized windows"), isOn: shortcuts.switcherMinimized)
+                    Toggle(L10n.tr("Include hidden apps"), isOn: shortcuts.switcherHidden)
+                } header: {
+                    Text(L10n.tr("Windows to show")).font(.headline)
+                }
+                Section {
+                    SettingsDisclosure(title: L10n.tr("Keyboard shortcuts"), symbol: "keyboard") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            builtInRow(L10n.tr("Switch windows"), "⌘Tab / ⇧⌘Tab")
+                            builtInRow(L10n.tr("Switch app groups"), "⌥⌘← / ⌥⌘→")
+                            builtInRow(L10n.tr("Cycle within group"), "⌘`")
+                            builtInRow(L10n.tr("Navigate grid"), "← ↑ ↓ →")
+                            builtInRow(L10n.tr("Close window"), "⌘W")
+                            builtInRow(L10n.tr("Quit app"), "⌘Q")
+                            builtInRow(L10n.tr("Close panel"), "⎋")
+                        }
+                    }
+                }
+            }
+            .disabled(!settings.windowSwitcherEnabled)
         }
     }
 }

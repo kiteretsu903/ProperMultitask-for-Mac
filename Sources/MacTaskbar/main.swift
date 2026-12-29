@@ -29,8 +29,7 @@ catch { print("ProperTaskbar could not take ownership of this state directory: \
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller = TaskbarController(stateDirectory: directory, writeStatusFile: launchOptions.writeStatusFile)
         let launchedAtLogin = LaunchOrigin.isLoginEvent(NSAppleEventManager.shared().currentAppleEvent)
-        if !launchedAtLogin && !controller.settings.appPanelOnlyMode &&
-            !controller.settings.onboardingComplete {
+        if !launchedAtLogin && !controller.settings.onboardingComplete {
             controller.onboarding = Onboarding(delegate: self)
             controller.onboarding?.show()
         } else {
@@ -46,8 +45,12 @@ catch { print("ProperTaskbar could not take ownership of this state directory: \
         controller.onStatusMenuChange = syncStatusBar
         syncStatusBar()
         controller.start(launchedAtLogin: launchedAtLogin)
-        if !launchedAtLogin && controller.settings.appPanelOnlyMode {
-            controller.openShelfForManualLaunch()
+        if !launchedAtLogin {
+            if !controller.settings.taskbarEnabled && controller.settings.appPanelEnabled {
+                controller.openShelfForManualLaunch()
+            } else if !controller.settings.taskbarEnabled && !controller.settings.appPanelEnabled {
+                controller.showSettings()
+            }
         }
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -64,7 +67,7 @@ catch { print("ProperTaskbar could not take ownership of this state directory: \
             catch {
                 _ = await AppDialogController.run(AppDialog(title: L10n.tr("App Panel arrangement could not be saved"), message: error.localizedDescription,
                     actions: [.init(id: 0, title: L10n.tr("Keep App Open"))]))
-                terminating = false; controller.shelf.start()
+                terminating = false; if controller.settings.appPanelEnabled { controller.shelf.start() }
                 controller.resumeOpeningInputs()
                 NSApp.reply(toApplicationShouldTerminate: false); return
             }
@@ -73,7 +76,7 @@ catch { print("ProperTaskbar could not take ownership of this state directory: \
                     message: stickiesError,
                     actions: [.init(id: 0, title: L10n.tr("Keep App Open")), .init(id: 1, title: L10n.tr("Quit Without Saving"), destructive: true)]))
                 if choice != .action(1) {
-                    terminating = false; controller.shelf.start()
+                    terminating = false; if controller.settings.appPanelEnabled { controller.shelf.start() }
                     controller.resumeOpeningInputs()
                     NSApp.reply(toApplicationShouldTerminate: false); return
                 }

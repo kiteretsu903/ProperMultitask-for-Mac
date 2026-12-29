@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import Foundation
+import SwiftUI
 import TaskbarCore
 import XCTest
 @testable import MacTaskbar
@@ -26,11 +27,25 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         let settings = Settings(suite: suite)
         XCTAssertEqual(settings.theme, "black")
         XCTAssertEqual(settings.shelfAppearance, .dark)
-        XCTAssertTrue(settings.shortcutSettings.replaceCommandTab)
+        XCTAssertTrue(settings.taskbarEnabled)
+        XCTAssertTrue(settings.appPanelEnabled)
+        XCTAssertTrue(settings.windowSwitcherEnabled)
+        XCTAssertTrue(settings.windowGesturesEnabled)
+        XCTAssertTrue(settings.windowGestureSettings.enabled)
         XCTAssertFalse(settings.onboardingComplete)
         settings.theme = "system"
         settings.shelfAppearance = .system
-        settings.shortcutSettings.replaceCommandTab = false
+        var customGestures = settings.windowGestureSettings
+        customGestures.fingers = 3
+        customGestures.up = .center
+        settings.windowGestureSettings = customGestures
+        settings.taskbarEnabled = false
+        settings.appPanelEnabled = false
+        settings.windowSwitcherEnabled = false
+        settings.windowGesturesEnabled = false
+        XCTAssertFalse(settings.windowGestureSettings.enabled)
+        XCTAssertEqual(settings.windowGestureSettings.fingers, 3)
+        XCTAssertEqual(settings.windowGestureSettings.up, .center)
         settings.resumePermissions = true
         settings.requestedPreviews = true
         let resumed = Settings(suite: suite)
@@ -43,7 +58,15 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         let reopened = Settings(suite: suite)
         XCTAssertEqual(reopened.theme, "system")
         XCTAssertEqual(reopened.shelfAppearance, .system)
-        XCTAssertFalse(reopened.shortcutSettings.replaceCommandTab)
+        XCTAssertFalse(reopened.taskbarEnabled)
+        XCTAssertFalse(reopened.appPanelEnabled)
+        XCTAssertFalse(reopened.windowSwitcherEnabled)
+        XCTAssertFalse(reopened.windowGesturesEnabled)
+        XCTAssertFalse(reopened.windowGestureSettings.enabled)
+        reopened.windowGesturesEnabled = true
+        XCTAssertTrue(reopened.windowGestureSettings.enabled)
+        XCTAssertEqual(reopened.windowGestureSettings.fingers, 3)
+        XCTAssertEqual(reopened.windowGestureSettings.up, .center)
         XCTAssertTrue(reopened.onboardingComplete)
         XCTAssertFalse(reopened.resumePermissions)
         XCTAssertTrue(reopened.requestedPreviews)
@@ -164,12 +187,12 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         XCTAssertTrue(triggers.isEmpty)
     }
 
-    func testAppPanelOnlyShortcutFilteringRestorationAndControllerReconciliation() async throws {
+    func testIndependentModuleShortcutFilteringCombinationsAndReconciliation() async throws {
         _ = NSApplication.shared
-        let dir = tempDir("aponly-rt-")
+        let dir = tempDir("modules-rt-")
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        // 1. GlobalShortcutManager filters taskbar/stickies/slots, cancels overlay, and restores on disable.
+        // 1. GlobalShortcutManager filters Taskbar and App Panel independently, releases F4 lease, and keeps Open Settings.
         let fixture = StubHotKeyControl(enabled: true)
         var axGranted = true
         let manager = GlobalShortcutManager(
@@ -189,15 +212,17 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         sc.assign(KeyCombo(keyCode: 1, modifiers: KeyCombo.optionBit, keyName: "S"), to: .toggleStickies)
         sc.setTaskbarSlotModifier(.option)
 
-        manager.configure(settings: sc, stickiesEnabled: true, appPanelOnly: false)
-        XCTAssertTrue(manager.hasRegistrationFailure)
+        manager.configure(settings: sc, taskbarEnabled: true, appPanelEnabled: true, stickiesEnabled: true)
+        XCTAssertTrue(manager.hasRegistrationFailure && !fixture.state.enabled)
         manager.handleSlotHoldInput(type: .flagsChanged, modifierFlags: .option)
         try await Task.sleep(for: .milliseconds(240))
         XCTAssertTrue(manager.slotOverlayVisible)
 
+        // Taskbar OFF, App Panel ON: cancels slot overlay, unregisters taskbar/stickies, keeps App Panel + Open Settings.
         axGranted = false
-        manager.configure(settings: sc, stickiesEnabled: false, appPanelOnly: true)
-        XCTAssertTrue(manager.requestedAppPanelOnly && !manager.slotOverlayVisible && !manager.hasRegistrationFailure)
+        manager.configure(settings: sc, taskbarEnabled: false, appPanelEnabled: true, stickiesEnabled: false)
+        XCTAssertTrue(!manager.requestedTaskbarEnabled && manager.requestedAppPanelEnabled)
+        XCTAssertFalse(manager.slotOverlayVisible || manager.hasRegistrationFailure)
         XCTAssertEqual(overlayEvents, [true, false])
         XCTAssertTrue(manager.state(for: .toggleAppPanel).isRegistered && manager.state(for: .openSettings).isRegistered)
         XCTAssertEqual(manager.state(for: .toggleAutoHideTaskbar), .off)
@@ -205,13 +230,29 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         XCTAssertEqual(manager.taskbarSlotsState, .off)
         XCTAssertTrue(manager.registeredSlotNumbers.isEmpty)
 
+        // Taskbar OFF, App Panel OFF: unregisters App Panel, restores F4 Launchpad hotkey, keeps Open Settings.
+        manager.configure(settings: sc, taskbarEnabled: false, appPanelEnabled: false, stickiesEnabled: false)
+        XCTAssertTrue(fixture.state.enabled)
+        XCTAssertEqual(manager.state(for: .toggleAppPanel), .off)
+        XCTAssertTrue(manager.state(for: .openSettings).isRegistered)
+        XCTAssertFalse(manager.awaitingPermission)
+
+        // Double-tap Right Command stays off and does not await permission when App Panel is disabled.
+        var doubleTap = sc
+        doubleTap.appPanelMode = .doubleTapRightCommand
+        manager.configure(settings: doubleTap, taskbarEnabled: false, appPanelEnabled: false, stickiesEnabled: false)
+        XCTAssertEqual(manager.state(for: .toggleAppPanel), .off)
+        XCTAssertFalse(manager.awaitingPermission)
+
+        // Re-enabling Taskbar + App Panel restores preserved bindings.
         axGranted = true
-        manager.configure(settings: sc, stickiesEnabled: true, appPanelOnly: false)
+        manager.configure(settings: sc, taskbarEnabled: true, appPanelEnabled: true, stickiesEnabled: true)
+        XCTAssertTrue(manager.state(for: .toggleAppPanel).isRegistered && !fixture.state.enabled)
         XCTAssertTrue(manager.state(for: .toggleAutoHideTaskbar).isRegistered && manager.state(for: .toggleStickies).isRegistered)
         XCTAssertEqual(manager.registeredSlotNumbers, Set([1, 2, 4, 5, 6, 7, 8, 9]))
 
-        // 2. TaskbarController hot-toggle off -> on -> off reconciles panels, timers, menu, exclusions, and AX requirement.
-        let suite = "app.mactaskbar.test.aponly.\(UUID().uuidString)"
+        // 2. TaskbarController across all 16 module combinations, live toggling, shared inventory/snapshots, and UI release.
+        let suite = "app.mactaskbar.test.modules.\(UUID().uuidString)"
         let ctrlDir = tempDir("ctrl-rt-")
         let ctrlShortcut = GlobalShortcutManager(directory: ctrlDir, allowSystemOverride: false,
                                                  control: StubHotKeyControl(enabled: false), permission: { true },
@@ -220,6 +261,7 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         let controller = TaskbarController(
             stateDirectory: ctrlDir, settingsSuite: suite,
             readActiveSpaces: { Dictionary(uniqueKeysWithValues: DisplayState.read().map { ($0.uuid, ActiveSpace(id: spaceID, kind: .desktop)) }) },
+            snapshotService: SnapshotService(permission: { false }),
             globalShortcutService: ctrlShortcut
         )
         defer {
@@ -227,29 +269,173 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
             controller.stopOpeningInputs(); controller.stopInventoryRefresh(); controller.workArea.stop()
             controller.panels.values.forEach { $0.stopPresentation() }; controller.panels.removeAll()
             controller.desktopPanelCache.removeAll()
+            controller.settingsWindow?.window.orderOut(nil)
             controller.settings.defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: ctrlDir)
         }
         controller.service.onlyPID = -1
         controller.settings.shelfGestureEnabled = false
-        var wg = controller.settings.windowGestureSettings; wg.enabled = false; controller.settings.windowGestureSettings = wg
+        var wg = controller.settings.windowGestureSettings
+        wg.fingers = 3
+        wg.up = .center
+        controller.settings.windowGestureSettings = wg
         controller.settings.shelfNotificationBadges = false
         controller.settings.shortcutSettings = sc
         controller.settings.unifyExclusions = true
         controller.settings.pinnedTaskbarApps = ["com.example.kept", "com.example.hidden"]
         controller.start(launchedAtLogin: true)
+
+        let model = SettingsPanelModel(settings: controller.settings, controller: controller)
+        XCTAssertEqual(SettingsSidebarSection.allCases.map(\.pages), [
+            [.general],
+            [.taskbar, .launchpad, .switcher, .gestures],
+            [.windows, .previews, .runningApps, .stickies],
+            [.shortcuts, .exclusions, .advanced],
+        ])
+        XCTAssertNil(SettingsSidebarSection.general.title)
         XCTAssertTrue(controller.accessibilityRequired && controller.timer != nil)
 
-        controller.settings.appPanelOnlyMode = true
-        XCTAssertTrue(controller.panels.isEmpty && controller.timer == nil && controller.shelf.centeredPresentation)
-        XCTAssertFalse(controller.shelf.allowTaskbarPinning || controller.accessibilityRequired)
-        XCTAssertEqual(controller.statusMenu().items.first?.title, L10n.tr("Open App Panel"))
-        XCTAssertFalse(controller.statusMenu().items.map(\.title).contains(L10n.tr("Taskbar Style")))
+        let sampleWin = TrackedWindow(
+            identity: .init(pid: 42, launched: 1, windowID: 501),
+            appName: "Fixture", bundleID: "com.example.fixture", title: "Doc",
+            frame: CGRect(x: 80, y: 80, width: 500, height: 320), spaces: [spaceID],
+            minimized: false, appHidden: false, focused: true
+        )
+        let sampleScan = WindowScan(
+            windows: [sampleWin], successfulPIDs: [42], runningPIDs: [42],
+            activeSpaces: [:], confirmedClosed: [], serverWindowIDs: [501],
+            fullscreenSurfaces: [], frontPID: 42, presentingPID: 42
+        )
+
+        // Verify all 16 combinations of (taskbar, appPanel, windowSwitcher, windowGestures).
+        for mask in 0..<16 {
+            let t = (mask & 1) != 0
+            let a = (mask & 2) != 0
+            let s = (mask & 4) != 0
+            let g = (mask & 8) != 0
+            controller.settings.taskbarEnabled = t
+            controller.settings.appPanelEnabled = a
+            controller.settings.windowSwitcherEnabled = s
+            controller.settings.windowGesturesEnabled = g
+            model.refresh()
+
+            let sharedInventory = t || s
+            XCTAssertEqual(controller.sharedWindowInventoryActive, sharedInventory, "mask=\(mask)")
+            XCTAssertEqual(controller.panels.isEmpty, !t, "mask=\(mask)")
+            XCTAssertEqual(controller.timer != nil, sharedInventory, "mask=\(mask)")
+            XCTAssertEqual(controller.shelf.centeredPresentation, !t, "mask=\(mask)")
+            XCTAssertEqual(controller.shelf.allowTaskbarPinning, t, "mask=\(mask)")
+            if !a {
+                XCTAssertNil(controller.shelf.panel, "App Panel UI must be released when disabled (mask=\(mask))")
+                XCTAssertNotEqual(controller.shelf.intent.lifecycle, .running, "mask=\(mask)")
+            }
+            if t {
+                for bar in controller.panels.values {
+                    XCTAssertEqual(bar.shelfButton.isHidden, !a, "mask=\(mask)")
+                }
+            }
+            XCTAssertEqual(controller.settings.windowGestureSettings.enabled, g, "mask=\(mask)")
+            XCTAssertEqual(controller.settings.windowGestureSettings.fingers, 3, "mask=\(mask)")
+            XCTAssertEqual(controller.settings.windowGestureSettings.up, .center, "mask=\(mask)")
+            if !g {
+                XCTAssertFalse(controller.windowGesture.registered, "mask=\(mask)")
+                XCTAssertEqual(controller.windowGesture.status, L10n.tr("Off"), "mask=\(mask)")
+                XCTAssertEqual(model.windowGestureFeedback, .none, "mask=\(mask)")
+                XCTAssertFalse(model.sidebarWarning(for: .gestures), "mask=\(mask)")
+            }
+            XCTAssertEqual(controller.accessibilityRequired, t || s || g, "mask=\(mask)")
+            XCTAssertEqual(controller.screenRecordingRequired, sharedInventory, "mask=\(mask)")
+            XCTAssertEqual(controller.snapshots.maximumCacheBytes > 0, sharedInventory, "mask=\(mask)")
+            XCTAssertEqual(controller.snapshots.stageManagerProtection, sharedInventory && controller.settings.previewStageManagerProtection, "mask=\(mask)")
+            XCTAssertEqual(controller.setupHealthSummary.active.contains(.screenRecording), sharedInventory, "mask=\(mask)")
+            XCTAssertEqual(controller.acceptScan(sampleScan, spaceRevision: controller.spaceRevision), sharedInventory, "mask=\(mask)")
+            if sharedInventory {
+                XCTAssertEqual(controller.windows.map(\.identity), [sampleWin.identity], "mask=\(mask)")
+            } else {
+                XCTAssertTrue(controller.windows.isEmpty, "mask=\(mask)")
+            }
+
+            let menuTitles = controller.statusMenu().items.map(\.title)
+            XCTAssertTrue(menuTitles.contains(L10n.tr("Settings…")), "mask=\(mask)")
+            XCTAssertTrue(menuTitles.contains(L10n.tr("Quit ProperTaskbar")), "mask=\(mask)")
+            XCTAssertEqual(menuTitles.contains(L10n.tr("Taskbar Style")), t, "mask=\(mask)")
+            XCTAssertEqual(menuTitles.contains(L10n.tr("Open App Panel")), !t && a, "mask=\(mask)")
+
+            XCTAssertEqual(model.sidebarShowsOffBadge(for: .taskbar), !t, "mask=\(mask)")
+            XCTAssertEqual(model.sidebarShowsOffBadge(for: .launchpad), !a, "mask=\(mask)")
+            XCTAssertEqual(model.sidebarShowsOffBadge(for: .switcher), !s, "mask=\(mask)")
+            XCTAssertEqual(model.sidebarShowsOffBadge(for: .gestures), !g, "mask=\(mask)")
+            for child in [SettingsPage.windows, .previews, .runningApps, .stickies] {
+                XCTAssertEqual(model.sidebarDimmed(for: child), !t, "mask=\(mask)")
+                XCTAssertFalse(model.sidebarShowsOffBadge(for: child), "mask=\(mask)")
+            }
+        }
+
+        // Hover previews OFF + Window Switcher OFF with Taskbar ON still keeps snapshot
+        // caching, Stage Manager protection, and Screen Recording permission active for
+        // explicit grouped/overflow click previews.
+        controller.settings.taskbarEnabled = true
+        controller.settings.windowSwitcherEnabled = false
+        controller.settings.previews = false
+        controller.settings.previewImageCaching = true
+        controller.settings.previewStageManagerProtection = true
+        model.refresh()
+        XCTAssertTrue(controller.screenRecordingRequired)
+        XCTAssertTrue(model.screenRecordingRequired)
+        XCTAssertEqual(controller.snapshots.maximumCacheBytes, SnapshotService.defaultMaximumCacheBytes)
+        XCTAssertTrue(controller.snapshots.stageManagerProtection)
+        XCTAssertTrue(controller.setupHealthSummary.active.contains(.screenRecording))
+        XCTAssertTrue(model.sidebarWarning(for: .general))
+        controller.settings.previews = true
+
+        // All 4 OFF: listeners stopped, subordinate settings preserved, reopen opens Settings.
+        controller.settings.shelfGestureEnabled = true
+        controller.settings.taskbarEnabled = false
+        controller.settings.appPanelEnabled = false
+        controller.settings.windowSwitcherEnabled = false
+        controller.settings.windowGesturesEnabled = false
+        model.refresh()
+        XCTAssertTrue(controller.panels.isEmpty && controller.timer == nil && controller.windows.isEmpty)
+        XCTAssertNil(controller.globalMouseMonitor)
+        XCTAssertNil(controller.localMouseMonitor)
+        XCTAssertFalse(controller.accessibilityRequired || controller.screenRecordingRequired)
+        XCTAssertFalse(model.sidebarWarning(for: .general) || model.sidebarWarning(for: .launchpad) || model.sidebarWarning(for: .switcher) || model.sidebarWarning(for: .gestures))
+        // Subordinate settings and gesture configuration are preserved while module switches are off.
+        XCTAssertTrue(controller.settings.runningAppsEnabled && controller.settings.stickiesEnabled && controller.settings.previews)
+        XCTAssertTrue(controller.settings.shelfGestureEnabled)
+        XCTAssertFalse(controller.settings.windowGestureSettings.enabled)
+        XCTAssertEqual(controller.settings.windowGestureSettings.fingers, 3)
+        XCTAssertEqual(controller.settings.windowGestureSettings.up, .center)
+        controller.handleAppIconReopen()
+        XCTAssertNotNil(controller.settingsWindow)
+        controller.settingsWindow?.window.orderOut(nil)
+
+        // Window Gestures off does not affect App Panel pinch independence.
+        controller.settings.appPanelEnabled = true
+        XCTAssertTrue(controller.appPanelPinchActive)
+        XCTAssertFalse(controller.settings.windowGesturesEnabled)
+        XCTAssertTrue(controller.accessibilityRequired)
         controller.syncUnifiedExclusionsFromShelf(["com.example.hidden"], hidden: true)
         XCTAssertEqual(controller.settings.pinnedTaskbarApps, ["com.example.kept", "com.example.hidden"])
 
+        // Rapid App Panel disable -> re-enable does not strand ShelfPortal in stopping state.
+        controller.settings.appPanelEnabled = false
+        controller.settings.appPanelEnabled = true
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(controller.shelf.intent.lifecycle, .running)
+
+        // All Settings pages remain navigable and mount cleanly when modules are disabled.
+        let nav = SettingsNavigation()
+        let host = NSHostingView(rootView: SettingsRootView(model: model, navigation: nav))
+        host.frame = NSRect(x: 0, y: 0, width: 820, height: 640)
+        for page in SettingsPage.allCases {
+            nav.select(page)
+            host.layoutSubtreeIfNeeded()
+        }
+
+        // Turning Taskbar back on restores panels, updates Space, and reconciles unified exclusions.
         spaceID = 202; controller.activeSpaceDidChange()
-        controller.settings.appPanelOnlyMode = false
+        controller.settings.taskbarEnabled = true
         XCTAssertTrue(controller.accessibilityRequired && controller.timer != nil && !controller.shelf.centeredPresentation)
         XCTAssertEqual(controller.settings.pinnedTaskbarApps, ["com.example.kept"])
         XCTAssertTrue(controller.statusMenu().items.map(\.title).contains(L10n.tr("Taskbar Style")))

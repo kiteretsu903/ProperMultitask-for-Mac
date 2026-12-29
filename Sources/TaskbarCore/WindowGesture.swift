@@ -488,7 +488,7 @@ public enum WindowGestureAction: String, Codable, CaseIterable, Sendable {
 }
 
 public struct WindowGestureSettings: Codable, Equatable, Sendable {
-    public var enabled = false
+    public var enabled = true
     public var snapMode = WindowGestureSnapMode.automatic
     public var fingers = 4
     public var sensitivity = WindowGestureSensitivity.high

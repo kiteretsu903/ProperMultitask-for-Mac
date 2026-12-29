@@ -12,6 +12,7 @@ struct DesktopPanelContent: Equatable {
     let style: TaskbarStyle
     let alignment: TaskbarAlignment
     let buttonWidth: Double
+    let appPanelEnabled: Bool
     let showAppsLabel: Bool
     let runningAppsEnabled: Bool
     let runningAppsShowCountBadge: Bool
@@ -173,6 +174,7 @@ extension TaskbarController {
                 let snapshot = DesktopPanelContent(windows: current,
                     icons: current.map { appIcons[TaskbarAppIdentity($0.identity)].map(ObjectIdentifier.init) },
                     style: settings.barStyle,alignment: settings.barAlignment,buttonWidth: settings.buttonWidth,
+                    appPanelEnabled: settings.appPanelEnabled,
                     showAppsLabel:settings.showAppsLabel,
                     runningAppsEnabled:settings.runningAppsEnabled,
                     runningAppsShowCountBadge:settings.runningAppsShowCountBadge,

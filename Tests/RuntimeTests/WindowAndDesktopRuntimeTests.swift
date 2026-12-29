@@ -329,6 +329,33 @@ final class WindowAndDesktopRuntimeTests: XCTestCase {
             XCTAssertTrue(c.acceptScan(ordinaryScan, spaceRevision: c.spaceRevision)); cancelWork(c)
             XCTAssertTrue(panel.isVisible, "Unchanged scan must recover an ordered-out active desktop bar")
 
+            // Prepared inactive desktop panels must redraw launcher visibility and geometry
+            // when App Panel is toggled.
+            let preparedSpace = original + 200_000
+            let preparedWin = makeWindow(3, frame: display.geometry.frame.insetBy(dx: 100, dy: 100), spaces: [preparedSpace])
+            c.desktopPanelCache.desktops[display.geometry.id] = [original, preparedSpace]
+            c.settings.autoHideTaskbar = true
+            c.settings.alignment = .left
+            c.settings.appPanelEnabled = true
+            c.windows = [ordinary, preparedWin]
+            while c.prepareNextDesktopPanel() {}
+            let prepared = try XCTUnwrap(c.desktopPanelCache.panels[.init(display: display.geometry.id, space: preparedSpace)])
+            XCTAssertFalse(prepared.shelfButton.isHidden)
+            let buttonXWithAppPanel = try XCTUnwrap(prepared.buttons.first).frame.minX
+            XCTAssertFalse(c.prepareNextDesktopPanel())
+
+            c.settings.appPanelEnabled = false
+            XCTAssertTrue(c.prepareNextDesktopPanel())
+            XCTAssertTrue(prepared.shelfButton.isHidden)
+            XCTAssertLessThan(try XCTUnwrap(prepared.buttons.first).frame.minX, buttonXWithAppPanel)
+            XCTAssertFalse(c.prepareNextDesktopPanel())
+
+            c.settings.appPanelEnabled = true
+            XCTAssertTrue(c.prepareNextDesktopPanel())
+            XCTAssertFalse(prepared.shelfButton.isHidden)
+            XCTAssertEqual(try XCTUnwrap(prepared.buttons.first).frame.minX, buttonXWithAppPanel, accuracy: 0.5)
+            XCTAssertFalse(c.prepareNextDesktopPanel())
+
             XCTAssertFalse(c.screenParametersDidChange([display])); XCTAssertTrue(c.panels[display.geometry.id] === panel)
             XCTAssertTrue(c.screenParametersDidChange([])); XCTAssertTrue(c.panels.isEmpty)
         }

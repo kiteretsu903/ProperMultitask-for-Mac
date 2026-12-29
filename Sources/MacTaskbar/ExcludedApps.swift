@@ -627,16 +627,20 @@ extension SettingsPanelModel {
 @MainActor struct ExclusionsTabSections: View {
     @ObservedObject var model: SettingsPanelModel
 
+    private var bothModulesEnabled: Bool {
+        model.settings.taskbarEnabled && model.settings.appPanelEnabled
+    }
+
     var body: some View {
         Group {
             Section {
                 Toggle(L10n.tr("Use one list for Taskbar and App Panel"), isOn: model.unifyExclusions)
                     .toggleStyle(.switch)
-                    .disabled(model.settings.appPanelOnlyMode)
+                    .disabled(!bothModulesEnabled)
                     .accessibilityIdentifier("exclusions-unify-toggle")
                 Text(
-                    model.settings.appPanelOnlyMode
-                        ? L10n.tr("Applies in Full Mode. In App Panel only mode, manage App Panel hidden apps directly below.")
+                    !bothModulesEnabled
+                        ? L10n.tr("Available when both Taskbar and App Panel are enabled.")
                         : (model.settings.unifyExclusions
                             ? L10n.tr("Excluded apps are hidden from both the Taskbar and the App Panel.")
                             : L10n.tr("Manage Taskbar exclusions and App Panel hidden apps separately."))
@@ -646,11 +650,7 @@ extension SettingsPanelModel {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            if model.settings.appPanelOnlyMode {
-                appPanelSection
-                taskbarSection
-                    .disabled(true)
-            } else if model.settings.unifyExclusions {
+            if bothModulesEnabled && model.settings.unifyExclusions {
                 unifiedSection
             } else {
                 taskbarSection
@@ -699,34 +699,52 @@ extension SettingsPanelModel {
         let excluded = model.excludedApps
         let excludedIDs = Set(model.settings.excludedTaskbarApps)
         let running = model.runningRegularApps(excluding: excludedIDs)
+        let enabled = model.settings.taskbarEnabled
         return Section(L10n.tr("Taskbar Exclusions")) {
-            if excluded.isEmpty {
-                Text(L10n.tr("No apps excluded from the taskbar")).foregroundStyle(.secondary)
-            } else {
-                ForEach(excluded) { app in
-                    AppEntryRow(
-                        app: app,
-                        actionSymbol: "minus.circle",
-                        actionHelp: L10n.fmt("Show %@ in the taskbar", app.name),
-                        accessibilityLabel: L10n.fmt("Remove %@ from excluded apps", app.name),
-                        accessibilityID: "remove-excluded-" + app.id
-                    ) {
-                        model.removeExcludedApp(app.id)
+            if !enabled {
+                HStack(spacing: 8) {
+                    Text(L10n.tr("Taskbar is turned off."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button(L10n.tr("Enable Taskbar")) {
+                        model.settings.taskbarEnabled = true
+                        model.refresh()
                     }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("exclusions-enable-taskbar")
                 }
             }
+            Group {
+                if excluded.isEmpty {
+                    Text(L10n.tr("No apps excluded from the taskbar")).foregroundStyle(.secondary)
+                } else {
+                    ForEach(excluded) { app in
+                        AppEntryRow(
+                            app: app,
+                            actionSymbol: "minus.circle",
+                            actionHelp: L10n.fmt("Show %@ in the taskbar", app.name),
+                            accessibilityLabel: L10n.fmt("Remove %@ from excluded apps", app.name),
+                            accessibilityID: "remove-excluded-" + app.id
+                        ) {
+                            model.removeExcludedApp(app.id)
+                        }
+                    }
+                }
 
-            Button(L10n.tr("Add Apps…")) { model.chooseExcludedApps() }
-                .accessibilityIdentifier("add-excluded-apps")
+                Button(L10n.tr("Add Apps…")) { model.chooseExcludedApps() }
+                    .accessibilityIdentifier("add-excluded-apps")
 
-            runningAppsSubsection(running: running, accessibilityPrefix: "quick-exclude-taskbar-") { id in
-                model.excludeTaskbarAppIDs([id])
+                runningAppsSubsection(running: running, accessibilityPrefix: "quick-exclude-taskbar-") { id in
+                    model.excludeTaskbarAppIDs([id])
+                }
+
+                let error = model.exclusionError(for: .taskbar)
+                if !error.isEmpty {
+                    Text(error).font(.caption).foregroundStyle(.secondary)
+                }
             }
-
-            let error = model.exclusionError(for: .taskbar)
-            if !error.isEmpty {
-                Text(error).font(.caption).foregroundStyle(.secondary)
-            }
+            .disabled(!enabled)
         }
     }
 
@@ -735,39 +753,59 @@ extension SettingsPanelModel {
         let hiddenIDs = model.controller.shelf.hiddenApplications
         let catalogIDs = Set(model.controller.shelf.categoryApplications.map(\.id))
         let running = model.runningRegularApps(excluding: hiddenIDs).filter { catalogIDs.contains($0.id) }
+        let enabled = model.settings.appPanelEnabled
         return Section(L10n.tr("App Panel Hidden Apps")) {
-            if hidden.isEmpty {
-                Text(L10n.tr("No hidden apps in App Panel")).foregroundStyle(.secondary)
-            } else {
-                ForEach(hidden) { app in
-                    AppEntryRow(
-                        app: app,
-                        actionSymbol: "minus.circle",
-                        actionHelp: L10n.fmt("Show %@ in the App Panel", app.name),
-                        accessibilityLabel: L10n.fmt("Unhide %@ in the App Panel", app.name),
-                        accessibilityID: "remove-shelf-hidden-" + app.id
-                    ) {
-                        model.unhideShelfApp(app.id)
+            if !enabled {
+                HStack(spacing: 8) {
+                    Text(L10n.tr("App Panel is turned off."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button(L10n.tr("Enable App Panel")) {
+                        model.settings.appPanelEnabled = true
+                        model.refresh()
                     }
-                    .disabled(!model.categoryControlsReady)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("exclusions-enable-app-panel")
                 }
             }
+            Group {
+                if hidden.isEmpty {
+                    Text(L10n.tr("No hidden apps in App Panel")).foregroundStyle(.secondary)
+                } else {
+                    ForEach(hidden) { app in
+                        AppEntryRow(
+                            app: app,
+                            actionSymbol: "minus.circle",
+                            actionHelp: L10n.fmt("Show %@ in the App Panel", app.name),
+                            accessibilityLabel: L10n.fmt("Unhide %@ in the App Panel", app.name),
+                            accessibilityID: "remove-shelf-hidden-" + app.id
+                        ) {
+                            model.unhideShelfApp(app.id)
+                        }
+                        .disabled(!model.categoryControlsReady)
+                    }
+                }
 
-            Button(L10n.tr("Add Apps…")) { model.chooseHiddenShelfApps() }
+                Button(L10n.tr("Add Apps…")) { model.chooseHiddenShelfApps() }
+                    .disabled(!model.categoryControlsReady)
+                    .accessibilityIdentifier("add-shelf-hidden-apps")
+
+                runningAppsSubsection(running: running, accessibilityPrefix: "quick-hide-shelf-") { id in
+                    model.hideShelfAppIDs([id])
+                }
                 .disabled(!model.categoryControlsReady)
-                .accessibilityIdentifier("add-shelf-hidden-apps")
 
-            runningAppsSubsection(running: running, accessibilityPrefix: "quick-hide-shelf-") { id in
-                model.hideShelfAppIDs([id])
+                if enabled {
+                    let shelfError = model.exclusionError(for: .shelf)
+                    if !shelfError.isEmpty {
+                        Text(shelfError).font(.caption).foregroundStyle(.secondary)
+                    } else if let status = model.categoryStatus {
+                        Text(status).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             }
-            .disabled(!model.categoryControlsReady)
-
-            let shelfError = model.exclusionError(for: .shelf)
-            if !shelfError.isEmpty {
-                Text(shelfError).font(.caption).foregroundStyle(.secondary)
-            } else if let status = model.categoryStatus {
-                Text(status).font(.caption).foregroundStyle(.secondary)
-            }
+            .disabled(!enabled)
         }
     }
 

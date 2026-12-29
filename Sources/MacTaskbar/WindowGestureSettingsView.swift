@@ -13,22 +13,6 @@ import TaskbarCore
         return false
     }
 
-    private var enabledBinding: Binding<Bool> {
-        Binding(
-            get: { model.settings.windowGestureSettings.enabled },
-            set: { enabled in
-                var updated = model.settings.windowGestureSettings
-                if enabled && !updated.enabled {
-                    let occupied = ShelfGestureSystemSettings.read().occupiedSwipeFingers
-                    updated.fingers = WindowGlobalGesture.smartDefaultFingers(occupied: occupied)
-                }
-                updated.enabled = enabled
-                model.settings.windowGestureSettings = updated
-                model.refresh()
-            }
-        )
-    }
-
     private var snapModeBinding: Binding<WindowGestureSnapMode> {
         Binding(
             get: { model.settings.windowGestureSettings.snapMode },
@@ -79,10 +63,6 @@ import TaskbarCore
 
     var body: some View {
         Section {
-            Toggle(L10n.tr("Window swipe gestures"), isOn: enabledBinding)
-                .toggleStyle(.switch)
-                .accessibilityIdentifier("window-gesture-enabled")
-
             switch model.windowGestureFeedback {
             case .none:
                 EmptyView()
@@ -105,106 +85,103 @@ import TaskbarCore
             .opacity(config.enabled ? 1 : 0.78)
             .accessibilityIdentifier("window-gesture-example")
 
-            Group {
-                Picker(L10n.tr("Snap with"), selection: snapModeBinding) {
-                    ForEach(WindowGestureSnapMode.availableModes(supportsMacOSTiling: supportsMacOSTiling), id: \.self) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                .accessibilityIdentifier("window-gesture-snap-mode")
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(wg.engineSummary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    if wg.resolvedEngine == .rectangle,
-                       !model.settings.appPanelOnlyMode,
-                       model.settings.keepTaskbarSpaceClear,
-                       !model.settings.autoHideTaskbar,
-                       model.controller.rectangle.installed,
-                       !model.controller.rectangle.enabled {
-                        Button(L10n.tr("Match Taskbar Bottom Gap…")) {
-                            model.owner?.navigation.select(.advanced)
-                        }
-                        .controlSize(.small)
-                        .accessibilityIdentifier("window-gesture-rectangle-gap-shortcut")
-                    }
-                }
-
-                if model.controller.rectangle.supportsLayoutHelper, wg.resolvedEngine == .rectangle || !model.rectangleLayoutHelperError.isEmpty || model.rectangleRestarting {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if wg.resolvedEngine == .rectangle {
-                            Toggle(L10n.tr("Trigger Rectangle's Layout Helper"), isOn: model.rectangleLayoutHelperUrl)
-                                .toggleStyle(.switch)
-                                .disabled(!model.rectangleLayoutHelperAvailable)
-                                .accessibilityIdentifier("window-gesture-rectangle-layout-helper")
-                        }
-
-                        if !model.rectangleLayoutHelperError.isEmpty {
-                            HStack(spacing: 8) {
-                                Text(model.rectangleLayoutHelperError)
-                                    .font(.caption)
-                                    .foregroundStyle(.red)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .accessibilityIdentifier("window-gesture-rectangle-layout-helper-error")
-                                if model.controller.rectangle.installed && model.controller.rectangle.running == nil {
-                                    Button(L10n.tr("Open Rectangle")) {
-                                        model.controller.launchRectangleInBackground()
-                                        model.refresh()
-                                    }
-                                    .controlSize(.small)
-                                    .accessibilityIdentifier("window-gesture-rectangle-reopen")
-                                }
-                            }
-                        } else if model.rectangleRestarting {
-                            Text(L10n.tr("Restarting Rectangle…"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        } else if wg.resolvedEngine == .rectangle && model.rectangleLayoutHelperNeedsMaster {
-                            Text(L10n.tr("Turn on Layout Helper in Rectangle Settings first."))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("window-gesture-rectangle-layout-helper-hint")
-                        }
-
-                        if wg.resolvedEngine == .rectangle && model.rectangleLayoutHelperRestartAvailable {
-                            HStack(spacing: 8) {
-                                Text(L10n.tr("Restart Rectangle to apply."))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Button(L10n.tr("Restart Rectangle")) {
-                                    model.restartRectangleNow()
-                                }
-                                .controlSize(.small)
-                                .accessibilityIdentifier("window-gesture-rectangle-restart")
-                            }
-                        }
-                    }
-                }
-
-                Picker(L10n.tr("Fingers"), selection: fingersBinding) {
-                    Text(L10n.tr("Three fingers")).tag(3)
-                    Text(L10n.tr("Four fingers")).tag(4)
-                }
-                .accessibilityIdentifier("window-gesture-fingers")
-
-                Picker(L10n.tr("Sensitivity"), selection: sensitivityBinding) {
-                    ForEach(WindowGestureSensitivity.allCases, id: \.self) { sensitivity in
-                        Text(sensitivity.title).tag(sensitivity)
-                    }
-                }
-                .accessibilityIdentifier("window-gesture-sensitivity")
-
-                ForEach(WindowGestureDirection.allCases, id: \.self) { direction in
-                    directionRow(direction)
+            Picker(L10n.tr("Snap with"), selection: snapModeBinding) {
+                ForEach(WindowGestureSnapMode.availableModes(supportsMacOSTiling: supportsMacOSTiling), id: \.self) { mode in
+                    Text(mode.title).tag(mode)
                 }
             }
-            .disabled(!config.enabled)
+            .accessibilityIdentifier("window-gesture-snap-mode")
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(wg.engineSummary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if wg.resolvedEngine == .rectangle,
+                   model.settings.taskbarEnabled,
+                   model.settings.keepTaskbarSpaceClear,
+                   !model.settings.autoHideTaskbar,
+                   model.controller.rectangle.installed,
+                   !model.controller.rectangle.enabled {
+                    Button(L10n.tr("Match Taskbar Bottom Gap…")) {
+                        model.owner?.navigation.select(.advanced)
+                    }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("window-gesture-rectangle-gap-shortcut")
+                }
+            }
+
+            if model.controller.rectangle.supportsLayoutHelper, wg.resolvedEngine == .rectangle || !model.rectangleLayoutHelperError.isEmpty || model.rectangleRestarting {
+                VStack(alignment: .leading, spacing: 6) {
+                    if wg.resolvedEngine == .rectangle {
+                        Toggle(L10n.tr("Trigger Rectangle's Layout Helper"), isOn: model.rectangleLayoutHelperUrl)
+                            .toggleStyle(.switch)
+                            .disabled(!model.rectangleLayoutHelperAvailable)
+                            .accessibilityIdentifier("window-gesture-rectangle-layout-helper")
+                    }
+
+                    if !model.rectangleLayoutHelperError.isEmpty {
+                        HStack(spacing: 8) {
+                            Text(model.rectangleLayoutHelperError)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("window-gesture-rectangle-layout-helper-error")
+                            if model.controller.rectangle.installed && model.controller.rectangle.running == nil {
+                                Button(L10n.tr("Open Rectangle")) {
+                                    model.controller.launchRectangleInBackground()
+                                    model.refresh()
+                                }
+                                .controlSize(.small)
+                                .accessibilityIdentifier("window-gesture-rectangle-reopen")
+                            }
+                        }
+                    } else if model.rectangleRestarting {
+                        Text(L10n.tr("Restarting Rectangle…"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if wg.resolvedEngine == .rectangle && model.rectangleLayoutHelperNeedsMaster {
+                        Text(L10n.tr("Turn on Layout Helper in Rectangle Settings first."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("window-gesture-rectangle-layout-helper-hint")
+                    }
+
+                    if wg.resolvedEngine == .rectangle && model.rectangleLayoutHelperRestartAvailable {
+                        HStack(spacing: 8) {
+                            Text(L10n.tr("Restart Rectangle to apply."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button(L10n.tr("Restart Rectangle")) {
+                                model.restartRectangleNow()
+                            }
+                            .controlSize(.small)
+                            .accessibilityIdentifier("window-gesture-rectangle-restart")
+                        }
+                    }
+                }
+            }
+
+            Picker(L10n.tr("Fingers"), selection: fingersBinding) {
+                Text(L10n.tr("Three fingers")).tag(3)
+                Text(L10n.tr("Four fingers")).tag(4)
+            }
+            .accessibilityIdentifier("window-gesture-fingers")
+
+            Picker(L10n.tr("Sensitivity"), selection: sensitivityBinding) {
+                ForEach(WindowGestureSensitivity.allCases, id: \.self) { sensitivity in
+                    Text(sensitivity.title).tag(sensitivity)
+                }
+            }
+            .accessibilityIdentifier("window-gesture-sensitivity")
+
+            ForEach(WindowGestureDirection.allCases, id: \.self) { direction in
+                directionRow(direction)
+            }
 
             Text(L10n.tr("Applies to the window under the pointer when the gesture starts."))
                 .font(.caption)

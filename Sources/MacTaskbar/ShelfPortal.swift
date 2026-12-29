@@ -32,6 +32,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     var onIgnoreAlert: ((SetupAlertID) -> Void)?
     var onIgnoreAllAlerts: (() -> Void)?
     var onRefreshSetupAlerts: (() -> Void)?
+    var onPersistenceChanged: (() -> Void)?
     private let alertPopover = ShelfAlertPopover()
     private var setupAlerts: [SetupAlertItem] = []
     private(set) var notificationBadgesEnabled = true
@@ -594,11 +595,18 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         writer = storage ?? ShelfSnapshotWriter(url: directory.appendingPathComponent("shelf-layout.json"))
     }
     deinit { memoryPressure?.cancel(); idleReclaimWork?.cancel(); usageSeedTask?.cancel() }
+    private var restartAfterStop = false
+    private var stopDrainTask: Task<Void, Never>?
     var occupied: Bool { presence.occupiesTaskbar }
     var artworkDiagnostics: [String:Int] { artwork.diagnostics }
     var displayID: UInt32? { presence.displayID }
     func start() {
+        if intent.lifecycle == .stopping {
+            restartAfterStop = true
+            return
+        }
         guard intent.lifecycle == .stopped else { return }
+        restartAfterStop = false
         categoryCatalogueReady = false
         intent.start(); artwork.resume(); onPresenceChange?(presence)
         startAppRootWatcher()
@@ -813,7 +821,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let changed = catalogue != values
         if confirmed { categoryCatalogueReady = true }
         if changed { librarySnapshot = nil; cachedSections = nil }
-        let needsPreset = applyPreset && loaded && loadError == nil && !layout.applePresetApplied && !values.isEmpty
+        let needsPreset = applyPreset && loaded && loadError == nil && saveError == nil && !layout.applePresetApplied && !values.isEmpty
         guard changed || needsPreset || organizationChanged else {
             if confirmed { synchronizeCategories() }
             scheduleSpotlightUsageSeedIfNeeded()
@@ -835,7 +843,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         scheduleSpotlightUsageSeedIfNeeded()
         if confirmed { synchronizeCategories() }
-        if applyPreset, loaded, loadError == nil, !layout.applePresetApplied, !values.isEmpty {
+        if applyPreset, loaded, loadError == nil, saveError == nil, !layout.applePresetApplied, !values.isEmpty {
             let preset = ShelfApplePreset.apply(to: layout.browsing(appending: values.map(\.id)),installedIDs: values.map(\.id))
             layout = preset; layout.applePresetApplied = true
             sequence &+= 1; enqueueSave(layout,sequence: sequence)
@@ -3521,8 +3529,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             guard self.saveError == nil else { return }
             do {
                 self.durable = try await self.writer.save(snapshot,sequence: sequence)
+                self.onPersistenceChanged?()
             } catch {
                 self.saveError = L10n.fmt("Arrangement not saved: %@", error.localizedDescription)
+                self.onPersistenceChanged?()
                 if self.intent.wantsVisible {
                     self.pendingSaveFailurePrompt = true
                     self.drainPendingFailurePrompts()
@@ -3531,7 +3541,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
     }
     func retrySave() {
-        guard saveError != nil else { return }; saveError = nil; pendingSaveFailurePrompt = false; enqueueSave(layout,sequence: sequence)
+        guard saveError != nil else { return }; saveError = nil; pendingSaveFailurePrompt = false; onPersistenceChanged?(); enqueueSave(layout,sequence: sequence)
     }
     private func drainPendingFailurePrompts() {
         guard !suppressingPromptDrain, activeDialog == nil, intent.wantsVisible, !presentationAnimating, !authorizingRemoval, !removingApp else { return }
@@ -3825,8 +3835,28 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         (loaded,layout,sequence,durable,saveError)
     }
     func drainSaves() async { await saveTail?.value; await usageSaveTask?.value }
-    func stop() async throws {
-        guard intent.lifecycle != .stopped else { return }
+    private func releasePresentationUI() {
+        cancelGenie(resetWarp:false)
+        alertPopover.releasePanel()
+        invalidateBrowseSceneCache()
+        retiringBrowseScene = nil
+        browsePreview = nil
+        genieSurface?.removeFromSuperview()
+        genieSurface = nil
+        if let old = panel {
+            old.makeFirstResponder(nil)
+            old.contentView = nil
+            old.orderOut(nil)
+            old.close()
+            panel = nil
+        }
+        revealHost = nil
+        canvas = nil
+        establishedRootGrid = nil
+        hiddenContentPrepared = false
+        nativeWindowNeedsRenewal = false
+    }
+    private func beginTeardown() {
         cancelGesturePreparation()
         hiddenPreparation?.cancel(); hiddenPreparation = nil
         categoryCatalogueReady = false
@@ -3836,12 +3866,38 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         usageSeedTask?.cancel(); usageSeedTask = nil
         sessionMostUsedIDs = nil; usageLoaded = false; usageLoadFailed = false; needsSpotlightUsageSeed = false; deferredUsageProjection = false
         dismiss(.hostShutdown); intent.beginStop()
+        releasePresentationUI()
         discovery?.cancel(); discovery = nil; rescanWork?.cancel(); queryWork?.cancel()
         idleReclaimWork?.cancel(); idleReclaimWork = nil
         memoryPressure?.cancel(); memoryPressure = nil
         for (center,token) in tokens { center.removeObserver(token) }; tokens.removeAll()
-        artwork.stop(); stopAppRootWatcher(); cancelNewAppAICategorization(); await saveTail?.value; await browseSave?.value; await usageSaveTask?.value; _ = await categoryTask?.value
-        intent.finishStop()
+        artwork.stop(); stopAppRootWatcher(); cancelNewAppAICategorization()
+    }
+    func disable() {
+        restartAfterStop = false
+        guard intent.lifecycle == .running else {
+            releasePresentationUI()
+            return
+        }
+        beginTeardown()
+        stopDrainTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.saveTail?.value
+            await self.browseSave?.value
+            await self.usageSaveTask?.value
+            _ = await self.categoryTask?.value
+            self.stopDrainTask = nil
+            self.intent.finishStop()
+            if self.restartAfterStop {
+                self.restartAfterStop = false
+                self.start()
+            }
+        }
+    }
+    func stop() async throws {
+        disable()
+        await stopDrainTask?.value
+        await saveTail?.value
         if let saveError { throw ShelfDataError.invalid(saveError) }
     }
     private var horizontalMotionActive: Bool {

@@ -306,12 +306,37 @@ final class AppPanelRuntimeTests: XCTestCase {
         XCTAssertFalse(scan.complete)
         XCTAssertTrue(portal.change(.move("a", folder: nil, index: 2)))
         await portal.drainSaves(); XCTAssertNotNil(portal.persistenceState.error)
+
+        // Disabling drains and releases UI, but preserves in-memory layout, error visibility, and quit protection on stop().
+        portal.disable()
+        try await waitUntil("Disable drained") { portal.intent.lifecycle == .stopped }
+        XCTAssertNil(portal.panel)
+        XCTAssertEqual(portal.persistenceState.layout.root, ["b", "a"])
+        XCTAssertNotNil(portal.persistenceState.error)
+        do { try await portal.stop(); XCTFail("Expected save error after disable drain") } catch {}
+
+        // Re-enabling keeps unsaved in-memory layout and error visibility without reloading stale disk layout.
+        portal.start()
+        XCTAssertEqual(portal.persistenceState.layout.root, ["b", "a"])
+        XCTAssertNotNil(portal.persistenceState.error)
         do { try await portal.stop(); XCTFail("Expected save error") } catch {}
-        portal.start(); XCTAssertEqual(portal.persistenceState.layout.root, ["b", "a"])
-        fault.disarm(); portal.retrySave(); await portal.drainSaves(); XCTAssertNil(portal.persistenceState.error)
+
+        // Retrying save after disarming while disabled flushes on stop() and clears the error.
+        fault.disarm(); portal.retrySave()
+        try await portal.stop()
+        XCTAssertNil(portal.persistenceState.error)
         let persisted = try JSONDecoder().decode(ShelfArrangement.self, from: Data(contentsOf: layoutURL))
         XCTAssertEqual(persisted.root, ["b", "a"])
-        try await portal.stop()
+
+        // Disabling while a failing save is still in flight still propagates saveError on immediate stop().
+        let secondFault = Fault()
+        let portal2 = ShelfPortal(directory: dir, catalogueProvider: index, storage: ShelfSnapshotWriter(url: layoutURL, fail: { try secondFault.check($0) }))
+        portal2.start(); try await waitUntil("Reload") { portal2.persistenceState.loaded }
+        XCTAssertTrue(portal2.change(.move("b", folder: nil, index: 2)))
+        portal2.disable()
+        do { try await portal2.stop(); XCTFail("Expected in-flight save error on stop after disable") } catch {}
+        XCTAssertEqual(portal2.persistenceState.layout.root, ["a", "b"])
+        XCTAssertNotNil(portal2.persistenceState.error)
 
         // Confirmed removal target rejects replaced bundles and symlinks.
         let app = try makeAppBundle(in: dir, id: "test.removal", name: "Removable")

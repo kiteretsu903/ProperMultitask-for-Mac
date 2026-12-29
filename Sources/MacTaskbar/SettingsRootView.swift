@@ -18,13 +18,11 @@ import TaskbarCore
 enum SettingsPrompt: Identifiable, Equatable {
     case resetCategories
     case resetShortcuts
-    case enableAppPanelOnly
 
     var id: String {
         switch self {
         case .resetCategories: return "reset-categories"
         case .resetShortcuts: return "reset-shortcuts"
-        case .enableAppPanelOnly: return "enable-app-panel-only"
         }
     }
 }
@@ -41,15 +39,18 @@ private struct SettingsSidebarBackdrop: NSViewRepresentable {
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
-private struct SettingsSidebarIcon: View {
+struct SettingsSidebarIcon: View {
     let style: SettingsIconStyle
     let selected: Bool
+    var dimmed: Bool = false
 
     private let tileShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
 
     var body: some View {
         tile
             .frame(width: 24, height: 24)
+            .saturation(dimmed ? 0.15 : 1)
+            .opacity(dimmed ? 0.52 : 1)
     }
 
     @ViewBuilder
@@ -220,13 +221,6 @@ private struct SettingsSidebarIcon: View {
                     primaryButton: .cancel { navigation.answer?(prompt, false) },
                     secondaryButton: .destructive(Text(L10n.tr("Reset Shortcuts"))) { navigation.answer?(prompt, true) }
                 )
-            case .enableAppPanelOnly:
-                Alert(
-                    title: Text(L10n.tr("Enable App Panel Only Mode?")),
-                    message: Text(L10n.tr("Turns off the Taskbar, Window Previews, Stickies, Taskbar shortcuts, and Work Area / Rectangle bottom gap. App Panel (via shortcut, pinch gesture, or app icon), Window Gestures, and the menu bar icon stay active. Your existing settings are preserved and restored when you turn this off.")),
-                    primaryButton: .default(Text(L10n.tr("Enable"))) { navigation.answer?(prompt, true) },
-                    secondaryButton: .cancel { navigation.answer?(prompt, false) }
-                )
             }
         }
     }
@@ -235,24 +229,28 @@ private struct SettingsSidebarIcon: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(SettingsSidebarSection.allCases, id: \.self) { section in
-                    Text(section.title)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 10)
-                        .padding(.top, section == .basics ? 0 : 12)
-                        .padding(.bottom, 4)
+                    if let title = section.title {
+                        Text(title)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 10)
+                            .padding(.top, 12)
+                            .padding(.bottom, 4)
+                    }
 
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(section.pages, id: \.self) { page in
                             let selected = navigation.page == page
                             let hasWarning = model.sidebarWarning(for: page)
+                            let dimmed = model.sidebarDimmed(for: page)
+                            let showsOffBadge = model.sidebarShowsOffBadge(for: page)
                             Button { navigation.select(page) } label: {
                                 HStack(spacing: 10) {
-                                    SettingsSidebarIcon(style: page.iconStyle, selected: selected)
+                                    SettingsSidebarIcon(style: page.iconStyle, selected: selected, dimmed: dimmed)
 
                                     Text(page.title)
                                         .font(.system(size: 13, weight: selected ? .medium : .regular))
-                                        .foregroundStyle(selected ? .white : .primary)
+                                        .foregroundStyle(selected ? .white : (dimmed ? .secondary : .primary))
                                         .lineLimit(1)
 
                                     Spacer(minLength: 0)
@@ -263,6 +261,12 @@ private struct SettingsSidebarIcon: View {
                                             .font(.system(size: 12))
                                             .foregroundStyle(selected ? .white.opacity(0.95) : .orange)
                                             .accessibilityHidden(true)
+                                    }
+
+                                    if showsOffBadge {
+                                        Text(L10n.tr("Off"))
+                                            .font(.system(size: 11, weight: .regular))
+                                            .foregroundStyle(selected ? .white.opacity(0.85) : .secondary)
                                     }
                                 }
                                 .padding(.horizontal, 9)
@@ -278,7 +282,7 @@ private struct SettingsSidebarIcon: View {
                             .focusEffectDisabled()
                             .accessibilityIdentifier("settings-tab-" + page.rawValue)
                             .accessibilityLabel(page.title)
-                            .accessibilityValue(hasWarning ? L10n.tr("Attention needed") : "")
+                            .accessibilityValue(showsOffBadge ? L10n.tr("Off") : (hasWarning ? L10n.tr("Attention needed") : ""))
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }

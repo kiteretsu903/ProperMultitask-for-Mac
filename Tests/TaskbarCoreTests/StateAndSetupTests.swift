@@ -2,9 +2,9 @@ import XCTest
 @testable import TaskbarCore
 
 final class StateAndSetupTests: XCTestCase {
-    func testSetupHealthRootCauseSuppressionDismissalAndAppPanelOnly() {
+    func testSetupHealthRootCauseSuppressionDismissalAndModuleRequirements() {
         let missingAX = SetupHealth.evaluate(SetupHealthInput(
-            accessibilityGranted: false, previewsEnabled: true, screenRecordingGranted: false,
+            accessibilityGranted: false, screenRecordingRequired: true, screenRecordingGranted: false,
             windowGestureEnabled: true, windowGestureConflict: true, loginAtLoginEnabled: true,
             loginNeedsApproval: true, shortcutNeedsRecovery: true, gestureNeedsRecovery: true
         ))
@@ -12,7 +12,7 @@ final class StateAndSetupTests: XCTestCase {
         XCTAssertFalse(missingAX.hasIgnored)
 
         let engineAndRecovery = SetupHealth.evaluate(SetupHealthInput(
-            accessibilityGranted: true, previewsEnabled: true, screenRecordingGranted: false,
+            accessibilityGranted: true, screenRecordingRequired: true, screenRecordingGranted: false,
             windowGestureEnabled: true, windowGestureConflict: true, loginAtLoginEnabled: false,
             loginNeedsApproval: false, shortcutNeedsRecovery: false, gestureNeedsRecovery: false,
             windowGestureNeedsRecovery: true, windowGestureNeedsEngine: true,
@@ -22,21 +22,28 @@ final class StateAndSetupTests: XCTestCase {
         XCTAssertEqual(engineAndRecovery.visible, [.trackpadGestureConflict, .windowGestureEngine, .inputRecovery])
         XCTAssertTrue(engineAndRecovery.hasIgnored)
 
-        // App Panel-only suppresses Screen Recording, allows Carbon recovery without AX, and gates AX when required.
+        // Carbon-only setup suppresses Screen Recording, allows recovery without AX, and gates AX when required.
         let carbonOnly = SetupHealth.evaluate(SetupHealthInput(
-            accessibilityGranted: false, previewsEnabled: true, screenRecordingGranted: false,
+            accessibilityGranted: false, screenRecordingRequired: false, screenRecordingGranted: false,
             loginAtLoginEnabled: false, loginNeedsApproval: false, shortcutNeedsRecovery: true,
-            gestureNeedsRecovery: false, appPanelOnly: true, accessibilityRequired: false
+            gestureNeedsRecovery: false, accessibilityRequired: false
         ))
         XCTAssertEqual(carbonOnly.active, [.inputRecovery])
 
-        let appPanelAX = SetupHealth.evaluate(SetupHealthInput(
-            accessibilityGranted: false, previewsEnabled: true, screenRecordingGranted: false,
+        let switcherAlone = SetupHealth.evaluate(SetupHealthInput(
+            accessibilityGranted: false, screenRecordingRequired: true, screenRecordingGranted: false,
+            loginAtLoginEnabled: false, loginNeedsApproval: false, shortcutNeedsRecovery: false,
+            gestureNeedsRecovery: false, accessibilityRequired: true
+        ))
+        XCTAssertEqual(switcherAlone.active, [.accessibility, .screenRecording])
+
+        let gesturesActive = SetupHealth.evaluate(SetupHealthInput(
+            accessibilityGranted: false, screenRecordingRequired: false, screenRecordingGranted: false,
             windowGestureEnabled: true, windowGestureConflict: true, loginAtLoginEnabled: true,
             loginNeedsApproval: true, shortcutNeedsRecovery: true, gestureNeedsRecovery: false,
-            windowGestureNeedsRecovery: true, windowGestureNeedsEngine: true, appPanelOnly: true, accessibilityRequired: true
+            windowGestureNeedsRecovery: true, windowGestureNeedsEngine: true, accessibilityRequired: true
         ))
-        XCTAssertEqual(appPanelAX.active, [.accessibility, .trackpadGestureConflict, .windowGestureEngine, .loginItemsApproval])
+        XCTAssertEqual(gesturesActive.active, [.accessibility, .trackpadGestureConflict, .windowGestureEngine, .loginItemsApproval])
     }
 
     func testShortcutValidationCodableRecoveryGatingAndConflicts() throws {
@@ -51,7 +58,6 @@ final class StateAndSetupTests: XCTestCase {
 
         let optR = KeyCombo(keyCode: 15, modifiers: KeyCombo.optionBit, keyName: "R")
         var settings = ShortcutSettings.defaults
-        settings.replaceCommandTab = true
         settings.switcherMinimized = false
         settings.switcherHidden = false
         settings.switcherCurrentDesktop = true

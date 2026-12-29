@@ -4,25 +4,23 @@ import ApplicationServices
 import TaskbarCore
 
 enum SettingsSidebarSection: String, CaseIterable {
-    case basics, barAndWindows, features, controls, system
+    case general, modules, taskbarFeatures, other
 
-    var title: String {
+    var title: String? {
         switch self {
-        case .basics: return L10n.tr("Basics")
-        case .barAndWindows: return L10n.tr("Bar & Windows")
-        case .features: return L10n.tr("Features")
-        case .controls: return L10n.tr("Controls")
-        case .system: return L10n.tr("System")
+        case .general: return nil
+        case .modules: return L10n.tr("Modules")
+        case .taskbarFeatures: return L10n.tr("Taskbar Features")
+        case .other: return L10n.tr("Other")
         }
     }
 
     var pages: [SettingsPage] {
         switch self {
-        case .basics: return [.general, .exclusions]
-        case .barAndWindows: return [.taskbar, .windows, .previews]
-        case .features: return [.launchpad, .switcher, .runningApps, .stickies]
-        case .controls: return [.shortcuts, .gestures]
-        case .system: return [.advanced]
+        case .general: return [.general]
+        case .modules: return [.taskbar, .launchpad, .switcher, .gestures]
+        case .taskbarFeatures: return [.windows, .previews, .runningApps, .stickies]
+        case .other: return [.shortcuts, .exclusions, .advanced]
         }
     }
 }
@@ -38,7 +36,7 @@ enum SettingsIconStyle {
 }
 
 enum SettingsPage: String, CaseIterable {
-    case general, exclusions, taskbar, windows, previews, launchpad, switcher, runningApps, stickies, shortcuts, gestures, advanced
+    case general, taskbar, launchpad, switcher, gestures, windows, previews, runningApps, stickies, shortcuts, exclusions, advanced
 
     var title: String {
         switch self {
@@ -51,9 +49,23 @@ enum SettingsPage: String, CaseIterable {
         case .runningApps: return L10n.tr("Running Apps")
         case .stickies: return L10n.tr("Stickies")
         case .shortcuts: return L10n.tr("Shortcuts")
-        case .gestures: return L10n.tr("Gestures")
+        case .gestures: return L10n.tr("Window Gestures")
         case .exclusions: return L10n.tr("Exclusions")
         case .advanced: return L10n.tr("Advanced")
+        }
+    }
+
+    var isModule: Bool {
+        switch self {
+        case .taskbar, .launchpad, .switcher, .gestures: return true
+        default: return false
+        }
+    }
+
+    var isTaskbarFeature: Bool {
+        switch self {
+        case .windows, .previews, .runningApps, .stickies: return true
+        default: return false
         }
     }
 
@@ -77,7 +89,7 @@ enum SettingsPage: String, CaseIterable {
         case .launchpad:
             return .softIndigo(symbol: "square.grid.2x2.fill", size: 12.5)
         case .switcher:
-            return .softIndigo(symbol: "rectangle.3.group.fill", size: 12)
+            return .systemBlue(symbol: "rectangle.3.group.fill", size: 12)
         case .runningApps:
             return .teal(symbol: "square.stack.fill", size: 12.5)
         case .stickies:
@@ -85,7 +97,7 @@ enum SettingsPage: String, CaseIterable {
         case .shortcuts:
             return .silverGray(symbol: "keyboard.fill", size: 12.5)
         case .gestures:
-            return .silverGray(symbol: "hand.draw.fill", size: 13)
+            return .teal(symbol: "hand.draw.fill", size: 13)
         case .advanced:
             return .silverGray(symbol: "slider.horizontal.3", size: 12.5)
         }
@@ -213,12 +225,6 @@ enum SettingsPage: String, CaseIterable {
         navigation.prompt = .resetShortcuts
     }
 
-    func confirmEnableAppPanelOnly() {
-        guard !controller.settings.appPanelOnlyMode, window.attachedSheet == nil,
-              navigation.prompt == nil, !controller.rectangle.isSettling else { return }
-        navigation.prompt = .enableAppPanelOnly
-    }
-
     private func answer(_ prompt: SettingsPrompt, accepted: Bool) {
         navigation.prompt = nil
         switch prompt {
@@ -228,13 +234,6 @@ enum SettingsPage: String, CaseIterable {
             if accepted {
                 controller.settings.shortcutSettings.resetShortcuts()
                 updateStatus()
-            }
-        case .enableAppPanelOnly:
-            if accepted {
-                controller.settings.appPanelOnlyMode = true
-                updateStatus()
-            } else {
-                model.objectWillChange.send()
             }
         }
     }
@@ -254,7 +253,9 @@ enum SettingsPage: String, CaseIterable {
     func windowDidChangeScreen(_ notification: Notification) { updateStatus() }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        controller.windowGesture.refreshSystemSettings()
+        if controller.settings.windowGesturesEnabled {
+            controller.windowGesture.refreshSystemSettings()
+        }
         controller.rectangle.refreshLayoutHelper()
         updateStatus()
     }

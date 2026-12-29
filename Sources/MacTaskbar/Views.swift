@@ -507,7 +507,7 @@ final class BarPanel: NSPanel {
     }
 
     private var layoutTrackedViews: [(id: String, view: NSView)] {
-        var tracked: [(id: String, view: NSView)] = ([shelfButton]
+        var tracked: [(id: String, view: NSView)] = ((shelfButton.isHidden ? [] : [shelfButton])
             + (runningAppsButton.isHidden ? [] : [runningAppsButton])
             + (stickiesButton.isHidden ? [] : [stickiesButton])
             + buttons).map {
@@ -533,7 +533,7 @@ final class BarPanel: NSPanel {
         // An unchanged inventory refresh must not restart an in-flight animation.
         // Retarget changed slots from their on-screen positions, not the old destinations.
         let tracked = layoutTrackedViews
-        let anchor = positions[shelfButton.accessibilityIdentifier()]
+        let anchor = shelfButton.isHidden ? nil : positions[shelfButton.accessibilityIdentifier()]
         var origins: [String:NSRect] = [:]
         var inserted: [(view: NSView, start: NSRect)] = []
         for entry in tracked {

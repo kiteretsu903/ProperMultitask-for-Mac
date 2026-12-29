@@ -4,7 +4,9 @@ import TaskbarCore
 @MainActor final class WindowSwitcher {
     private unowned let controller: TaskbarController
     private var input: SwitcherInput?
-    private var recent: [SwitcherID] = []
+    private var enabled = false
+    private var needsSurfaceSeed = true
+    private(set) var recent: [SwitcherID] = []
     private var session: SwitcherSession?
     private var overlay: SwitcherPanel?
     private var pending: DispatchWorkItem?
@@ -13,11 +15,16 @@ import TaskbarCore
 
     init(controller: TaskbarController) { self.controller = controller }
 
-    func configure(enabled: Bool) {
-        if !enabled {
+    func configure(enabled: Bool, paused: Bool) {
+        self.enabled = enabled
+        if !enabled || paused {
             input?.stop()
             input = nil
             failed = false
+            if !enabled {
+                recent.removeAll()
+                needsSurfaceSeed = true
+            }
             if active { dismiss() }
             return
         }
@@ -34,13 +41,13 @@ import TaskbarCore
     }
 
     func activated(_ app: NSRunningApplication) {
-        guard input != nil, app.activationPolicy == .regular else { return }
+        guard enabled, app.activationPolicy == .regular else { return }
         if case .window(let id) = recent.first, id.pid == app.processIdentifier { return }
         remember(.application(app))
     }
 
     func updateInventory(_ windows: [TrackedWindow], frontPID: Int32?, surfaces: [FullscreenSurface]?) {
-        guard input != nil else { return }
+        guard enabled else { return }
         let ids = Set(windows.map(\.identity))
         recent.removeAll {
             switch $0 {
@@ -49,11 +56,17 @@ import TaskbarCore
             }
         }
         // Start with WindowServer stacking order before the first focus changes.
-        if recent.isEmpty, let surfaces {
+        if (needsSurfaceSeed || recent.isEmpty), let surfaces {
+            needsSurfaceSeed = false
+            let prior = recent
+            recent.removeAll()
             for surface in surfaces.reversed() where surface.ordinary {
                 if let id = ids.first(where: { $0.windowID == surface.id && $0.pid == surface.pid }) {
                     remember(.window(id))
                 }
+            }
+            for id in prior.reversed() {
+                remember(id)
             }
         }
         if let focused = windows.first(where: { $0.focused && $0.identity.pid == frontPID }) {
@@ -140,8 +153,9 @@ import TaskbarCore
 
     private func handle(_ command: SwitcherCommand) {
         if command == .disabled {
-            configure(enabled:false)
+            configure(enabled: enabled, paused: true)
             failed = true
+            controller.refreshSetupAlerts()
             return
         }
         guard var session else {
@@ -193,7 +207,7 @@ import TaskbarCore
         session = nil
         controller.syncPreviewCacheActivity()
         // Pointer events went to the switcher while it was active.
-        if controller.settings.autoHideTaskbar || !controller.fullscreenHiddenDisplays.isEmpty {
+        if controller.settings.taskbarEnabled && (controller.settings.autoHideTaskbar || !controller.fullscreenHiddenDisplays.isEmpty) {
             controller.updateFullscreenReveal()
         }
     }

@@ -354,11 +354,34 @@ final class Settings {
         get { defaults.object(forKey: "taskbarNotificationBadges") as? Bool ?? false }
         set { defaults.set(newValue,forKey: "taskbarNotificationBadges"); changed?() }
     }
-    var appPanelOnlyMode: Bool {
-        get { defaults.bool(forKey: "appPanelOnlyMode") }
+    var taskbarEnabled: Bool {
+        get { defaults.object(forKey: "taskbarEnabled") as? Bool ?? true }
         set {
-            guard newValue != appPanelOnlyMode else { return }
-            defaults.set(newValue, forKey: "appPanelOnlyMode"); changed?()
+            guard newValue != taskbarEnabled else { return }
+            defaults.set(newValue, forKey: "taskbarEnabled"); changed?()
+        }
+    }
+    var appPanelEnabled: Bool {
+        get { defaults.object(forKey: "appPanelEnabled") as? Bool ?? true }
+        set {
+            guard newValue != appPanelEnabled else { return }
+            defaults.set(newValue, forKey: "appPanelEnabled"); changed?()
+        }
+    }
+    var windowSwitcherEnabled: Bool {
+        get { defaults.object(forKey: "windowSwitcherEnabled") as? Bool ?? true }
+        set {
+            guard newValue != windowSwitcherEnabled else { return }
+            defaults.set(newValue, forKey: "windowSwitcherEnabled"); changed?()
+        }
+    }
+    var windowGesturesEnabled: Bool {
+        get { windowGestureSettings.enabled }
+        set {
+            guard newValue != windowGestureSettings.enabled else { return }
+            var updated = windowGestureSettings
+            updated.enabled = newValue
+            windowGestureSettings = updated
         }
     }
     var showMenuBarIcon: Bool {

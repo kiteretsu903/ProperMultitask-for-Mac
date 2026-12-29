@@ -227,7 +227,6 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
     public var bindings: [ShortcutAction: KeyCombo]
     public var taskbarSlotModifier: TaskbarSlotModifier
 
-    public var replaceCommandTab = true
     public var switcherCurrentDesktop = false
     public var switcherMinimized = true
     public var switcherHidden = true
@@ -249,7 +248,7 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
         case appPanelMode
         case bindings
         case taskbarSlotModifier
-        case replaceCommandTab, switcherCurrentDesktop, switcherMinimized, switcherHidden
+        case switcherCurrentDesktop, switcherMinimized, switcherHidden
     }
 
     private struct DynamicKey: CodingKey {
@@ -265,7 +264,6 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
             .flatMap(AppPanelShortcutMode.init(rawValue:)) ?? .doubleTapRightCommand
         taskbarSlotModifier = (try? container.decodeIfPresent(String.self, forKey: .taskbarSlotModifier))
             .flatMap(TaskbarSlotModifier.init(rawValue:)) ?? .off
-        replaceCommandTab = (try? container.decode(Bool.self, forKey: .replaceCommandTab)) ?? Self.defaults.replaceCommandTab
         switcherCurrentDesktop = (try? container.decode(Bool.self, forKey: .switcherCurrentDesktop)) ?? Self.defaults.switcherCurrentDesktop
         switcherMinimized = (try? container.decode(Bool.self, forKey: .switcherMinimized)) ?? Self.defaults.switcherMinimized
         switcherHidden = (try? container.decode(Bool.self, forKey: .switcherHidden)) ?? Self.defaults.switcherHidden
@@ -286,7 +284,6 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(appPanelMode, forKey: .appPanelMode)
         try container.encode(taskbarSlotModifier, forKey: .taskbarSlotModifier)
-        try container.encode(replaceCommandTab, forKey: .replaceCommandTab)
         try container.encode(switcherCurrentDesktop, forKey: .switcherCurrentDesktop)
         try container.encode(switcherMinimized, forKey: .switcherMinimized)
         try container.encode(switcherHidden, forKey: .switcherHidden)
@@ -311,7 +308,7 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
         let bindingList = ShortcutAction.allCases
             .compactMap { action in bindings[action].map { "\(action.rawValue)=\($0.keyCode):\($0.modifiers)" } }
             .joined(separator: ",")
-        return "\(replaceCommandTab)|\(switcherCurrentDesktop)|\(switcherMinimized)|\(switcherHidden)|\(appPanelMode.rawValue)|\(taskbarSlotModifier.rawValue)|\(bindingList)"
+        return "\(switcherCurrentDesktop)|\(switcherMinimized)|\(switcherHidden)|\(appPanelMode.rawValue)|\(taskbarSlotModifier.rawValue)|\(bindingList)"
     }
 
     public var normalized: Self {

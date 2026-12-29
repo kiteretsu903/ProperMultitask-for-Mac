@@ -25,7 +25,7 @@ public enum SetupAlertSeverity: Equatable, Sendable {
 
 public struct SetupHealthInput: Equatable, Sendable {
     public var accessibilityGranted: Bool
-    public var previewsEnabled: Bool
+    public var screenRecordingRequired: Bool
     public var screenRecordingGranted: Bool
     public var windowGestureEnabled: Bool
     public var windowGestureConflict: Bool
@@ -35,13 +35,12 @@ public struct SetupHealthInput: Equatable, Sendable {
     public var gestureNeedsRecovery: Bool
     public var windowGestureNeedsRecovery: Bool
     public var windowGestureNeedsEngine: Bool
-    public var appPanelOnly: Bool
     public var accessibilityRequired: Bool
     public var dismissed: Set<String>
 
     public init(
         accessibilityGranted: Bool,
-        previewsEnabled: Bool,
+        screenRecordingRequired: Bool,
         screenRecordingGranted: Bool,
         windowGestureEnabled: Bool = false,
         windowGestureConflict: Bool = false,
@@ -51,12 +50,11 @@ public struct SetupHealthInput: Equatable, Sendable {
         gestureNeedsRecovery: Bool,
         windowGestureNeedsRecovery: Bool = false,
         windowGestureNeedsEngine: Bool = false,
-        appPanelOnly: Bool = false,
         accessibilityRequired: Bool = true,
         dismissed: Set<String> = []
     ) {
         self.accessibilityGranted = accessibilityGranted
-        self.previewsEnabled = previewsEnabled
+        self.screenRecordingRequired = screenRecordingRequired
         self.screenRecordingGranted = screenRecordingGranted
         self.windowGestureEnabled = windowGestureEnabled
         self.windowGestureConflict = windowGestureConflict
@@ -66,7 +64,6 @@ public struct SetupHealthInput: Equatable, Sendable {
         self.gestureNeedsRecovery = gestureNeedsRecovery
         self.windowGestureNeedsRecovery = windowGestureNeedsRecovery
         self.windowGestureNeedsEngine = windowGestureNeedsEngine
-        self.appPanelOnly = appPanelOnly
         self.accessibilityRequired = accessibilityRequired
         self.dismissed = dismissed
     }
@@ -91,7 +88,7 @@ public enum SetupHealth {
         if input.accessibilityRequired && !input.accessibilityGranted {
             active.append(.accessibility)
         }
-        if !input.appPanelOnly && input.previewsEnabled && !input.screenRecordingGranted {
+        if input.screenRecordingRequired && !input.screenRecordingGranted {
             active.append(.screenRecording)
         }
         if input.windowGestureEnabled && input.windowGestureConflict {

@@ -23,7 +23,7 @@ struct SetupAlertItem: Identifiable, Equatable {
         rectangleOnlyInMacOSMode: Bool = false,
         windowGestureNeedsRecovery: Bool = false,
         appPanelNeedsRecovery: Bool = false,
-        appPanelOnly: Bool = false
+        windowManagementActive: Bool = true
     ) -> [SetupAlertItem] {
         ids.map { id in
             switch id {
@@ -33,9 +33,9 @@ struct SetupAlertItem: Identifiable, Equatable {
                     symbol: "hand.raised.fill",
                     title: accessibilityName,
                     severity: .required,
-                    summary: appPanelOnly
-                        ? L10n.tr("Required for shortcuts, gestures, and badges.")
-                        : L10n.tr("Required for windows, shortcuts, and gestures."),
+                    summary: windowManagementActive
+                        ? L10n.tr("Required for windows, shortcuts, and gestures.")
+                        : L10n.tr("Required for shortcuts, gestures, and badges."),
                     actionTitle: L10n.tr("Open Settings")
                 )
             case .screenRecording:
@@ -44,7 +44,7 @@ struct SetupAlertItem: Identifiable, Equatable {
                     symbol: "rectangle.on.rectangle",
                     title: L10n.tr("Screen Recording"),
                     severity: .optional,
-                    summary: L10n.tr("Needed for taskbar hover window previews."),
+                    summary: L10n.tr("Needed for window previews in the taskbar and Window Switcher."),
                     actionTitle: L10n.tr("Open Settings")
                 )
             case .trackpadGestureConflict:
@@ -498,6 +498,16 @@ struct SetupAlertItem: Identifiable, Equatable {
         }
         motionWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+    }
+
+    func releasePanel() {
+        dismiss(animated: false)
+        panel?.contentView = nil
+        panel?.close()
+        panel = nil
+        containerView = nil
+        host = nil
+        parentPanel = nil
     }
 
     private func finishDismiss(_ p: ShelfAlertPopoverPanel) {
