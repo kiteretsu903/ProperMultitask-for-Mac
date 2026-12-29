@@ -51,7 +51,7 @@ ALLOWED_DOC_FILES = {
 }
 ALLOWED_DOC_PREFIXES = ("docs/notes/",)
 RETIRED_DOC_DIRS = ("docs/wiki", "docs/raw", "docs/archive", "docs/plans")
-MAX_AGENTS_MD_BYTES = 4000
+MAX_AGENTS_MD_BYTES = 5000
 MAX_NOTES_TOTAL_BYTES = 12288
 
 

@@ -20,6 +20,12 @@ The app is unreleased. Never add or retain compatibility layers: replace old for
 - Scope listeners to data or interaction lifetimes.
 - Prefer events and one-shot deadlines. Poll only when events cannot reliably confirm state or completion. Limit scope and duration.
 
+## UI consistency
+
+- Before designing or changing UI, inspect comparable surfaces and interactions in the app. Follow established patterns for visual hierarchy, layout, materials, motion, and interaction feedback.
+- Prefer existing components and design values where they fit. Keep equivalent actions and states consistent across features. Allow differences justified by user needs or platform conventions.
+- Visually compare changed UI with related surfaces. Check whether users can recognize controls, understand states, and predict behavior from prior experience.
+
 ## Animation, testing, and review
 
 - Measure representative workloads before and after optimization. Verify responsiveness, correctness and missed-event recovery in real workflows.
