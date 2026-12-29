@@ -3590,6 +3590,10 @@ import TaskbarCore
         let ok: Bool
         switch action {
         case .quitApp:
+            if RunningAppsGrouping.isFinderBundleID(window.bundleID) {
+                ok = await service.closeAllFinderWindows(window.identity)
+                break
+            }
             let valid = await withCheckedContinuation { c in service.validateProcess(window.identity) { c.resume(returning: $0) } }
             guard valid, capsuleActionRevision == revision,
                   let app = NSRunningApplication(processIdentifier: window.identity.pid), !app.isTerminated else {
@@ -4376,7 +4380,7 @@ import TaskbarCore
         let url = app?.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
         menu.command(L10n.tr("Open"),enabled: url != nil) { [weak self] in self?.openPinnedApp(bundleID) }
         appendAppCommands(to: &menu,bundleID: bundleID,pinned: true,url: url)
-        if let app {
+        if let app, !RunningAppsGrouping.isFinderBundleID(bundleID) {
             let expectedLaunch = ProcessLaunch.kernelTime(app.processIdentifier)
             let appName = app.localizedName ?? bundleID
             menu.divider()
@@ -4432,6 +4436,12 @@ import TaskbarCore
         }
         appendAppCommands(to: &menu,bundleID: window.bundleID,pinned: pinned,url: url)
         menu.divider()
+        if RunningAppsGrouping.isFinderBundleID(window.bundleID) {
+            menu.command(L10n.tr("Close All")) { [weak self] in
+                Task { await self?.performPreviewAction(.quitApp,on: window) }
+            }
+            return
+        }
         menu.command(
             L10n.fmt("Quit %@", window.appName),
             alternate: .init(title: L10n.fmt("Force Quit %@", window.appName)) { [weak self] in
@@ -4490,11 +4500,13 @@ import TaskbarCore
                 }
             }
         }
-        menu.command(L10n.tr("Close All")) { [weak self] in
-            guard let self else { return }
-            Task {
-                for window in members {
-                    await self.performPreviewAction(.closeWindow,on: window)
+        if !RunningAppsGrouping.isFinderBundleID(first.bundleID) {
+            menu.command(L10n.tr("Close All")) { [weak self] in
+                guard let self else { return }
+                Task {
+                    for window in members {
+                        await self.performPreviewAction(.closeWindow,on: window)
+                    }
                 }
             }
         }

@@ -208,7 +208,7 @@ import TaskbarCore
                 }
             case .application(let app):
                 guard !app.isTerminated else { return }
-                if command == .quit { app.terminate() }
+                if command == .quit, !RunningAppsGrouping.isFinderBundleID(app.bundleIdentifier ?? "") { app.terminate() }
                 if command == .commit {
                     remember(id)
                     if app.isHidden { app.unhide() }

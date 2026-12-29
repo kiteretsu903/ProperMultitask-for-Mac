@@ -160,7 +160,7 @@ import XCTest
         }
         let finderName = finder.localizedName ?? finderID
         let pinnedMenu = controller.pinnedContextMenu(finderID)
-        try assertForceQuitPair(in: pinnedMenu, appName: finderName)
+        XCTAssertFalse(pinnedMenu.items.contains { $0.title == L10n.fmt("Quit %@", finderName) || $0.title == L10n.tr("Close All") })
         XCTAssertTrue(pinnedMenu.items.contains { $0.title == L10n.tr("Open") && $0.enabled })
         XCTAssertFalse(pinnedMenu.items.contains { $0.title == L10n.tr("Close Window") && $0.enabled })
 
@@ -175,6 +175,17 @@ import XCTest
                                        spaces: [2], minimized: false, appHidden: false, focused: false)
         controller.forceQuitWindowApp(liveFinder)
         XCTAssertEqual(controller.notice, L10n.tr("The app could not quit."))
+        let card = PreviewCard(window: liveFinder, status: "", style: TaskbarStyle(), size: frame.size,
+                               imageHeight: 180, list: nil, icon: nil)
+        XCTAssertEqual(card.quitTitle, L10n.tr("Close All"))
+        XCTAssertEqual(card.actionLabel(.quitApp), L10n.tr("Close All Finder Windows"))
+        let second = makeWindow(id: 101, pid: finder.processIdentifier, app: finderName, bundleID: finderID, title: "Other", frame: frame)
+        for menu in [controller.contextMenu(liveFinder), controller.mergedContextMenu([liveFinder, second])] {
+            let titles = presenter.makeMenu(menu).items.map(\.title)
+            XCTAssertEqual(titles.filter { $0 == L10n.tr("Close All") }.count, 1)
+            XCTAssertFalse(titles.contains(L10n.fmt("Quit %@", finderName)))
+            XCTAssertFalse(titles.contains(L10n.fmt("Force Quit %@", finderName)))
+        }
         controller.windows = [liveFinder]
         XCTAssertTrue(controller.pinnedContextMenu(finderID).items.contains { $0.title == L10n.tr("Close Window") && $0.enabled })
     }

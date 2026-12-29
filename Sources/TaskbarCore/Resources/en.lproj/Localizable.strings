@@ -191,6 +191,7 @@
 "Close" = "Close";
 "Close %@" = "Close %@";
 "Close All" = "Close All";
+"Close All Finder Windows" = "Close All Finder Windows";
 "Close Filter" = "Close Filter";
 "Close Running Apps" = "Close Running Apps";
 "Close Window" = "Close Window";

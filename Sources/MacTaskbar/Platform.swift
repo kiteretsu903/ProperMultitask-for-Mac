@@ -1127,6 +1127,47 @@ final class WindowService {
         }
     }
 
+    func closeAllFinderWindows(_ identity: WindowIdentity) async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                guard let app = NSRunningApplication(processIdentifier: identity.pid),
+                      ProcessLaunch.matches(identity, app: app),
+                      RunningAppsGrouping.isFinderBundleID(app.bundleIdentifier ?? "") else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                let finder = AXUIElementCreateApplication(identity.pid)
+                AXUIElementSetMessagingTimeout(finder, AX.messagingTimeout)
+                let current = AX.windows(finder)
+                var windows = Set(current ?? [])
+                // Native full screen can omit other Spaces from AXWindows.
+                let reported = Set(windows.compactMap { PrivateWindowAPI.shared.id($0) })
+                for (id, element) in self.elements where id.pid == identity.pid && id.launched == identity.launched {
+                    if !reported.contains(id.windowID), PrivateWindowAPI.shared.id(element) == id.windowID {
+                        windows.insert(element)
+                    }
+                }
+                var ok = current != nil, closed = false
+                for window in windows {
+                    // Finder also exposes its desktop, progress panels and dialogs in AXWindows.
+                    let (identifier, error) = AX.valueWithError(window, kAXIdentifierAttribute)
+                    if error != .success && error != .attributeUnsupported && error != .noValue { ok = false }
+                    guard identifier as? String == "FinderWindow" else { continue }
+                    // Minimized FinderWindow elements can have the AXDialog subrole.
+                    guard AX.value(window, kAXRoleAttribute) as? String == kAXWindowRole,
+                          let button = AX.element(window, kAXCloseButtonAttribute),
+                          AX.bool(button, kAXEnabledAttribute),
+                          AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else {
+                        ok = false
+                        continue
+                    }
+                    closed = true
+                }
+                continuation.resume(returning: closed && ok)
+            }
+        }
+    }
+
     func action(_ identity: WindowIdentity, _ action: String, completion: @escaping (Bool) -> Void = { _ in }) {
         queue.async {
             guard !self.eligibilityHistory.isExcluded(identity), let e = self.resolve(identity), let app = NSRunningApplication(processIdentifier: identity.pid) else {

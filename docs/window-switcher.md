@@ -4,7 +4,7 @@
 
 Replace Command-Tab by default while enabled, or use Option-Tab (Alt Tab) or a custom shortcut with held Command, Option, Control, or a combination plus a main key (leaving native Command-Tab and Shift-Command-Tab untouched when another shortcut is chosen). A quick press returns to the previous eligible window without flashing UI. Holding the shortcut's modifier(s) after the trigger key reveals a centered, nonactivating panel after 180 ms by default. Pressing the trigger key again, an arrow, or a group command reveals the new selection immediately. Releasing any held modifier before the deadline commits without showing the panel. Use WindowServer stacking order at launch, then track focused windows. Freeze order for the session. Keep windows within each application in recent-use order. Select the actual previous window first, even when it is in a different row. Subsequent trigger presses and Shift-reversed presses follow visual order. Adding the group modifier to Left/Right (Command-Option-Left/Right for either preset) jumps to the most recent window of the adjacent application. Held modifier(s) plus grave (and Shift-grave) cycles within the group. Held modifier(s) plus arrows navigate spatially.
 
-Only actual mouse movement changes hover selection. A stationary pointer cannot override the keyboard. Leaving the panel retains selection. Click commits immediately. Releasing the held modifier(s) always dismisses and commits, even over a card. Escape cancels. Held modifier(s) plus W closes the selected window and held modifier(s) plus Q requests normal application termination.
+Only actual mouse movement changes hover selection. A stationary pointer cannot override the keyboard. Leaving the panel retains selection. Click commits immediately. Releasing the held modifier(s) always dismisses and commits, even over a card. Escape cancels. Held modifier(s) plus W closes the selected window and held modifier(s) plus Q requests normal application termination. For Finder, Q closes Finder browser windows that Accessibility reports or ProperTaskbar has already tracked across Spaces, including hidden and minimized windows. It leaves Finder running and does nothing on a windowless Finder entry.
 
 ## Appearance and scope
 
@@ -140,5 +140,4 @@ Two read-only reviews identified these remaining P2 cases.
 
 - The first target may be out of order after toggling takeover back on or activating an app during the first inventory scan.
 - Revoking Accessibility while running does not explicitly tear down an already installed event tap.
-- Finder without windows uses the generic application quit path.
 - Clicking a grouped taskbar button while holding Command can open the taskbar’s separate preview. Simply moving across the taskbar no longer triggers it.

@@ -97,10 +97,13 @@ struct PreviewCardGeometry: Equatable {
     var leftActionsScreenRect: CGRect? {
         list == nil ? screenRect(for: geometry.leftActions(showsNewWindow: newWindowAvailable)) : nil
     }
+    var quitTitle: String {
+        RunningAppsGrouping.isFinderBundleID(windowState.bundleID) ? L10n.tr("Close All") : actionLabel(.quitApp)
+    }
     static let quitFont = NSFont.systemFont(ofSize:11.5,weight:.medium)
     var quitAction: CGRect {
         let title = geometry.title
-        let labelWidth = (actionLabel(.quitApp) as NSString).size(withAttributes:[.font:Self.quitFont]).width
+        let labelWidth = (quitTitle as NSString).size(withAttributes:[.font:Self.quitFont]).width
         let width = min(ceil(labelWidth)+18, floor(title.width*0.6))
         return CGRect(x:title.maxX-width,y:title.midY-11,width:width,height:22)
     }
@@ -154,7 +157,9 @@ struct PreviewCardGeometry: Equatable {
     }
     func actionLabel(_ kind: PreviewAction) -> String {
         switch kind {
-        case .quitApp: return L10n.fmt("Quit %@", windowState.appName)
+        case .quitApp:
+            return RunningAppsGrouping.isFinderBundleID(windowState.bundleID)
+                ? L10n.tr("Close All Finder Windows") : L10n.fmt("Quit %@", windowState.appName)
         case .closeWindow: return L10n.fmt("Close %@", displayName)
         case .minimizeWindow: return L10n.fmt("Minimize %@", displayName)
         case .newWindow: return L10n.fmt("New window in %@", windowState.appName)
@@ -463,7 +468,7 @@ private struct TrafficLightGlyph: View {
 
     var body: some View {
         Button { card.performAction(.quitApp) } label: {
-            Text(card.actionLabel(.quitApp))
+            Text(card.quitTitle)
                 .font(Font(PreviewCard.quitFont))
                 .lineLimit(1).truncationMode(.middle)
                 .padding(.horizontal,8)

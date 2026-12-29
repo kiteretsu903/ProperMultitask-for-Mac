@@ -191,6 +191,7 @@
 "Close" = "关闭";
 "Close %@" = "关闭 %@";
 "Close All" = "全部关闭";
+"Close All Finder Windows" = "关闭所有访达窗口";
 "Close Filter" = "关闭筛选";
 "Close Running Apps" = "关闭运行中的应用";
 "Close Window" = "关闭窗口";
