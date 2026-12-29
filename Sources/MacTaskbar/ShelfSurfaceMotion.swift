@@ -135,7 +135,8 @@ import SwiftUI
         let to: CGRect
         let icon: CALayer
         let from: CGPoint
-        let revealed: Bool
+        let previewSize: CGSize?
+        var revealed: Bool { previewSize == nil }
         let compact: Bool
     }
 
@@ -202,6 +203,9 @@ import SwiftUI
             let cell = pageSlot(slot)
             return slot%width < layout.columns && indices.indices.contains(cell) && canvas.items[indices[cell]].id == item.previewIDs[slot]
         }
+        func previewRect(_ preview:ShelfPreview) -> CGRect {
+            canvas.backingAlignedRect(preview.frame.offsetBy(dx:offset.x,dy:offset.y),options:.alignAllEdgesNearest)
+        }
         func destination(_ index:Int) -> CGRect {
             let cell = layout.frame(at:index)!
             let art = ShelfTileGeometry(content:canvas.items[index],bounds:CGRect(origin:.zero,size:cell.size)).appArtworkFrame
@@ -249,17 +253,18 @@ import SwiftUI
                 let mini = cluster && row >= item.size.previewRows-1 && row <= item.size.previewRows &&
                     column >= width-1 && column <= width ? artwork.dropFirst(direct).first { $0.id == target.id } : nil
                 if mini != nil { carried.insert(target.id) }
-                let image = target.artwork.first ?? (shared ? artwork[slot].image : mini?.image)
+                let preview = shared ? artwork[slot] : mini
+                let image = target.artwork.first ?? preview?.image
                 let icon = imageLayer(image,in:overlay.layer!,frame:to)
                 icon.isHidden = target.id == canvas.dragLiftID
-                let from = mini.map { CGPoint(x:$0.frame.midX+offset.x,y:$0.frame.midY+offset.y) }
+                let rect = preview.map(previewRect)
+                let from = rect.map { CGPoint(x:$0.midX,y:$0.midY) }
                     ?? CGPoint(x:firstIcon.midX+xs[column],y:firstIcon.midY+ys[row])
-                flights.append(Flight(id:target.id,index:index,to:to,icon:icon,from:from,
-                                      revealed:!shared && mini == nil,compact:!shared))
+                flights.append(Flight(id:target.id,index:index,to:to,icon:icon,from:from,previewSize:rect?.size,compact:!shared))
             }
         }
         for preview in artwork.dropFirst(matched ? direct : 0) where !carried.contains(preview.id) {
-            let from = canvas.backingAlignedRect(preview.frame.offsetBy(dx:offset.x,dy:offset.y),options:.alignAllEdgesNearest)
+            let from = previewRect(preview)
             var image = preview.image
             if preview.entrance {
                 let renderer = ImageRenderer(content:ShelfTileArtworkContent(face:face).previewImage(preview)
@@ -343,10 +348,7 @@ import SwiftUI
                 let separation: CGFloat = compactPitch+(min(cell.width,cell.height)-compactPitch)*pose.position
                 return min(desired,separation/(1.08*ShelfIconGeometry.bodyFraction))
             }
-            func transforms(_ sides:[CGFloat]) -> [NSValue] {
-                sides.map { NSValue(caTransform3D:CATransform3DMakeScale($0/first.to.width,$0/first.to.height,1)) }
-            }
-            let normalScale = transforms(regular), compactScale = transforms(compact)
+            let compactScale = compact.map { NSValue(caTransform3D:CATransform3DMakeScale($0/first.to.width,$0/first.to.height,1)) }
             let rim = poses.map { pose in
                 CGPoint(x:center.x+travel.width*(1-pose.position)+(anchor.width+(frame.width-anchor.width)*pose.size)/2,
                         y:center.y+travel.height*(1-pose.position)+(anchor.height+(frame.height-anchor.height)*pose.size)/2)
@@ -373,7 +375,19 @@ import SwiftUI
                 let dx = flight.to.midX-flight.from.x, dy = flight.to.midY-flight.from.y
                 let points = poses.map { CGPoint(x:flight.from.x+dx*$0.position,y:flight.from.y+dy*$0.position) }
                 motion.animate(flight.icon,"position",values:points.map { NSValue(point:$0) })
-                motion.animate(flight.icon,"transform",values:flight.compact ? compactScale : normalScale)
+                if let size = flight.previewSize {
+                    // The resting image snaps each edge independently, even within one row.
+                    let sides = flight.compact ? compact : regular
+                    let initial = flight.compact ? compactSide : firstIcon.width
+                    motion.animate(flight.icon,"transform",values:poses.indices.map { i in
+                        let remaining = 1-poses[i].size
+                        let w = sides[i]+(size.width-initial)*remaining
+                        let h = sides[i]+(size.height-initial)*remaining
+                        return NSValue(caTransform3D:CATransform3DMakeScale(w/flight.to.width,h/flight.to.height,1))
+                    })
+                } else {
+                    motion.animate(flight.icon,"transform",values:compactScale)
+                }
                 let opacity = canvas.items[flight.index].artworkOpacity
                 if flight.revealed {
                     var alpha = poses.indices.map { i in
