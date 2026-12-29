@@ -157,7 +157,9 @@ import SwiftUI
     var closingBadge: String?
     init(tile:ShelfTile,anchor:NSRect? = nil,canvas:ShelfCanvas) {
         sourceTile = tile
-        self.anchor = anchor ?? canvas.convert(tile.visibleArtworkFrame,from:tile)
+        // SwiftUI pixel-aligns the plate slot independently of the AppKit tile.
+        let plate = tile.visual.state.folderPlate(liquidGlass:canvas.rendersLiquidGlass)
+        self.anchor = anchor ?? plate.thumbnailFrame(in:canvas.layer!) ?? canvas.convert(tile.visibleArtworkFrame,from:tile)
         overlay.wantsLayer = true
         overlay.setAccessibilityElement(false); overlay.setAccessibilityHidden(true)
     }
@@ -305,7 +307,8 @@ import SwiftUI
         func attach(_ shadow:CALayer, pad:CGFloat, opacity:Double) {
             host.insertSublayer(shadow,below:plate.layer)
             shadows.append(shadow)
-            motion.animatePlate(shadow,from:anchor.insetBy(dx:-pad,dy:-pad),to:shadow.frame)
+            let rect = overlay.backingAlignedRect(anchor.insetBy(dx:-pad,dy:-pad),options:.alignAllEdgesNearest)
+            motion.animatePlate(shadow,from:rect,to:shadow.frame)
             motion.animate(shadow,"opacity") { opacity*(1-$0.size) }
         }
         if let slice = plate.slice, let image = slice.shadow {

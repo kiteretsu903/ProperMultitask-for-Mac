@@ -412,6 +412,10 @@ struct ShelfFolderMaterial {
         if #available(macOS 26.0,*) { layer.preferredDynamicRange = .standard }
     }
 
+    func thumbnailFrame(in canvas:CALayer) -> CGRect? {
+        slot?.convert(thumbnail,to:canvas)
+    }
+
     func mount(in slot:CALayer, frame:CGRect) {
         self.slot = slot
         thumbnail = frame
