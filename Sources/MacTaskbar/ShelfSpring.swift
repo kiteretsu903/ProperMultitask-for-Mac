@@ -10,13 +10,14 @@ enum ShelfSpring {
         var attachment: Double = 0
     }
 
+    static let landingDuration = 0.20
     static let openingInteractionDelay = 0.55
     static func duration(closing:Bool) -> Double { closing ? 0.775 : 0.80 }
 
     // Follow the fitted spring, then join its position and velocity to a
     // cubic that coasts to rest. No late acceleration to meet a deadline.
     private static func spring(_ time:Double, duration:Double, omega:Double, damping:Double) -> Double {
-        let tail = 0.20
+        let tail = landingDuration
         let join = duration-tail
         let t = min(time,join)*omega
         let k = sqrt(abs(damping*damping-1))

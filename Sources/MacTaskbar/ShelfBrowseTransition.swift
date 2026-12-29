@@ -929,14 +929,14 @@ import TaskbarCore
         if !canvas.folderPresented {
             if sourcePages > 1 {
                 sourceIndicators.present(pages:sourcePages,target:sourcePage,settled:sourcePage,
-                                         frame:canvas.indicatorLayout(for:sourcePages,target:sourcePage))
+                                         frame:canvas.indicatorLayout(for:sourcePages,inFolder:false))
                 canvas.addSubview(sourceIndicators,positioned:.above,relativeTo:canvas.pageIndicators)
                 outgoingViews.append(ChromeItem(view:sourceIndicators,baseAlpha:1))
                 hasIndicators = true
             }
             if targetPages > 1 {
                 targetIndicators.present(pages:targetPages,target:targetPage,settled:targetPage,
-                                         frame:canvas.indicatorLayout(for:targetPages,target:targetPage))
+                                         frame:canvas.indicatorLayout(for:targetPages,inFolder:false))
                 canvas.addSubview(targetIndicators,positioned:.above,relativeTo:canvas.pageIndicators)
                 incomingViews.append(ChromeItem(view:targetIndicators,baseAlpha:0))
                 hasIndicators = true

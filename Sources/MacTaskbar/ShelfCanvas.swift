@@ -935,6 +935,7 @@ final class ShelfTile: NSView {
     private var finishingFrames: [String:NSRect]?
 
     let pageIndicators = ShelfPageIndicators()
+    private let folderIndicators = ShelfPageIndicators()
     private(set) var items: [ShelfTileContent] = []
     var draggingProjection = false
     var configuration = ShelfConfiguration() { didSet { if oldValue != configuration { laidOutSize = .zero; needsLayout = true } } }
@@ -1501,11 +1502,13 @@ final class ShelfTile: NSView {
         unanchoredPlate.cornerRadius = ShelfFolderMaterial.expandedRadius
         unanchoredPlate.borderWidth = ShelfFolderPlateStyle.lineWidth
         folderPlateHost.layer!.addSublayer(unanchoredPlate)
-        [material,rootBackdrop,folderPlateHost,folderForegroundClip,modePicker,search,settingsButton,actionCenterButton,densityPicker,categoryManagerButton,empty,letterIndex,pageIndicators].forEach { addSubview($0) }
+        [material,rootBackdrop,folderPlateHost,folderForegroundClip,modePicker,search,settingsButton,actionCenterButton,densityPicker,categoryManagerButton,empty,letterIndex,pageIndicators,folderIndicators].forEach { addSubview($0) }
         pageIndicators.state.navigate = { [weak self] page in
             guard let self, !self.bodyInputBlocked else { return }
             self.keyboardFocusVisible = false; self.navigate?(page)
         }
+        folderIndicators.state.navigate = pageIndicators.state.navigate
+        folderIndicators.isHidden = true
         folderForegroundClip.addSubview(heading)
         parkedBrowseHost.wantsLayer = true
         parkedBrowseHost.alphaValue = 0
@@ -1536,7 +1539,7 @@ final class ShelfTile: NSView {
         else { dimensions = (rootGridColumns,rootGridRows) }
         pageLayout.geometry.columns = dimensions.columns; pageLayout.geometry.rows = dimensions.rows
     }
-    var folderForegroundViews: [NSView] { [heading,scroll,pageIndicators,empty] }
+    var folderForegroundViews: [NSView] { [heading,scroll,folderIndicators,empty] }
     private var rootHeaderViews: [NSView] { [search,settingsButton,actionCenterButton,modePicker,densityPicker,categoryManagerButton] }
     private func updateRootHeaderVisibility(forFolderClose: Bool = false) {
         let hidden = folderPresented && !forFolderClose
@@ -2153,17 +2156,19 @@ final class ShelfTile: NSView {
         content.setAccessibilityValue(L10n.fmt("Page %lld of %lld", settledPage+1, pages))
         layoutIndicators(); content.refreshTileState()
     }
-    func indicatorLayout(for pageCount: Int, target: Int) -> NSRect {
+    func indicatorLayout(for pageCount: Int, inFolder: Bool) -> NSRect {
         let shown = min(15,max(1,pageCount))
-        let available = folderPresented ? folderFrame.width-32 : max(12*CGFloat(shown),bounds.width-128)
+        let available = inFolder ? folderFrame.width-32 : max(12*CGFloat(shown),bounds.width-128)
         let width = min(18,available/CGFloat(shown))
         return NSRect(x:(bounds.width-CGFloat(shown)*width)/2,
-                      y:folderPresented ? folderFrame.maxY-32 : bounds.height-38,
+                      y:inFolder ? folderFrame.maxY-32 : bounds.height-38,
                       width:CGFloat(shown)*width,height:24)
     }
     private func layoutIndicators() {
-        pageIndicators.present(pages:pages,target:targetPage,settled:settledPage,frame:indicatorLayout(for:pages,target:targetPage))
-        pageIndicators.isHidden = browseTransition.ownsIndicatorOverlay
+        let indicators = folderPresented ? folderIndicators : pageIndicators
+        indicators.present(pages:pages,target:targetPage,settled:settledPage,frame:indicatorLayout(for:pages,inFolder:folderPresented))
+        folderIndicators.isHidden = !folderPresented
+        if !closingFolder { pageIndicators.isHidden = folderPresented || browseTransition.ownsIndicatorOverlay }
     }
     func refreshBrowseChromeVisibility() {
         updateRootHeaderVisibility(forFolderClose:closingFolder)
@@ -2383,6 +2388,17 @@ final class ShelfTile: NSView {
         folderMorph?.closingBadge = badgeText
         animateFolderTransition(closing:true,completion:completion)
     }
+    private func fadeInRootIndicators(at start: CFTimeInterval) {
+        let layer = pageIndicators.layer!
+        let fade = CABasicAnimation(keyPath:"opacity")
+        fade.fromValue = 0; fade.toValue = 1
+        fade.beginTime = layer.convertTime(start,from:nil)
+        fade.fillMode = .backwards
+        fade.duration = ShelfInteractionMotion.reduced ? 0.10 : 0.18
+        fade.timingFunction = CAMediaTimingFunction(name:.easeOut)
+        ShelfMotionRate.configure(fade)
+        layer.add(fade,forKey:"shelf-folder-opacity")
+    }
     private func animateFolderTransition(closing: Bool, completion: (() -> Void)? = nil) {
         let previous = folderMotion
         // Join AppKit's event transaction so a close doesn't force an early
@@ -2429,6 +2445,13 @@ final class ShelfTile: NSView {
             view.wantsLayer = true
             motion.animate(view.layer!,"opacity") { $0.background }
         }
+        if closing, !reduced, let root = retainedRoot, root.layout.geometry.pageCount > 1 {
+            let count = root.layout.geometry.pageCount
+            let page = min(pageIndicators.state.presentation.target,count-1)
+            pageIndicators.present(pages:count,target:page,settled:page,frame:indicatorLayout(for:count,inFolder:false))
+            pageIndicators.isHidden = false
+            fadeInRootIndicators(at:motion.start+motion.duration-ShelfSpring.landingDuration)
+        }
         let backdrop = rootBackdrop.layer!
         rootBackdrop.alphaValue = closing ? 1 : 0
         motion.animate(backdrop,"opacity") { $0.background }
@@ -2448,15 +2471,9 @@ final class ShelfTile: NSView {
             if closing {
                 self.clearContentMotion(returningToRoot:true)
                 completion?()
-                if self.folderPresented && !self.contentMotionActive { self.updateRootHeaderVisibility(); self.updateRootBackdrop() }
-                // The shared footer only has the root pages after the handoff.
-                if !self.folderPresented, self.pages > 1, !self.pageIndicators.isHidden {
-                    let fade = CABasicAnimation(keyPath:"opacity")
-                    fade.fromValue = 0; fade.toValue = 1
-                    fade.duration = ShelfInteractionMotion.reduced ? 0.10 : 0.18
-                    fade.timingFunction = CAMediaTimingFunction(name:.easeOut)
-                    ShelfMotionRate.configure(fade)
-                    self.pageIndicators.layer?.add(fade,forKey:"shelf-folder-opacity")
+                if self.folderPresented && !self.contentMotionActive { self.updateRootHeaderVisibility(); self.updateRootBackdrop(); self.pageIndicators.isHidden = true }
+                if reduced, !self.folderPresented, self.pages > 1, !self.pageIndicators.isHidden {
+                    self.fadeInRootIndicators(at:CACurrentMediaTime())
                 }
             } else { self.cancelContentMotion() }
         }
@@ -2643,6 +2660,10 @@ final class ShelfTile: NSView {
         pointerLightCache = nil
         contentMotionEnd?.cancel(); contentMotionEnd = nil; folderMotion = nil; closingFolder = false
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        if !returningToRoot && folderPresented {
+            pageIndicators.layer?.removeAnimation(forKey:"shelf-folder-opacity")
+            pageIndicators.isHidden = true
+        }
         for view in folderForegroundViews+[rootBackdrop] {
             view.layer?.removeAnimation(forKey:"shelf-folder-opacity")
             view.layer?.removeAnimation(forKey:"shelf-folder-transform")
