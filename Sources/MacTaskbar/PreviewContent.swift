@@ -569,7 +569,7 @@ private struct TrafficLightGlyph: View {
                 Text(state).font(.system(size:11,weight:.semibold))
                     .foregroundStyle(card.style.dark ? Color.white : .black)
                     .padding(.horizontal,9).padding(.vertical,4)
-                    .background((card.style.dark ? Color.black.opacity(0.60) : Color.white.opacity(0.82)),in:RoundedRectangle(cornerRadius:10,style:.continuous))
+                    .background((card.style.dark ? Color.black.opacity(0.60) : Color.white.opacity(0.82)),in:PreviewCardGeometry.innerShape)
                     .padding(12)
             }
         }.frame(width:geometry.image.width,height:geometry.image.height)

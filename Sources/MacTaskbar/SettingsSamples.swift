@@ -95,7 +95,6 @@ struct SwitcherSizeSample: View {
     var body: some View {
         let contour = SwitcherLayout.cardContour
         let inset = SwitcherLayout.previewInset
-        let radius = SwitcherLayout.selectionContour.effectiveRadius
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: SwitcherLayout.labelGap) {
                 Image(nsImage: SampleArt.finder).resizable()
@@ -118,8 +117,7 @@ struct SwitcherSizeSample: View {
             SwitcherHighlight(contour: SwitcherLayout.selectionContour, style: style)
         }
         .padding(SwitcherLayout.margin)
-        .background(PreviewPlate(style: style, shape: RoundedRectangle(cornerRadius: radius + SwitcherLayout.margin)))
-        .shadow(color: .black.opacity(0.16), radius: 12, y: 3)
+        .background(SwitcherPlate(style: style))
         .environment(\.colorScheme, style.dark ? .dark : .light)
         .padding(.vertical, 14).frame(maxWidth: .infinity)
         .accessibilityHidden(true)

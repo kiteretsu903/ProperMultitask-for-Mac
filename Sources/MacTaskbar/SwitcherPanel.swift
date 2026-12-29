@@ -16,6 +16,21 @@ struct SwitcherShape: InsettableShape {
     }
 }
 
+struct SwitcherPlate: View {
+    static let shape = SwitcherShape(contour:SwitcherLayout.selectionContour.inset(by:-SwitcherLayout.margin))
+    let style: TaskbarStyle
+
+    var body: some View {
+        PreviewPlate(style:style,shape:Self.shape)
+            .overlay {
+                if !style.usesLiquidGlass {
+                    Self.shape.fill(style.dark ? Color.black.opacity(0.32) : Color.gray.opacity(0.16))
+                }
+            }
+            .shadow(color:.black.opacity(style.dark ? 0.22 : 0.16),radius:12,y:3)
+    }
+}
+
 struct SwitcherHighlight: View {
     let contour: ConcentricCapsule
     let style: TaskbarStyle
@@ -200,17 +215,8 @@ private final class SwitcherThumbnail: NSView {
         let content = NSView(frame:CGRect(origin:.zero,size:size))
         content.wantsLayer = true
         panel.contentView = content
-        let radius = SwitcherLayout.selectionContour.effectiveRadius+SwitcherLayout.margin
         let style = self.style
-        let glass = NSHostingView(rootView:PreviewPlate(style:style,shape:RoundedRectangle(cornerRadius:radius))
-            .overlay {
-                if !style.usesLiquidGlass {
-                    RoundedRectangle(cornerRadius:radius,style:.continuous)
-                        .fill(style.dark ? Color.black.opacity(0.32) : Color.gray.opacity(0.16))
-                }
-            }
-            .shadow(color:.black.opacity(style.dark ? 0.22 : 0.16),radius:12,y:3)
-            .padding(PreviewChrome.shadowInset))
+        let glass = NSHostingView(rootView:SwitcherPlate(style:style).padding(PreviewChrome.shadowInset))
         glass.frame = content.bounds
         content.addSubview(glass)
         // Give glass shadows the panel margin without changing the tile coordinates.
@@ -222,10 +228,18 @@ private final class SwitcherThumbnail: NSView {
         scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
         if style.usesLiquidGlass {
+            // Core Animation doesn't support nested masks. Clip the container and fade the scroll view.
+            let plateClip = NSView(frame:scroll.frame)
+            plateClip.wantsLayer = true
+            let outline = CAShapeLayer()
+            outline.frame = plateClip.bounds
+            outline.contentsScale = screen.backingScaleFactor
+            outline.path = SwitcherPlate.shape.path(in:outline.bounds).cgPath
+            plateClip.layer!.mask = outline
+            content.addSubview(plateClip)
+            scroll.frame = plateClip.bounds
             scroll.wantsLayer = true
-            scroll.layer!.cornerCurve = .continuous
-            scroll.layer!.cornerRadius = radius
-            scroll.layer!.masksToBounds = true
+            plateClip.addSubview(scroll)
             if scroll.hasVerticalScroller {
                 scroll.scrollerInsets = NSEdgeInsets(top:bleed,left:0,bottom:bleed,right:0)
                 // Fade only the shadow beyond the selection, before the next row starts.
@@ -237,13 +251,14 @@ private final class SwitcherThumbnail: NSView {
                 mask.locations = [end,edge,1-edge,1-end].map { NSNumber(value:Double($0)) }
                 scroll.layer!.mask = mask
             }
+        } else {
+            content.addSubview(scroll)
         }
         let bounds = CGRect(origin:.zero,size:layout.document).insetBy(dx:-bleed,dy:-bleed)
         document.frame = CGRect(origin:.zero,size:bounds.size)
         document.bounds = bounds
         document.wantsLayer = true
         scroll.documentView = document
-        content.addSubview(scroll)
         snapshots.beginPreviewSession()
         for plate in layout.plates {
             for i in plate.range {

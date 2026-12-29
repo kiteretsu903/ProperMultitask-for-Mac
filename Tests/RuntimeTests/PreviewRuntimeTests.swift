@@ -543,9 +543,10 @@ import XCTest
         let session = try XCTUnwrap(SwitcherSession(recent:items,current:items[0].id,direction:-1,screen:screen.visibleFrame.size,previewHeight:controller.settings.switcherPreviewHeight))
         let overlay = SwitcherPanel(session:session,screen:screen,controller:controller)
         let panel = try XCTUnwrap(NSApp.windows.first { $0 is PreviewPanel && $0.isVisible && !$0.ignoresMouseEvents })
-        let scroll = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? NSScrollView }.first)
-        let document = try XCTUnwrap(scroll.documentView)
         func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        let content = try XCTUnwrap(panel.contentView)
+        let scroll = try XCTUnwrap(descendants(content).compactMap { $0 as? NSScrollView }.first)
+        let document = try XCTUnwrap(scroll.documentView)
         let images = descendants(document).compactMap { $0 as? NSImageView }
         func missingLabels() -> [NSTextField] {
             descendants(document).compactMap { $0 as? NSTextField }
