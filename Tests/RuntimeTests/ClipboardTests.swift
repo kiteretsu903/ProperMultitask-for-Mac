@@ -72,6 +72,10 @@ final class ClipboardTests: XCTestCase {
             XCTAssertEqual(value.record(id: "sample", app: "", bundle: "", time: Date()).kind, kind)
         }
         XCTAssertEqual(NSColor.clipColor("#abcd")?.clipHex, "#AABBCCDD")
+        let prefix = "https://example.org/"
+        let link = prefix + String(repeating: "a", count: 8191 - prefix.count)
+        XCTAssertNotNil(ClipPayload(items: [["public.url": Data(link.utf8)]]).link)
+        XCTAssertNil(ClipPayload(items: [["public.url": Data((link + "b").utf8)]]).link)
     }
 
     func testPersistenceSearchDeduplicationAndLimits() async throws {
@@ -371,6 +375,40 @@ extension ClipboardTests {
         }
         try await waitFor("initial cards") { model.visibleRows.first?.text == "Item 246" }
         XCTAssertNil(model.selected)
+        // Browse across a page boundary where the older page is shorter.
+        model.query = "Item 1"
+        try await waitFor("search cards") { !model.scanning && model.visibleRows.first?.text == "Item 199" }
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        let content = try XCTUnwrap(model.panel?.contentView)
+        let scroll = try XCTUnwrap(descendants(content).compactMap { $0 as? NSScrollView }.first)
+        let clip = scroll.contentView
+        let document = try XCTUnwrap(scroll.documentView)
+        let initialCount = model.visibleRows.count
+        try press(124)
+        try press(51, flags: .command)
+        try await waitFor("next item selected after deletion") { model.current?.text == "Item 198" }
+        content.layoutSubtreeIfNeeded()
+        XCTAssertEqual(clip.bounds.minX, 0, accuracy: 1)
+        XCTAssertEqual(model.visibleRows.count, initialCount)
+        let last = model.rows.last?.id
+        let end = document.bounds.width - clip.bounds.width - 73
+        clip.scroll(to: NSPoint(x: end, y: 0))
+        scroll.reflectScrolledClipView(clip)
+        content.layoutSubtreeIfNeeded()
+        try await waitFor("scroll into older page") {
+            model.rows.last?.id != last && model.visibleRows.last?.id == last
+        }
+        let shift = end - clip.bounds.minX
+        let first = model.rows.first?.id
+        clip.scroll(to: NSPoint(x: 47, y: 0))
+        scroll.reflectScrolledClipView(clip)
+        content.layoutSubtreeIfNeeded()
+        try await waitFor("scroll back to newer page") {
+            model.rows.last?.id == last && model.visibleRows.first?.id == first
+        }
+        XCTAssertEqual(clip.bounds.minX, 47 + shift, accuracy: 1)
+        model.query = ""
+        try await waitFor("newest card") { model.visibleRows.first?.text == "Item 246" }
         try press(124)
         XCTAssertEqual(model.current?.text, "Item 246")
         model.kind = .text
@@ -452,6 +490,14 @@ extension ClipboardTests {
         model.pointer(NSPoint(x: anchor.midX, y: anchor.maxY + 4), event: .mouseMoved)
         model.lock()
         XCTAssertTrue(panel.canBecomeKey)
+        let saved = host.settings.clipboardOptions
+        let original = panel.frame.height
+        model.resize(cardHeight: model.options.width + 40)
+        XCTAssertEqual(panel.frame.height, original + 40, accuracy: 1)
+        XCTAssertEqual(host.settings.clipboardOptions, saved)
+        model.options.height = model.options.width + 40
+        XCTAssertEqual(panel.frame.height, original + 40, accuracy: 1)
+        XCTAssertNotEqual(host.settings.clipboardOptions, saved)
         let typed = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: panel.windowNumber, context: nil, characters: "s", charactersIgnoringModifiers: "s", isARepeat: false, keyCode: 1))
         panel.sendEvent(typed)

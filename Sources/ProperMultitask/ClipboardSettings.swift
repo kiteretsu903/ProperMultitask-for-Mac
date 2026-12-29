@@ -4,7 +4,7 @@ import TaskbarCore
 import UniformTypeIdentifiers
 
 @MainActor struct ClipboardSettings: View {
-    @ObservedObject var model: ClipboardController
+    @Bindable var model: ClipboardController
     var body: some View {
         Form {
             Section {

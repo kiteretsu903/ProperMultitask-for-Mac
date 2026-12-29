@@ -128,7 +128,6 @@ actor ClipboardStore {
                 favorite INTEGER DEFAULT 0, bytes INTEGER, payload BLOB
             );
             CREATE INDEX oversized ON clips(bytes) WHERE favorite=0;
-            CREATE INDEX recent ON clips(stamp DESC);
             CREATE INDEX pinned ON clips(favorite DESC,stamp);
             CREATE TABLE usage(id INTEGER PRIMARY KEY, total INTEGER, pinned INTEGER, items INTEGER);
             INSERT INTO usage VALUES(1,0,0,0);
@@ -150,6 +149,7 @@ actor ClipboardStore {
                     throw NSError(domain: "SQLite", code: Int(result), userInfo: [NSLocalizedDescriptionKey: String(cString: sqlite3_errmsg(db))])
                 }
                 try sql("INSERT INTO vault VALUES(?)", [key.keyCheck])
+                try prepareIndexes()
                 try sql("COMMIT")
             } else {
                 var matches = false
@@ -237,7 +237,7 @@ actor ClipboardStore {
                 try sql("UPDATE clips SET favorite=favorite+1 WHERE favorite>=?", [record.favorite])
             }
             try save(record, bytes: bytes)
-            try prune(options)
+            try enforceLimits(options)
         }
     }
 
@@ -257,7 +257,20 @@ actor ClipboardStore {
              bytes.count, try key.seal(bytes, id: id, field: "payload"), record.favorite])
     }
 
+    private func prepareIndexes() throws {
+        // SQLite appends rowid ASC to each index. Scan both keys backwards for newest first.
+        try sql("CREATE INDEX IF NOT EXISTS chronological ON clips(stamp)")
+        try sql("CREATE INDEX IF NOT EXISTS categorized ON clips(kind,stamp)")
+        try sql("DROP INDEX IF EXISTS recent")
+    }
+
     func prune(_ options: ClipboardOptions) throws {
+        // Upgrade existing stores during maintenance, never on a read or each capture.
+        try transaction { try prepareIndexes() }
+        try enforceLimits(options)
+    }
+
+    private func enforceLimits(_ options: ClipboardOptions) throws {
         if options.days > 0 {
             try sql(
                 "DELETE FROM clips WHERE favorite=0 AND stamp<=?", [Date().timeIntervalSince1970 - Double(options.days) * 86400])
@@ -302,7 +315,9 @@ actor ClipboardStore {
     private func filter(_ favorites: Bool, _ kind: ClipKind?) -> String {
         var clause = favorites ? "favorite>0" : "1"
         if let kind {
-            clause += kind == .text ? " AND kind IN (\(kind.rawValue),\(ClipKind.color.rawValue))" : " AND kind=\(kind.rawValue)"
+            // Favor the ordering index when merging text and colors or browsing by favorite position.
+            let type = kind == .text ? "kind IN (\(kind.rawValue),\(ClipKind.color.rawValue))" : "kind=\(kind.rawValue)"
+            clause += favorites || kind == .text ? " AND likely(\(type))" : " AND \(type)"
         }
         return clause
     }

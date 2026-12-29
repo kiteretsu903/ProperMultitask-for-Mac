@@ -3,11 +3,11 @@ import CryptoKit
 import SwiftUI
 import TaskbarCore
 
-@MainActor final class ClipboardController: ObservableObject {
+@MainActor @Observable final class ClipboardController {
     unowned let host: TaskbarController
     let store: ClipboardStore
-    lazy var monitor = ClipboardMonitor(self, board: .general)
-    @Published var options: ClipboardOptions {
+    @ObservationIgnored lazy var monitor = ClipboardMonitor(self, board: .general)
+    var options: ClipboardOptions {
         didSet {
             do {
                 let first = !host.settings.clipboardActivated && options.enabled
@@ -35,32 +35,32 @@ import TaskbarCore
             } catch { report(error) }
         }
     }
-    @Published var message: String?
-    @Published var rows: [ClipRecord] = []
-    @Published var selected: String?
-    @Published var searching = false
-    @Published var query = "" { didSet { if query != oldValue { reload(.first) } } }
-    @Published var favorites = false { didSet { if favorites != oldValue { reload(.first) } } }
-    @Published var kind: ClipKind? { didSet { if kind != oldValue { reload(.first) } } }
-    @Published var previewing = false { didSet { resize() } }
-    @Published var usage = (0, Int64(0), Int64(0))
-    @Published var deleted: (ClipRecord, ClipPayload)?
-    @Published var locked = false
+    var message: String?
+    var rows: [ClipRecord] = []
+    var selected: String?
+    var searching = false
+    var query = "" { didSet { if query != oldValue { reload(.first) } } }
+    var favorites = false { didSet { if favorites != oldValue { reload(.first) } } }
+    var kind: ClipKind? { didSet { if kind != oldValue { reload(.first) } } }
+    var previewing = false { didSet { resize() } }
+    var usage = (0, Int64(0), Int64(0))
+    var deleted: (ClipRecord, ClipPayload)?
+    var locked = false
     private(set) var pendingWrite: Task<Void, Never>?
     private var expiry: Timer?
     private var undoTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var matches: [String] = []
-    @Published private(set) var keyUnavailable = false
-    @Published private(set) var scanning = false
-    @Published private var queryTask: Task<Void, Never>?
+    private(set) var keyUnavailable = false
+    private(set) var scanning = false
+    private var queryTask: Task<Void, Never>?
     var loading: Bool { scanning || queryTask != nil }
     private static let pageSize = 40
     private var offset = 0
     private(set) var pageAnchor: String?
     private(set) var fromEnd = false
     private var more = false
-    @Published private var viewport = 0..<0
+    private var viewport = 0..<0
     var visibleRows: ArraySlice<ClipRecord> { rows[viewport.clamped(to: rows.indices)] }
     var panel: StickiesPanel?
     private var handoff: PanelMotion?
@@ -409,6 +409,9 @@ import TaskbarCore
         p.onEscape = { [weak self] in self?.escape() }
         p.onOpenSearch = { [weak self] in self?.startSearch() }
         p.onPanelKey = { [weak self] in self?.key($0) ?? false }
+        p.appearance = host.settings.style.appearance
+        p.prefersActiveGlass = host.settings.style.usesLiquidGlass
+        if host.settings.clipboardActivated { reload(.first) }
         let view = NSHostingView(rootView: ClipboardStrip(model: self))
         view.sizingOptions = []
         view.wantsLayer = true
@@ -439,7 +442,6 @@ import TaskbarCore
             p.makeKey()
             p.makeFirstResponder(nil)
         }
-        if host.settings.clipboardActivated { reload(.first) }
         onPresentationChanged?()
     }
     private var presentationPose: (opacity: Float, y: CGFloat)? {
@@ -461,19 +463,18 @@ import TaskbarCore
                                 alpha: CGFloat(pose.opacity))
     }
 
-    func resize() {
+    func resize(cardHeight: CGFloat? = nil) {
         guard let p = panel, visible, handoff == nil, let screen else { return }
         let bounds = screen.frame.insetBy(dx: 8, dy: 8)
         let width = min(bounds.width, max(520, CGFloat(min(usage.0, 6)) * (options.width + 10) + (usage.0 > 6 ? 64 : 20)))
-        let height = min(bounds.height, previewing ? 600 : (options.height ?? options.width) + 66)
+        let height = min(bounds.height, previewing ? 600 : (cardHeight ?? options.height ?? options.width) + 66)
         let x = min(max(anchor.midX - width / 2, bounds.minX), bounds.maxX - width)
         let y = min(anchor.maxY + HoverPopoverMotion.anchorGap, bounds.maxY - height)
-        p.appearance = host.settings.style.appearance
-        p.prefersActiveGlass = host.settings.style.usesLiquidGlass
         let plate = NSRect(x: x.rounded(), y: y, width: width, height: height)
         let inset = PreviewChrome.shadowInset
-        p.setFrame(plate.insetBy(dx: -inset, dy: -inset), display: true)
-        p.ignoresMouseEvents = !plate.contains(NSEvent.mouseLocation)
+        let frame = plate.insetBy(dx: -inset, dy: -inset)
+        if p.frame != frame { p.setFrame(frame, display: false) }
+        if cardHeight == nil { p.ignoresMouseEvents = !plate.contains(NSEvent.mouseLocation) }
     }
     func lock() {
         guard !locked else { return }
@@ -608,6 +609,7 @@ import TaskbarCore
             case 123, 124:
                 let step = selected == nil ? 0 : (event.keyCode == 123 ? -1 : 1)
                 let next = min(max(0, index + step), rows.count - 1)
+                pageAnchor = nil
                 selected = rows[next].id
                 if previewing { loadAdjacentPage(next..<(next + 1)) }
             case 115: reload(.home)

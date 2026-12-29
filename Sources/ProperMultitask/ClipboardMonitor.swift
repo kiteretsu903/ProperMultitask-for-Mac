@@ -15,7 +15,7 @@ extension ClipPayload {
     ]
     static func read(_ board: NSPasteboard, options: ClipboardOptions) -> ClipPayload? {
         guard let entries = board.pasteboardItems, !entries.isEmpty,
-            !entries.contains(where: { $0.types.contains { ignored.contains($0.rawValue) } })
+            !entries.contains(where: { $0.types.contains { ignored.contains($0.rawValue) || (!options.files && $0 == .fileURL) } })
         else { return nil }
         var items: [[String: Data]] = []
         for entry in entries {
@@ -26,7 +26,7 @@ extension ClipPayload {
             guard item.keys.contains(where: { $0 != titleType.rawValue }) else { return nil }
             let part = ClipPayload(items: [item])
             if entry.types.contains(.fileURL) {
-                guard options.files, let url = part.fileURLs.first,
+                guard let url = part.fileURLs.first,
                     url.path.hasPrefix("/"), !url.path(percentEncoded: false).utf8.contains(0)
                 else { return nil }
                 // Only local file URLs map to the paths we preview. Invalid hosts or ports can decode to nil.
@@ -66,7 +66,8 @@ extension ClipPayload {
         items.first?[type.rawValue].flatMap { String(data: $0, encoding: .utf8) }
     }
     var link: URL? {
-        guard let value = string(.URL) ?? string(.string), value.count < 8192,
+        guard let value = string(.URL) ?? string(.string),
+            value.index(value.startIndex, offsetBy: 8192, limitedBy: value.endIndex) == nil,
             let url = URL(string: value, encodingInvalidCharacters: false),
             ["http", "https"].contains(url.scheme?.lowercased()), url.host != nil
         else { return nil }
