@@ -60,7 +60,7 @@ final class StickyNotesRuntimeTests: XCTestCase {
         XCTAssertTrue(controller.isVisible && controller.isLockedOpen)
         controller.createNewNote()
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertNil(findView("stickies-search-toggle", in: controller.panel?.contentView))
+        XCTAssertNotNil(findView("stickies-search-input", in: controller.panel?.contentView))
 
         controller.createNewNote()
         let alphaID = controller.document.notes[0].id, betaID = controller.document.notes[1].id
@@ -150,7 +150,7 @@ final class StickyNotesRuntimeTests: XCTestCase {
         let second = try XCTUnwrap(findView("sticky-editor-\(notes[1].id.uuidString)", in: chrome)?.enclosingScrollView)
         func header(_ scroll: NSScrollView) -> NSPoint {
             let rect = scroll.convert(scroll.bounds, to: nil)
-            return NSPoint(x: rect.midX, y: rect.maxY + StickyStripLayout.titleSpacing + StickyStripLayout.titleBarHeight / 2)
+            return NSPoint(x: rect.midX, y: rect.maxY + StickyStripLayout.titleBarHeight / 2)
         }
         let start = header(first), end = header(second)
         controller.updateMousePassthrough(at: panel.convertPoint(toScreen: start))

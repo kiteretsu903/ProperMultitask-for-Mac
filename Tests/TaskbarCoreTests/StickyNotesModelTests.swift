@@ -93,7 +93,7 @@ final class StickyNotesModelTests: XCTestCase {
 
     func testHeightDragTracksPanelEdgeAndResizesCardsWhenScrolled() {
         for count in [2, 4, 6] {
-            // One row, a partially filled second row, then a separate row for the add button.
+            // One row, a partially filled second row, then two full rows.
             let layout = StickyStripLayout(noteCount: count, cardSize: .standard, availableWidth: 794, availableHeight: 1500)
             let resized = StickyStripLayout(noteCount: count, cardSize: .standard, customCardHeight: layout.cardHeight(afterDraggingBy: 42),
                                             availableWidth: 794, availableHeight: 1500)
@@ -121,10 +121,10 @@ final class StickyNotesModelTests: XCTestCase {
         let screen = CGRect(x: 0, y: 0, width: 1000, height: 800), visible = CGRect(x: 0, y: 36, width: 1000, height: 764), anchor = CGRect(x: 10, y: 0, width: 32, height: 32)
         let grid = StickyStripLayout.plateFrame(noteCount: 6, cardSize: .standard, anchor: anchor, screenFrame: screen, visibleFrame: visible)
         XCTAssertEqual(grid.layout.columns, 3); XCTAssertEqual(grid.layout.rowCount, 2)
-        XCTAssertFalse(grid.layout.addButtonOnNewRow); XCTAssertTrue(grid.layout.needsVerticalScroll)
+        XCTAssertTrue(grid.layout.needsVerticalScroll)
 
-        let wrappedAdd = StickyStripLayout.plateFrame(noteCount: 6, cardSize: .standard, anchor: anchor, screenFrame: CGRect(x: 0, y: 0, width: 810, height: 800), visibleFrame: visible)
-        XCTAssertEqual(wrappedAdd.layout.rowCount, 3); XCTAssertTrue(wrappedAdd.layout.addButtonOnNewRow)
+        let wrapped = StickyStripLayout(noteCount: 7, cardSize: .standard, availableWidth: 794, availableHeight: 764)
+        XCTAssertEqual(wrapped.rowCount, 3)
 
         let custom = StickyStripLayout.plateFrame(noteCount: 2, cardSize: .standard, customCardHeight: 900, anchor: anchor, screenFrame: screen, visibleFrame: CGRect(x: 0, y: 36, width: 1000, height: 900))
         XCTAssertEqual(custom.layout.cardBodyHeight, StickyStripLayout.cardHeightRange.upperBound)

@@ -7,16 +7,16 @@ struct RunningAppsLayout: Equatable {
     static let singleColumnPlateWidth: CGFloat = 304
     static let twoColumnPlateWidth: CGFloat = 468
     static let twoColumnThreshold: Int = 6
-    static let topChromeInset: CGFloat = 10
-    static let headerHeight: CGFloat = 28
+    static let topChromeInset: CGFloat = 12
+    static let headerHeight: CGFloat = 30
     static let noticeTopSpacing: CGFloat = 6
     static let noticeHeight: CGFloat = 52
-    static let scrollTopInset: CGFloat = 8
-    static let scrollBottomInset: CGFloat = 10
-    static let contentLeadingInset: CGFloat = 10
-    static let contentTrailingInset: CGFloat = 10
-    static let contentTrailingScrollInset: CGFloat = 14
-    static let cardCornerRadius: CGFloat = 14
+    static let scrollTopInset: CGFloat = 10
+    static let scrollBottomInset: CGFloat = 12
+    static let contentLeadingInset: CGFloat = 12
+    static let contentTrailingInset: CGFloat = 12
+    static let contentTrailingScrollInset: CGFloat = 16
+    static let cardCornerRadius: CGFloat = 12
     static let plateCornerRadius = cardCornerRadius + scrollBottomInset
     static let cardPadding: CGFloat = 8
     static let cardHeaderHeight: CGFloat = 20
@@ -386,7 +386,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                 HStack(spacing: 8) {
                     RunningAppIcon(entry: entry, model: model)
                     Text(entry.name)
-                        .font(.system(size: 12.5, weight: .regular))
+                        .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(isBackground ? .secondary : .primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -616,45 +616,16 @@ private struct RunningAppsScrollView<Content: View>: View {
     }
 
     private var header: some View {
-        let pillShape = Capsule(style: .continuous)
-        let pillFill = dark ? Color.white.opacity(0.11) : Color.black.opacity(0.065)
-        let pillBorder = increasedContrast
-            ? Color.primary.opacity(0.45)
-            : (dark ? Color.white.opacity(0.12) : Color.black.opacity(0.06))
-        let pillText = increasedContrast
-            ? Color.primary
-            : Color(white: dark ? 0.90 : 0.24)
-
-        return HStack(alignment: .center, spacing: 6) {
+        HStack(alignment: .center, spacing: 6) {
             Text(L10n.tr("Running Apps"))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
 
             Text(model.countSummary)
-                .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                .foregroundStyle(model.style.usesLiquidGlass ? Color.primary : pillText)
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .padding(.horizontal, 6.5)
-                .frame(minWidth: 20)
-                .frame(height: 20)
-                .background {
-                    if model.style.usesLiquidGlass {
-                        PreviewPlate(
-                            style: model.style,
-                            shape: pillShape,
-                            brightenedLightSurface: false
-                        )
-                    } else {
-                        pillShape.fill(pillFill)
-                    }
-                }
-                .overlay {
-                    if !model.style.usesLiquidGlass {
-                        pillShape.strokeBorder(pillBorder, lineWidth: 0.5)
-                    }
-                }
-                .allowedDynamicRange(.standard)
                 .accessibilityIdentifier("running-apps-count-summary")
 
             Spacer(minLength: 6)
@@ -867,12 +838,12 @@ private struct RunningAppsScrollView<Content: View>: View {
             model.handleQuitAllTap()
         } label: {
             Text(confirming ? L10n.fmt("Confirm (%lld)", displayCount) : L10n.tr("Quit Windowless"))
-                .font(.system(size: 11, weight: confirming ? .semibold : .medium))
+                .font(.system(size: 12, weight: confirming ? .semibold : .medium))
                 .foregroundStyle(foreground)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 9)
-                .frame(height: RunningAppsLayout.actionPillHeight)
+                .padding(.horizontal, 12)
+                .frame(height: RunningAppsLayout.headerHeight)
                 .background {
                     if model.style.usesLiquidGlass {
                         PreviewPlate(

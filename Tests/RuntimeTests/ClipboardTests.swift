@@ -375,6 +375,25 @@ extension ClipboardTests {
         }
         try await waitFor("initial cards") { model.visibleRows.first?.text == "Item 246" }
         XCTAssertNil(model.selected)
+        let panel = try XCTUnwrap(model.panel)
+        let strip = try XCTUnwrap(model.cardStrip)
+        let second = NSPoint(x: model.cardStride * 1.5, y: strip.bounds.midY)
+        let point = panel.convertPoint(toScreen: strip.convert(second, to: nil))
+        model.pointer(point, event: .mouseMoved)
+        XCTAssertEqual(model.current?.text, "Item 245")
+        try press(124)
+        model.pointer(point, event: .mouseMoved)
+        XCTAssertEqual(model.current?.text, "Item 244")
+        model.pointer(NSPoint(x: point.x + 1, y: point.y), event: .mouseMoved)
+        XCTAssertEqual(model.current?.text, "Item 245")
+        try press(124)
+        model.pointer(NSPoint(x: point.x + model.cardStride, y: point.y), event: .mouseMoved)
+        XCTAssertEqual(model.current?.text, "Item 244")
+        let scroller = try XCTUnwrap(strip.enclosingScrollView)
+        scroller.contentView.scroll(to: NSPoint(x: model.cardStride * 3, y: 0))
+        scroller.reflectScrolledClipView(scroller.contentView)
+        try await waitFor("scrolled past hovered card") { model.visibleRows.first?.text == "Item 243" }
+        XCTAssertNil(model.current)
         // Browse across a page boundary where the older page is shorter.
         model.query = "Item 1"
         try await waitFor("search cards") { !model.scanning && model.visibleRows.first?.text == "Item 199" }

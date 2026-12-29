@@ -37,7 +37,12 @@ import TaskbarCore
     }
     var message: String?
     var rows: [ClipRecord] = []
-    var selected: String?
+    private var selection: (id: String, viaPointer: Bool)?
+    var selected: String? {
+        get { selection?.id }
+        set { selection = newValue.map { ($0, false) } }
+    }
+    var selectionToReveal: String? { selection?.viaPointer == true ? nil : selected }
     var searching = false
     var query = "" { didSet { if query != oldValue { reload(.first) } } }
     var favorites = false { didSet { if favorites != oldValue { reload(.first) } } }
@@ -73,7 +78,9 @@ import TaskbarCore
     var canPaste: Bool { focus != nil }
     private var dismissWork: DispatchWorkItem?
     var hoverWork: DispatchWorkItem?
-    weak var search: NSTextField?
+    weak var cardStrip: NSView?
+    private var lastPointer = NSPoint.zero
+    var cardStride: CGFloat { options.width + 2 * PreviewLayout.selectionInset }
     var current: ClipRecord? { rows.first { $0.id == selected } }
     var onPresentationChanged: (() -> Void)?
 
@@ -283,7 +290,11 @@ import TaskbarCore
 
     func updateVisibleCards(_ indices: Range<Int>) {
         viewport = indices
-        if !previewing { loadAdjacentPage(visibleRows.indices) }
+        guard !previewing else { return }
+        if let selection, selection.viaPointer, !visibleRows.contains(where: { $0.id == selection.id }) {
+            self.selection = nil
+        }
+        loadAdjacentPage(visibleRows.indices)
     }
 
     private func loadAdjacentPage(_ indices: Range<Int>) {
@@ -389,6 +400,7 @@ import TaskbarCore
         if panel != nil { finishHide() }
         monitor.check()
         anchor = rect
+        lastPointer = NSEvent.mouseLocation
         self.screen = screen
         displayID = id
         target = NSWorkspace.shared.frontmostApplication
@@ -405,6 +417,7 @@ import TaskbarCore
         p.hidesOnDeactivate = false
         p.animationBehavior = .none
         p.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle]
+        p.acceptsMouseMovedEvents = true
         p.allowKeyFocus = locked
         p.onEscape = { [weak self] in self?.escape() }
         p.onOpenSearch = { [weak self] in self?.startSearch() }
@@ -466,8 +479,9 @@ import TaskbarCore
     func resize(cardHeight: CGFloat? = nil) {
         guard let p = panel, visible, handoff == nil, let screen else { return }
         let bounds = screen.frame.insetBy(dx: 8, dy: 8)
-        let width = min(bounds.width, max(520, CGFloat(min(usage.0, 6)) * (options.width + 10) + (usage.0 > 6 ? 64 : 20)))
-        let height = min(bounds.height, previewing ? 600 : (cardHeight ?? options.height ?? options.width) + 66)
+        let width = min(bounds.width, max(520, CGFloat(min(usage.0, 6)) * cardStride + (usage.0 > 6 ? 64 : 2 * StickyStripLayout.chromeInset)))
+        let chrome = 2 * StickyStripLayout.chromeInset + StickyStripLayout.topBarHeight + StickyStripLayout.topBarSpacing
+        let height = min(bounds.height, previewing ? 600 : (cardHeight ?? options.height ?? options.width) + chrome + 2 * PreviewLayout.selectionInset)
         let x = min(max(anchor.midX - width / 2, bounds.minX), bounds.maxX - width)
         let y = min(anchor.maxY + HoverPopoverMotion.anchorGap, bounds.maxY - height)
         let plate = NSRect(x: x.rounded(), y: y, width: width, height: height)
@@ -541,6 +555,19 @@ import TaskbarCore
         if NSEvent.pressedMouseButtons == 0 { panel.ignoresMouseEvents = !inside }
         let click = event == .leftMouseDown || event == .rightMouseDown
         if inside && click { lock() }
+        if event == .mouseMoved, point != lastPointer {
+            lastPointer = point
+            if inside, let strip = cardStrip, strip.window === panel {
+                let local = strip.convert(panel.convertPoint(fromScreen: point), from: nil)
+                let index = Int(local.x / cardStride)
+                let cell = NSRect(x: CGFloat(index) * cardStride, y: 0, width: cardStride, height: strip.bounds.height)
+                if strip.visibleRect.contains(local), visibleRows.indices.contains(index),
+                   cell.insetBy(dx: PreviewLayout.selectionInset, dy: PreviewLayout.selectionInset).contains(local),
+                   selection?.viaPointer != true || selected != rows[index].id {
+                    selection = (rows[index].id, true)
+                }
+            }
+        }
         if anchor.contains(point) || inside
             || (!click && HoverPopoverMotion.hoverBridgeRect(plateFrame: plate, anchorRect: anchor).contains(point))
         {
@@ -557,7 +584,7 @@ import TaskbarCore
     func startSearch() {
         lock()
         searching = true
-        panel?.makeFirstResponder(search)
+        if let panel { panel.makeFirstResponder(panel.searchField) }
     }
     func escape() {
         if previewing {
@@ -629,7 +656,7 @@ import TaskbarCore
         return typeToSearch(event)
     }
     private func typeToSearch(_ event: NSEvent) -> Bool {
-        guard let panel, search != nil, event.modifierFlags.intersection([.command, .control]).isEmpty,
+        guard let panel, panel.searchField != nil, event.modifierFlags.intersection([.command, .control]).isEmpty,
             let first = event.charactersIgnoringModifiers?.unicodeScalars.first,
             first.value >= 32, first.value < 0xf700
         else { return false }

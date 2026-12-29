@@ -7,10 +7,8 @@ public struct StickyStripLayout: Equatable, Sendable {
     public static let cardSpacing: CGFloat = 10
     public static let rowSpacing: CGFloat = 12
     public static let titleBarHeight: CGFloat = 30
-    public static let titleSpacing: CGFloat = 6
-    public static let topBarHeight: CGFloat = 26
-    public static let topBarSpacing: CGFloat = 6
-    public static let addButtonWidth: CGFloat = 46
+    public static let topBarHeight: CGFloat = 30
+    public static let topBarSpacing: CGFloat = 10
     public static let emptyCardWidth: CGFloat = 220
     public static let emptyCardHeight: CGFloat = 148
     public static let screenMargin: CGFloat = 8
@@ -24,7 +22,6 @@ public struct StickyStripLayout: Equatable, Sendable {
     public let documentSize: CGSize
     public let plateSize: CGSize
     public let needsVerticalScroll: Bool
-    public let addButtonOnNewRow: Bool
     private let dragDistanceToScrollLimit: CGFloat
 
     public func cardHeight(afterDraggingBy distance: CGFloat) -> CGFloat {
@@ -61,51 +58,21 @@ public struct StickyStripLayout: Equatable, Sendable {
             let h = min(safeHeight, Self.emptyCardHeight + Self.chromeInset * 2)
             plateSize = CGSize(width: w, height: h)
             needsVerticalScroll = false
-            addButtonOnNewRow = false
             dragDistanceToScrollLimit = 0
         } else {
-            let maxBodyForViewport = max(120, maxContentHeight - Self.topBarHeight - Self.topBarSpacing - Self.titleBarHeight - Self.titleSpacing)
+            let maxBodyForViewport = max(120, maxContentHeight - Self.topBarHeight - Self.topBarSpacing - Self.titleBarHeight)
             let requestedBody = Self.clampedCardHeight(customCardHeight ?? cardSize.cardHeight)
             cardBodyHeight = min(requestedBody, maxBodyForViewport)
-            rowHeight = Self.titleBarHeight + Self.titleSpacing + cardBodyHeight
+            rowHeight = Self.titleBarHeight + cardBodyHeight
 
             let cardW = cardSize.cardWidth
             let rawCols = min(max(1, floor((maxContentWidth + Self.cardSpacing) / (cardW + Self.cardSpacing))), Double(max(1, noteCount)))
             let cols = max(1, Int(rawCols))
             columns = cols
 
-            let fullRows = noteCount / cols
-            let remainder = noteCount % cols
-            let lastRowCardCount = remainder == 0 ? cols : remainder
-            let lastRowCardsWidth = CGFloat(lastRowCardCount) * cardW + CGFloat(max(0, lastRowCardCount - 1)) * Self.cardSpacing
-            let fitsAddOnLastRow = lastRowCardsWidth + Self.cardSpacing + Self.addButtonWidth <= maxContentWidth + 0.5
-
-            let totalRows: Int
-            let contentW: CGFloat
-            if remainder == 0 {
-                if fitsAddOnLastRow {
-                    addButtonOnNewRow = false
-                    totalRows = fullRows
-                    contentW = lastRowCardsWidth + Self.cardSpacing + Self.addButtonWidth
-                } else {
-                    addButtonOnNewRow = true
-                    totalRows = fullRows + 1
-                    contentW = lastRowCardsWidth
-                }
-            } else if fullRows == 0 {
-                addButtonOnNewRow = !fitsAddOnLastRow
-                totalRows = fitsAddOnLastRow ? 1 : 2
-                contentW = fitsAddOnLastRow ? (lastRowCardsWidth + Self.cardSpacing + Self.addButtonWidth) : lastRowCardsWidth
-            } else {
-                addButtonOnNewRow = !fitsAddOnLastRow
-                totalRows = fullRows + 1 + (fitsAddOnLastRow ? 0 : 1)
-                let fullRowWidth = CGFloat(cols) * cardW + CGFloat(max(0, cols - 1)) * Self.cardSpacing
-                let lastRowWithAdd = fitsAddOnLastRow ? (lastRowCardsWidth + Self.cardSpacing + Self.addButtonWidth) : lastRowCardsWidth
-                contentW = max(fullRowWidth, lastRowWithAdd)
-            }
-
-            rowCount = totalRows
-            let gridHeight = CGFloat(totalRows) * rowHeight + CGFloat(max(0, totalRows - 1)) * Self.rowSpacing
+            rowCount = (noteCount - 1) / cols + 1
+            let contentW = CGFloat(cols) * cardW + CGFloat(cols - 1) * Self.cardSpacing
+            let gridHeight = CGFloat(rowCount) * rowHeight + CGFloat(max(0, rowCount - 1)) * Self.rowSpacing
             documentSize = CGSize(width: min(maxContentWidth, contentW), height: gridHeight)
 
             let desiredHeight = Self.topBarHeight + Self.topBarSpacing + gridHeight + Self.chromeInset * 2
@@ -114,7 +81,7 @@ public struct StickyStripLayout: Equatable, Sendable {
             plateSize = CGSize(width: w, height: h)
             needsVerticalScroll = desiredHeight > safeHeight + 0.5
             let remainingHeight = safeHeight - desiredHeight
-            dragDistanceToScrollLimit = remainingHeight >= 0 ? remainingHeight : remainingHeight / CGFloat(totalRows)
+            dragDistanceToScrollLimit = remainingHeight >= 0 ? remainingHeight : remainingHeight / CGFloat(rowCount)
         }
     }
 

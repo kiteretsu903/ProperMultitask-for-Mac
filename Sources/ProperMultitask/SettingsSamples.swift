@@ -116,7 +116,7 @@ struct SwitcherSizeSample: View {
         }
         .padding(SwitcherLayout.selectionInset)
         .background {
-            SwitcherHighlight(contour: SwitcherLayout.selectionContour, style: style)
+            SwitcherHighlight(shape: SwitcherShape(contour: SwitcherLayout.selectionContour), style: style)
         }
         .padding(SwitcherLayout.margin)
         .background(SwitcherPlate(style: style))
@@ -783,7 +783,7 @@ struct StickySample: View {
     var body: some View {
         let palette = StickyColorPalette.palette(for: .yellow, dark: dark)
         let shape = RoundedRectangle(cornerRadius: StickyStripLayout.cardCornerRadius)
-        VStack(spacing: StickyStripLayout.titleSpacing) {
+        VStack(spacing: 0) {
             StickyNoteHeaderBar(note: Self.note, derivedTitle: L10n.tr("Weekend trip"), todoProgress: nil,
                                 dark: dark, defaultFontSize: size.fontSize, hovered: false, isFloatingWindow: false,
                                 onColorChanged: { _ in }, onToggleFloating: {}, onAdjustFontSize: { _ in }, onDelete: nil)
@@ -794,10 +794,10 @@ struct StickySample: View {
                 onContentChanged: { _ in }, onRequestEditFocus: {}, onCreateNew: {}, onDismiss: {},
                 onAdjustFontSize: { _ in }, onResetFontSize: {}, onFocusConsumed: { _ in })
                 .frame(width: size.cardWidth, height: height ?? size.cardHeight)
-                .clipShape(shape)
-                .background(shape.fill(Color(nsColor: palette.background)))
-                .overlay(shape.strokeBorder(Color(nsColor: palette.border), lineWidth: 0.75))
         }
+        .background(Color(nsColor: palette.background))
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color(nsColor: palette.border), lineWidth: 0.75))
         .frame(width: size.cardWidth).padding(.vertical, 8).frame(maxWidth: .infinity)
         .allowsHitTesting(false).accessibilityHidden(true)
     }

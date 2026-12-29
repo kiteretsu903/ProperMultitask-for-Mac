@@ -5,6 +5,7 @@ import TaskbarCore
 @MainActor final class StickiesPanel: NSPanel {
     var prefersActiveGlass = false
     var allowKeyFocus = false
+    weak var searchField: NSTextField?
     var onPanelKey: ((NSEvent) -> Bool)?
     var onEscape: (() -> Void)?
     var onOpenSearch: (() -> Void)?
@@ -1063,31 +1064,24 @@ import TaskbarCore
         guard !document.notes.isEmpty else { return }
         if mode == .hover { promoteToLockedOpen() }
         guard let sceneModel else { return }
-        let wasActive = sceneModel.isSearchActive
         sceneModel.requestFocus(noteID: nil)
         sceneModel.bumpFocusRequestRevision()
         sceneModel.isSearchActive = true
-        sceneModel.searchFocusToken = UUID()
-        if isVisible && !wasActive {
-            repositionPanel(focusSearch: true)
-        }
+        if let panel { panel.makeFirstResponder(panel.searchField) }
     }
 
-    func closeSearch(reposition: Bool = true) {
+    func closeSearch() {
         guard let sceneModel else { return }
-        let wasActive = sceneModel.isSearchActive
         sceneModel.isSearchActive = false
         sceneModel.searchQuery = ""
         sceneModel.activeSearchEditNoteID = nil
-        if wasActive, let panel, isSearchResponder(in: panel) {
+        if let panel, isSearchResponder(in: panel) {
             panel.makeFirstResponder(nil)
-        }
-        if reposition && isVisible && wasActive {
-            repositionPanel()
         }
     }
 
     func updateSearchQuery(_ query: String) {
+        if sceneModel?.isSearchActive == false { sceneModel?.isSearchActive = true }
         sceneModel?.activeSearchEditNoteID = nil
         sceneModel?.searchQuery = query
     }
@@ -1334,7 +1328,7 @@ import TaskbarCore
             clearUndoState()
         }
         if document.notes.count < 2 && sceneModel?.isSearchActive == true {
-            closeSearch(reposition: false)
+            closeSearch()
         }
         sceneModel?.setNotes(document.notes)
         syncFloatingWindows()
@@ -1679,26 +1673,18 @@ import TaskbarCore
         return (windowFrame, computed.layout)
     }
 
-    private func repositionPanel(focusSearch: Bool = false) {
+    private func repositionPanel() {
         guard let panel, let screen = currentScreen else { return }
         let computed = computePanelLayout(anchor: anchorRect, screen: screen,
                                           cardSize: currentCardSize, customCardHeight: currentCustomCardHeight)
         sceneModel?.applyLayout(computed.layout)
         let targetFrame = computed.frame
         let currentTarget = targetPanelFrame ?? panel.frame
-        guard !targetFrame.equalTo(currentTarget) else {
-            if focusSearch, mode == .locked {
-                settleHandoffMotion()
-                if let searchField = findSearchField(in: panel.contentView) {
-                    panel.makeFirstResponder(searchField)
-                }
-            }
-            return
-        }
+        guard !targetFrame.equalTo(currentTarget) else { return }
         settleHandoffMotion()
         targetPanelFrame = targetFrame
 
-        let searchFocused = focusSearch || isSearchResponder(in: panel)
+        let searchFocused = isSearchResponder(in: panel)
         let focusedEditor = searchFocused ? nil : (panel.firstResponder as? StickyMarkdownTextView)
         let focusedRange = focusedEditor?.selectedRange()
         let pendingFocusID = sceneModel?.focusedNoteID
@@ -1739,7 +1725,7 @@ import TaskbarCore
             return
         }
         if searchFocused, sceneModel?.isSearchActive == true,
-           let searchField = findSearchField(in: panel.contentView) {
+           let searchField = panel.searchField {
             panel.makeFirstResponder(searchField)
             return
         }
@@ -1754,23 +1740,12 @@ import TaskbarCore
     }
 
     private func isSearchResponder(in panel: StickiesPanel) -> Bool {
-        guard let searchField = findSearchField(in: panel.contentView) else { return false }
+        guard let searchField = panel.searchField else { return false }
         if panel.firstResponder === searchField { return true }
         if let text = panel.firstResponder as? NSText {
             return searchField.currentEditor() === text
         }
         return false
-    }
-
-    private func findSearchField(in view: NSView?) -> NSTextField? {
-        guard let view else { return nil }
-        if let field = view as? NSTextField, field.accessibilityIdentifier() == "stickies-search-input" {
-            return field
-        }
-        for subview in view.subviews {
-            if let found = findSearchField(in: subview) { return found }
-        }
-        return nil
     }
 
     private func findEditor(for noteID: UUID, in view: NSView?) -> StickyMarkdownTextView? {

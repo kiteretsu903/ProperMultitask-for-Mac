@@ -5,60 +5,6 @@ import SwiftUI
 import TaskbarCore
 import UniformTypeIdentifiers
 
-@MainActor private struct ClipSearch: NSViewRepresentable {
-    let model: ClipboardController
-    final class Delegate: NSObject, NSTextFieldDelegate {
-        let model: ClipboardController
-        init(_ model: ClipboardController) { self.model = model }
-        func controlTextDidChange(_ obj: Notification) {
-            guard let field = obj.object as? NSTextField, (field.currentEditor() as? NSTextView)?.hasMarkedText() != true else {
-                return
-            }
-            model.query = field.stringValue
-        }
-    }
-    func makeCoordinator() -> Delegate { Delegate(model) }
-    func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
-        field.placeholderString = L10n.tr("Search content or app")
-        field.isBordered = false
-        field.drawsBackground = false
-        field.focusRingType = .none
-        field.usesSingleLineMode = true
-        field.font = .systemFont(ofSize: 13)
-        field.setAccessibilityLabel(field.placeholderString)
-        field.delegate = context.coordinator
-        model.search = field
-        return field
-    }
-    func updateNSView(_ field: NSTextField, context: Context) {
-        if field.stringValue != model.query && (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
-            field.stringValue = model.query
-        }
-    }
-}
-
-private struct ClipTool: View {
-    let title: String
-    let symbol: String
-    var active = false
-    @State private var hovered = false
-    @Environment(\.isFocused) private var focused
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 15, weight: .medium))
-            .foregroundStyle(active || hovered ? Color.primary : Color.secondary)
-            .frame(width: 28, height: 28)
-            .background(Color.primary.opacity(active ? 0.16 : hovered ? 0.09 : 0), in: Circle())
-            .overlay { if focused { Circle().strokeBorder(Color.primary.opacity(0.65), lineWidth: 1.5) } }
-            .contentShape(Circle())
-            .onHover { hovered = $0 }
-            .accessibilityLabel(title)
-            .help(title)
-    }
-}
-
 private extension ClipKind {
     var symbol: String {
         switch self {
@@ -76,8 +22,11 @@ private extension ClipKind {
     @State private var initialHeight: CGFloat?
     @State private var resizing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var style: TaskbarStyle { model.host.settings.style }
+
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: StickyStripLayout.topBarSpacing) {
             if !model.host.settings.clipboardActivated && !model.options.enabled {
                 VStack(spacing: 12) {
                     Image(systemName: "doc.on.clipboard").font(.system(size: 34)).accessibilityHidden(true)
@@ -87,7 +36,7 @@ private extension ClipKind {
                         .buttonStyle(.borderedProminent).controlSize(.large)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                toolbar.frame(height: 28)
+                toolbar.frame(height: StickyStripLayout.topBarHeight)
                 if let message = model.message {
                     HStack {
                         Text(message)
@@ -131,16 +80,16 @@ private extension ClipKind {
         }
         .padding(StickyStripLayout.chromeInset)
         .background {
-            let style = model.host.settings.style
             let radius = StickyStripLayout.cardCornerRadius + StickyStripLayout.chromeInset
             PreviewPlate(style: style, shape: RoundedRectangle(cornerRadius: radius), brightenedLightSurface: false)
                 .shadow(color: .black.opacity(style.dark ? 0.24 : 0.16), radius: 12, y: 3)
         }
         .overlay(alignment: .top) {
-            Capsule().fill(.secondary).frame(width: 36, height: 3)
-                .opacity(resizing || initialHeight != nil ? 1 : 0)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: resizing)
-                .frame(width: 140, height: 12).contentShape(Rectangle())
+            let active = resizing || initialHeight != nil
+            Capsule().fill(Color.primary.opacity(contrast == .increased ? (active ? 0.78 : 0.52) : (active ? 0.34 : 0.16)))
+                .frame(width: 38, height: 4)
+                .frame(width: 140, height: StickyStripLayout.chromeInset).contentShape(Rectangle())
+                .help(L10n.tr("Drag vertically to resize card height, double-click to reset"))
                 .onHover { inside in
                     resizing = inside
                     (inside ? NSCursor.resizeUpDown : NSCursor.arrow).set()
@@ -165,16 +114,14 @@ private extension ClipKind {
     }
 
     private var toolbar: some View {
-        HStack(spacing: 4) {
-            Button { model.favorites = false } label: {
-                ClipTool(title: L10n.tr("History"), symbol: model.favorites ? "clock" : "clock.fill", active: !model.favorites)
-            }.accessibilityAddTraits(model.favorites ? [] : .isSelected)
-            Button { model.favorites = true } label: {
-                ClipTool(title: L10n.tr("Favorites"), symbol: model.favorites ? "star.fill" : "star", active: model.favorites)
-            }.accessibilityAddTraits(model.favorites ? .isSelected : [])
+        HStack(spacing: 8) {
+            PanelSearch(style: style, placeholder: L10n.tr("Search content or app"),
+                        identifier: "clipboard-search-input", query: model.query, count: nil,
+                        open: model.startSearch, change: { model.searching = true; model.query = $0 },
+                        cancel: model.escape, submit: nil)
             Spacer(minLength: 0)
             if model.deleted != nil {
-                Button { model.undo() } label: { ClipTool(title: L10n.tr("Undo"), symbol: "arrow.uturn.backward") }
+                Button { model.undo() } label: { PanelTool(style: style, title: L10n.tr("Undo"), symbol: "arrow.uturn.backward") }
             }
             Menu {
                 Picker("", selection: $model.kind) {
@@ -184,78 +131,102 @@ private extension ClipKind {
                     }
                 }.pickerStyle(.inline)
             } label: {
-                ClipTool(title: model.kind?.title ?? L10n.tr("All Types"),
+                PanelTool(style: style, title: model.kind?.title ?? L10n.tr("All Types"),
                          symbol: model.kind?.symbol ?? "line.3.horizontal.decrease", active: model.kind != nil)
             }
-            searchBar
             Menu {
                 AppMenuContent(menu: model.menu())
             } label: {
-                ClipTool(title: L10n.tr("Clipboard Settings…"), symbol: "ellipsis")
+                PanelTool(style: style, title: L10n.tr("Clipboard Settings…"), symbol: "ellipsis")
             }
+            ViewThatFits(in: .horizontal) {
+                sections(labels: true)
+                sections(labels: false)
+            }
+            .layoutPriority(1)
         }
         .buttonStyle(.plain)
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .focusEffectDisabled()
     }
 
-    private var searchBar: some View {
-        let expanded = model.searching
-        return HStack(spacing: 0) {
-            Button { model.startSearch() } label: {
-                ClipTool(title: L10n.tr("Search content or app"), symbol: "magnifyingglass")
-            }
+    private func sections(labels: Bool) -> some View {
+        HStack(spacing: 2) {
+            segment(false, title: L10n.tr("History"), symbol: "clock", labels: labels)
+            segment(true, title: L10n.tr("Favorites"), symbol: "star", labels: labels)
+        }
+        .padding(3)
+        .background(PreviewPlate(style: style, shape: Capsule(), brightenedLightSurface: false))
+    }
+
+    private func segment(_ favorites: Bool, title: String, symbol: String, labels: Bool) -> some View {
+        let selected = model.favorites == favorites
+        return Button { model.favorites = favorites } label: {
             HStack(spacing: 0) {
-                ClipSearch(model: model).frame(width: 164)
-                Button { model.escape() } label: {
-                    ClipTool(title: model.query.isEmpty ? L10n.tr("Close Filter") : L10n.tr("Clear Filter"), symbol: "xmark.circle.fill")
+                if labels {
+                    Text(title).font(.system(size: 12, weight: .medium)).padding(.horizontal, 13)
+                } else {
+                    Image(systemName: selected ? symbol + ".fill" : symbol).font(.system(size: 14, weight: .medium))
                 }
             }
-            .frame(width: expanded ? 192 : 0, alignment: .leading).clipped()
-            .opacity(expanded ? 1 : 0).accessibilityHidden(!expanded).allowsHitTesting(expanded)
+            .frame(minWidth: 44, minHeight: StickyStripLayout.topBarHeight - 6)
+            .background {
+                if selected {
+                    if style.usesLiquidGlass {
+                        PreviewPlate(style: style, shape: Capsule(), brightenedLightSurface: false)
+                    } else {
+                        Capsule().fill(.primary.opacity(0.14))
+                    }
+                }
+            }
+            .contentShape(Capsule())
         }
-        .background(Color.primary.opacity(expanded ? 0.1 : 0), in: Capsule())
-        .animation(reduceMotion ? nil : (expanded
-            ? .timingCurve(0.2, 0.9, 0.25, 1.0, duration: 0.22)
-            : .timingCurve(0.4, 0.0, 0.8, 0.4, duration: 0.18)), value: expanded)
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var cards: some View {
-        ScrollViewReader { proxy in
+        let stride = model.cardStride
+        return ScrollViewReader { proxy in
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 10) {
+                LazyHStack(spacing: 0) {
                     ForEach(model.rows) { row in
                         let selected = model.selected == row.id
                         ClipCard(model: model, row: row, full: false)
                             .frame(width: model.options.width)
-                            .overlay {
-                                if selected {
-                                    RoundedRectangle(cornerRadius: StickyStripLayout.cardCornerRadius, style: .continuous)
-                                        .inset(by: -1.5).stroke(Color.primary.opacity(0.75), lineWidth: 1.5).allowsHitTesting(false)
-                                }
-                            }
+                            .padding(PreviewLayout.selectionInset)
                             .accessibilityAddTraits(selected ? .isSelected : [])
                             .id(row.id)
                     }
                 }
-                .background {
-                    ClipPageOffset(ids: model.rows.map(\.id), anchor: model.pageAnchor, stride: model.options.width + 10)
+                .background(alignment: .leading) {
+                    if let id = model.selected, let index = model.rows.firstIndex(where: { $0.id == id }) {
+                        let shape = RoundedRectangle(cornerRadius: StickyStripLayout.cardCornerRadius + PreviewLayout.selectionInset,
+                                                     style: .continuous)
+                        SwitcherHighlight(shape: shape, style: style)
+                            .frame(width: stride)
+                            .offset(x: CGFloat(index) * stride)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.09), value: id)
+                            .allowsHitTesting(false)
+                    }
                 }
-                .onGeometryChange(for: Range<Int>.self) { [stride = model.options.width + 10] geometry in
+                .background {
+                    ClipPageOffset(model: model, ids: model.rows.map(\.id), anchor: model.pageAnchor, stride: stride)
+                }
+                .onGeometryChange(for: Range<Int>.self) { geometry in
                     guard let viewport = geometry.bounds(of: .scrollView) else { return 0..<0 }
                     // Count cards whose centers are visible, excluding the sliver of the next card.
-                    let start = max(0, Int(((viewport.minX + 5) / stride).rounded()))
-                    let end = max(start, Int(((viewport.maxX + 5) / stride).rounded()))
+                    let start = max(0, Int((viewport.minX / stride).rounded()))
+                    let end = max(start, Int((viewport.maxX / stride).rounded()))
                     return start..<end
                 } action: { indices in
                     model.updateVisibleCards(indices)
                 }
-                .padding(3)
             }
             .scrollIndicators(.hidden)
             .defaultScrollAnchor(model.fromEnd ? .trailing : .leading)
-            .onChange(of: model.selected, initial: true) { old, id in
+            .onChange(of: model.selectionToReveal, initial: true) { old, id in
                 // A page replacement can move selection to the anchor itself.
                 if let id, old == id || id != model.pageAnchor { proxy.scrollTo(id) }
             }
@@ -266,6 +237,7 @@ private extension ClipKind {
 // Shift the clip by the number of inserted or discarded cards. Targeting a card
 // with scrollTo snaps partial cards to the edge and can override the next wheel event.
 private struct ClipPageOffset: NSViewRepresentable {
+    let model: ClipboardController
     let ids: [String]
     let anchor: String?
     let stride: CGFloat
@@ -287,7 +259,11 @@ private struct ClipPageOffset: NSViewRepresentable {
         }
     }
 
-    func makeNSView(context: Context) -> Marker { Marker() }
+    func makeNSView(context: Context) -> Marker {
+        let marker = Marker()
+        model.cardStrip = marker
+        return marker
+    }
 
     func updateNSView(_ view: Marker, context: Context) {
         defer { view.ids = ids }
@@ -334,7 +310,7 @@ private struct ClipPageOffset: NSViewRepresentable {
                 if model.options.source {
                     if let source { Image(nsImage: source.icon).resizable().frame(width: 18, height: 18) }
                     (matches.source ?? Text(row.app))
-                        .lineLimit(1).font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
                 } else {
                     Text(row.kind.title)
                 }
@@ -355,7 +331,7 @@ private struct ClipPageOffset: NSViewRepresentable {
                         Image(systemName: "xmark.circle.fill")
                     }.buttonStyle(.plain)
                 }
-            }.padding(.horizontal, 10).frame(height: 34)
+            }.font(.system(size: 13, weight: .medium)).padding(.horizontal, 10).frame(height: StickyStripLayout.titleBarHeight)
                 .background(model.options.colors && model.options.source ? source?.tint.opacity(0.14) : nil)
                 .task(id: model.options.source ? row.bundle : nil) {
                     guard model.options.source else { return }
@@ -388,11 +364,10 @@ private struct ClipPageOffset: NSViewRepresentable {
         cardBody
         .background(Color(nsColor: .textBackgroundColor))
         .clipShape(shape)
+        .overlay(shape.strokeBorder(.primary.opacity(0.10), lineWidth: 0.5).allowsHitTesting(false))
         .overlay {
             if pressed { shape.fill(Color.black.opacity(0.10)).allowsHitTesting(false) }
-            else if hovered && !full { shape.fill(Color.white.opacity(0.05)).allowsHitTesting(false) }
         }
-        .overlay(shape.strokeBorder(hovered && !full ? Color.primary.opacity(0.2) : Color.clear).allowsHitTesting(false))
         .accessibilityElement(children: .contain)
         .accessibilityLabel((model.options.source ? row.app + ", " : "") + row.kind.title)
         .accessibilityAction { model.perform(row, copy: model.options.copyOnly) }

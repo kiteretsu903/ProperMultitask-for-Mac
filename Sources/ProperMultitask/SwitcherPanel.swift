@@ -31,12 +31,11 @@ struct SwitcherPlate: View {
     }
 }
 
-struct SwitcherHighlight: View {
-    let contour: ConcentricCapsule
+struct SwitcherHighlight<S: InsettableShape>: View {
+    let shape: S
     let style: TaskbarStyle
 
     var body: some View {
-        let shape = SwitcherShape(contour:contour)
         let fill = style.dark ? Color.white.opacity(style.usesLiquidGlass ? 0.23 : 0.28) : Color.black.opacity(0.18)
         if style.usesLiquidGlass, #available(macOS 26, *) {
             let glass = style.dark ? Glass.regular : .clear
@@ -467,7 +466,7 @@ private final class SwitcherThumbnail: NSView {
         let contour: ConcentricCapsule
         if case .application = items[index].id { contour = SwitcherLayout.capsuleContour }
         else { contour = SwitcherLayout.selectionContour }
-        let host = NSHostingView(rootView:SwitcherHighlight(contour:contour,style:style))
+        let host = NSHostingView(rootView:SwitcherHighlight(shape: SwitcherShape(contour: contour), style: style))
         host.sizingOptions = []
         host.frame = highlight.bounds
         host.autoresizingMask = [.width,.height]
