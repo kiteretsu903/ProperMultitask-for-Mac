@@ -292,6 +292,16 @@ struct SettingsSidebarIcon: View {
             .padding(.horizontal, 10)
             .padding(.bottom, 12)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button(action: AboutView.show) {
+                Label(L10n.tr("About"), systemImage: "info.circle")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 21)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
         .frame(width: 204)
         .frame(maxHeight: .infinity)
         .background(SettingsSidebarBackdrop())

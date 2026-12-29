@@ -495,6 +495,14 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
             }
         }
 
+        let aboutTitle = L10n.tr("About ProperMultitask")
+        let about = try XCTUnwrap(controller.statusMenu().items.first { $0.title == aboutTitle })
+        about.perform()
+        let window = try XCTUnwrap(NSApp.windows.first { $0.title == aboutTitle && $0.isVisible })
+        about.perform()
+        XCTAssertEqual(NSApp.windows.filter { $0.title == aboutTitle && $0.isVisible }, [window])
+        window.close()
+
         // Hover previews OFF + Window Switcher OFF with Taskbar ON still keeps snapshot
         // caching, Stage Manager protection, and Screen Recording permission active for
         // explicit grouped/overflow click previews.

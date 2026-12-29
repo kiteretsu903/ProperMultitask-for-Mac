@@ -4128,6 +4128,7 @@ import TaskbarCore
             }
             if !menu.items.isEmpty { menu.divider() }
         }
+        menu.command(L10n.tr("About ProperMultitask"), symbol: "info.circle", action: AboutView.show)
         menu.command(L10n.tr("Settings…"),symbol:"gearshape") { [weak self] in self?.showSettings() }
         menu.divider()
         menu.command(L10n.tr("Quit ProperMultitask")) { NSApp.terminate(nil) }

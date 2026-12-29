@@ -5,7 +5,7 @@ import TaskbarCore
 
 struct SourceCodeLink: View {
     var body: some View {
-        Link(destination: URL(string: "https://github.com/kiteretsu903/ProperMultitask-for-Mac")!) {
+        Link(destination: AboutView.repository) {
             Label(L10n.tr("Source code on GitHub"), systemImage: "arrow.up.right.square")
         }
     }

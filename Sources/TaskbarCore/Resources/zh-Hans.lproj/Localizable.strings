@@ -31,6 +31,8 @@
 "1 app kept a fallback category." = "1 个应用保留了默认分类。";
 "A category with that name already exists." = "已存在同名分类。";
 "A proper desktop experience for your Mac." = "为你的Mac打造更顺手的桌面体验。";
+"About ProperMultitask" = "关于ProperMultitask";
+"About" = "关于";
 "AI" = "AI";
 "Accessibility" = "辅助功能";
 "Action Center" = "操作中心";
@@ -216,6 +218,7 @@
 "Continuous Bar" = "连续长条";
 "Continuous bar" = "连续长条";
 "Control • ProperMultitask manages windows in the background, reads Dock badges and responds to gestures." = "控制 • ProperMultitask在后台管理窗口、读取程序坞角标并响应手势。";
+"Copy version" = "复制版本信息";
 "Could Not Import Stickies" = "无法导入便签";
 "Could not capture %@. Check Accessibility access." = "无法接管 %@。请检查辅助功能权限。";
 "Could not disable login startup: %@" = "无法关闭登录时启动：%@";
@@ -551,6 +554,7 @@
 "Move to Trash…" = "移到废纸篓…";
 "Move up" = "上移";
 "Move “%@” to the Trash?" = "将“%@”移到废纸篓？";
+"Multitasking for Mac, done right." = "让Mac多任务处理更得心应手。";
 "Music" = "音乐";
 "Name" = "按名称";
 "Navigate grid" = "在网格中导航";
@@ -605,6 +609,7 @@
 "Only apps in Other" = "仅“其他”中的应用";
 "Only available for apps shown in the Dock (pinned or running)." = "仅对显示在程序坞中的已固定或运行中应用有效。";
 "Open App Panel with %@." = "按%@打开应用面板。";
+"Open Source Licenses" = "开源许可";
 "Open" = "打开";
 "Open %@ Settings" = "打开“%@”设置";
 "Open App Panel" = "打开应用面板";
@@ -744,6 +749,7 @@
 "Replaced stickies with %lld imported stickies." = "已替换为导入的 %lld 条便签。";
 "Replaced stickies with 1 imported sticky." = "已替换为导入的 1 条便签。";
 "Replay" = "重新播放";
+"Report Issue" = "报告问题";
 "Required" = "必需";
 "Required for shortcuts, gestures, and badges." = "用于快捷键、手势和通知角标。";
 "Required for windows, shortcuts, and gestures." = "用于窗口管理、快捷键和手势。";
@@ -1035,6 +1041,7 @@
 "Using Rectangle (inherits Rectangle gaps, cycling, and restore history)." = "正在使用 Rectangle（继承其边距、循环切换与历史恢复功能）。";
 "Using macOS Window Tiling." = "正在使用 macOS 窗口拼贴。";
 "Utilities" = "工具";
+"Version %@" = "版本%@";
 "Video" = "视频";
 "Wait for the installed application scan to finish." = "请等待已安装应用的扫描完成。";
 "Waiting for desktop state" = "正在等待桌面状态";

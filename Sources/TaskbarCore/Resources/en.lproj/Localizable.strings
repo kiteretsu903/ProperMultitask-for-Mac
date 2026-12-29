@@ -31,6 +31,8 @@
 "1 app kept a fallback category." = "1 app kept a fallback category.";
 "A category with that name already exists." = "A category with that name already exists.";
 "A proper desktop experience for your Mac." = "A proper desktop experience for your Mac.";
+"About ProperMultitask" = "About ProperMultitask";
+"About" = "About";
 "AI" = "AI";
 "Accessibility" = "Accessibility";
 "Action Center" = "Action Center";
@@ -216,6 +218,7 @@
 "Continuous Bar" = "Continuous Bar";
 "Continuous bar" = "Continuous bar";
 "Control • ProperMultitask manages windows in the background, reads Dock badges and responds to gestures." = "Control • ProperMultitask manages windows in the background, reads Dock badges and responds to gestures.";
+"Copy version" = "Copy version";
 "Could Not Import Stickies" = "Could Not Import Stickies";
 "Could not capture %@. Check Accessibility access." = "Could not capture %@. Check Accessibility access.";
 "Could not disable login startup: %@" = "Could not disable login startup: %@";
@@ -551,6 +554,7 @@
 "Move to Trash…" = "Move to Trash…";
 "Move up" = "Move up";
 "Move “%@” to the Trash?" = "Move “%@” to the Trash?";
+"Multitasking for Mac, done right." = "Multitasking for Mac, done right.";
 "Music" = "Music";
 "Name" = "Name";
 "Navigate grid" = "Navigate grid";
@@ -605,6 +609,7 @@
 "Only apps in Other" = "Only apps in Other";
 "Only available for apps shown in the Dock (pinned or running)." = "Only available for apps shown in the Dock (pinned or running).";
 "Open App Panel with %@." = "Open App Panel with %@.";
+"Open Source Licenses" = "Open Source Licenses";
 "Open" = "Open";
 "Open %@ Settings" = "Open %@ Settings";
 "Open App Panel" = "Open App Panel";
@@ -744,6 +749,7 @@
 "Replaced stickies with %lld imported stickies." = "Replaced stickies with %lld imported stickies.";
 "Replaced stickies with 1 imported sticky." = "Replaced stickies with 1 imported sticky.";
 "Replay" = "Replay";
+"Report Issue" = "Report Issue";
 "Required" = "Required";
 "Required for shortcuts, gestures, and badges." = "Required for shortcuts, gestures, and badges.";
 "Required for windows, shortcuts, and gestures." = "Required for windows, shortcuts, and gestures.";
@@ -1035,6 +1041,7 @@
 "Using Rectangle (inherits Rectangle gaps, cycling, and restore history)." = "Using Rectangle (inherits Rectangle gaps, cycling, and restore history).";
 "Using macOS Window Tiling." = "Using macOS Window Tiling.";
 "Utilities" = "Utilities";
+"Version %@" = "Version %@";
 "Video" = "Video";
 "Wait for the installed application scan to finish." = "Wait for the installed application scan to finish.";
 "Waiting for desktop state" = "Waiting for desktop state";
