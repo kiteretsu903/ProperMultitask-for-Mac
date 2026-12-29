@@ -2396,6 +2396,11 @@ final class ShelfTile: NSView {
         suspendPointerLight()
         updateRootHeaderVisibility(forFolderClose:true)
         let reduced = ShelfInteractionMotion.reduced || folderMorph == nil
+        // A drag can open a displaced, enlarged tile. Keep the original path
+        // during reversals, but return to the settled slot after opening.
+        if closing, previous == nil, let frame = expandedPlate?.thumbnailFrame(in:layer!) {
+            folderMorph?.anchor = frame
+        }
         if !reduced { folderMorph?.prepare(in:self,closing:closing) }
         let motion = ShelfFolderMotion(closing:closing,reduced:reduced,previous:previous)
         folderMotion = motion
@@ -2451,7 +2456,9 @@ final class ShelfTile: NSView {
             guard let self, self.contentMotionEnd === finishItem else { return }
             finishItem.perform()
             if let info = self.latestDrag { _ = self.dragUpdate(info) }
-            if let window = self.window, window.isVisible {
+            // A stationary pointer would relight the rim after it has settled.
+            // Resume the root glow on the next pointer event.
+            if !closing, let window = self.window, window.isVisible {
                 self.updatePointerLight(at: window.mouseLocationOutsideOfEventStream)
             }
         }
@@ -2916,6 +2923,19 @@ final class ShelfTile: NSView {
         scroll.canvas = self
         pageLayout = content.pageLayout
         offset = 0
+    }
+    // A drop into the open folder compacts Home before it becomes visible again.
+    func removeRetainedRootItem(_ id: String) {
+        guard var saved = retainedRoot, let index = saved.items.firstIndex(where: { $0.id == id }) else { return }
+        saved.items.remove(at:index)
+        retainedRoot = saved
+        let geometry = saved.layout.geometry
+        geometry.anchors = saved.items.map { rootPositions[$0.id] }
+        geometry.footprints.remove(at:index)
+        geometry.count = saved.items.count
+        saved.layout.invalidate()
+        saved.content.frame.size = geometry.contentSize
+        saved.content.present(saved.items)
     }
     /// Keep the concealed source in the same root geometry a later close uses.
     private func layoutRetainedRoot() {

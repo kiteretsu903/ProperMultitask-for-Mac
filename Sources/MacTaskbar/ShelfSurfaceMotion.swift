@@ -151,7 +151,7 @@ import SwiftUI
     private let previewGrid = CALayer()
     private var icons: [String:CALayer] = [:]
     private var targets: [ShelfTile] = []
-    let anchor: NSRect
+    var anchor: NSRect
     let overlay = ShelfDragOverlay()
     let sourceBadgeLayer = CALayer()
     var closingBadge: String?

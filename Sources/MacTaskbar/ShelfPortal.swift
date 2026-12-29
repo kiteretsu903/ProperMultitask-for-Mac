@@ -3419,6 +3419,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         canvas?.pageLayout.preparedPageRange = nil
         let shouldRestore = restore && !dragCommitted
         let folderDrop = dragCommitted && intent.folder != nil
+        let rootSource = folderDrop && dragOrigin?.0 == nil && browsePreferences.mode == .custom ? dragID : nil
         if shouldRestore && !nativeEnded { canvas?.finishLiftImmediately() }
         if dragCommitted { intent.focus = dragID }
         canvas?.draggingProjection = false
@@ -3430,6 +3431,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             project()
             // The drop can create a page or interrupt a turn. Resolve the
             // selected item's final page before the lift returns to its tile.
+            if let rootSource { canvas?.removeRetainedRootItem(rootSource) }
             if folderDrop { reflow(followingSelection:true) }
         }
         if shouldRestore, intent.folder != nil, let canvas { canvas.window?.makeFirstResponder(canvas.content) }
