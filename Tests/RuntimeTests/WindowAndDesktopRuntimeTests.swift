@@ -184,12 +184,28 @@ final class WindowAndDesktopRuntimeTests: XCTestCase {
 
         let desktop = FakeDesktopMonitor()
         var system = ShelfGestureSystemSettings(occupiedSwipeFingers: []), rectRunning = false, trusted = true
+        let withoutTiling = WindowGlobalGesture(
+            bus: bus, desktop: desktop, systemSettings: { system }, permission: { true },
+            makeMonitor: { _ in FakeDeviceMonitor() }, rectangleInstalled: { true },
+            rectangleRunning: { rectRunning }, supportsMacOSTiling: false
+        )
+        var config = WindowGestureSettings()
+        withoutTiling.configure(settings: config, excludedApps: [])
+        XCTAssertTrue(withoutTiling.needsRectangleLaunch)
+        config.enabled = false
+        withoutTiling.configure(settings: config, excludedApps: [])
+        XCTAssertFalse(withoutTiling.needsRectangleLaunch)
+        withoutTiling.stop()
+
         let gesture = WindowGlobalGesture(
             bus: bus, desktop: desktop, systemSettings: { system }, permission: { trusted },
             makeMonitor: { _ in FakeDeviceMonitor() }, rectangleInstalled: { true },
             rectangleRunning: { rectRunning }, supportsMacOSTiling: true
         )
-        var config = WindowGestureSettings(); config.enabled = true; config.snapMode = .automatic; config.left = .firstThird
+        config.enabled = true
+        gesture.configure(settings: config, excludedApps: [])
+        XCTAssertFalse(gesture.needsRectangleLaunch)
+        config.left = .firstThird
         gesture.configure(settings: config, excludedApps: [])
         XCTAssertTrue(gesture.registered); XCTAssertEqual(gesture.resolvedEngine, .macOS); XCTAssertTrue(gesture.needsEngineAlert)
         let engineFeedback = gesture.settingsFeedback

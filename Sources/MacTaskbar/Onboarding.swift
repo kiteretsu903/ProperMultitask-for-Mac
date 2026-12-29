@@ -38,10 +38,10 @@ extension View {
         let controller = delegate.controller!
         model = SettingsPanelModel(settings: controller.settings, controller: controller)
         hasRectangle = controller.rectangle.installed
-        hasLayoutHelper = controller.rectangle.supportsLayoutHelper
         let trackpad = ShelfGestureSystemSettings.read()
         if #available(macOS 15, *) { swipeFingers = trackpad.availableSwipeFingers }
         else { swipeFingers = hasRectangle ? trackpad.availableSwipeFingers : nil }
+        hasLayoutHelper = swipeFingers != nil && controller.rectangle.supportsLayoutHelper
         if !trackpad.hasTrackpad {
             gestureUnavailableReason = L10n.tr("No trackpad connected")
         } else if trackpad.availableSwipeFingers == nil {
@@ -130,6 +130,8 @@ extension View {
                 _ = await r.flush(c)
             }
             if launch && r.running == nil { c.launchRectangleInBackground() }
+        } else if c.windowGesture.needsRectangleLaunch {
+            c.launchRectangleInBackground()
         }
         finish()
         c.showSettings(page: .general)

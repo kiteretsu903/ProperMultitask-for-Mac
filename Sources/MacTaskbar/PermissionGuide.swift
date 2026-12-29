@@ -550,10 +550,10 @@ private struct GuideCard: View {
                     if !panel.isVisible {
                         host?.orderOut(nil)
                         panel.orderFrontRegardless()
-                        // Start the 1.5s hold after layout and presentation. The pointer already
+                        // Start the 2.5s hold after layout and presentation. The pointer already
                         // waits 1.2s on every loop, including Replay.
                         if initialPlayback == .distantFuture {
-                            initialPlayback = Date.now.addingTimeInterval(0.3)
+                            initialPlayback = Date.now.addingTimeInterval(1.3)
                         }
                     }
                 } else if anchor != nil {
