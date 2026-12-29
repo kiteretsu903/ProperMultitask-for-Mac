@@ -161,6 +161,91 @@ import XCTest
         }
     }
 
+    func testInventoryIconsMatchLaunchAndStayLoadedDuringModifierChanges() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let snapshot = sampleSnapshot()
+        let monitor = RunningAppsMonitor()
+        let popover = RunningAppsController()
+        defer { popover.hide(animated: false); monitor.stop() }
+        let browser = snapshot.running[1]
+        let icon = NSImage(size: NSSize(width: 24, height: 24))
+        let pid = try XCTUnwrap(browser.pid)
+        let launch = try XCTUnwrap(browser.processStartTime)
+        XCTAssertTrue(monitor.icon(for: browser, appIcons: [.init(pid: pid, launched: launch): icon]) === icon)
+        XCTAssertFalse(monitor.icon(for: browser, appIcons: [.init(pid: pid, launched: launch - 1): icon]) === icon)
+
+        var requests = [String]()
+        popover.snapshotProvider = { snapshot }
+        popover.iconProvider = { requests.append($0.id); return icon }
+        let anchor = NSRect(x: screen.frame.midX, y: screen.frame.minY + 40, width: 48, height: 32)
+        popover.open(at: anchor, on: screen, style: TaskbarStyle(), mode: .hover)
+        let panel = try XCTUnwrap(popover.panel)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+        XCTAssertTrue(requests.contains(browser.id))
+        requests.removeAll()
+        popover.sceneModel?.optionKeyPressed.toggle()
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+        XCTAssertTrue(requests.isEmpty)
+    }
+
+    func testResizingDuringHandoffKeepsPlateInMotion() throws {
+        _ = NSApplication.shared
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        let screen = try XCTUnwrap(NSScreen.main)
+        let anchor = NSRect(x: screen.frame.midX, y: screen.frame.minY + 40, width: 48, height: 32)
+        let source = HoverPopoverPose(plateFrame: anchor.offsetBy(dx: -180, dy: 60), alpha: 1)
+        let popover = RunningAppsController()
+        defer { popover.hide(animated: false) }
+        popover.open(at: anchor, on: screen, style: TaskbarStyle(), mode: .hover, handoffFrom: source)
+        let display = try XCTUnwrap(popover.displayID)
+        let before = try XCTUnwrap(popover.visiblePlatePose(on: display))
+        popover.updateSnapshot(sampleSnapshot())
+        let after = try XCTUnwrap(popover.visiblePlatePose(on: display))
+        XCTAssertEqual(after.plateFrame.midX, before.plateFrame.midX, accuracy: 1)
+        XCTAssertEqual(after.plateFrame.height, before.plateFrame.height, accuracy: 1)
+        popover.promoteToLockedOpen()
+        XCTAssertTrue(popover.isLockedOpen)
+        XCTAssertTrue(popover.panel?.contentView is RunningAppsChrome)
+    }
+
+    func testContextMenuResolvesTheCurrentRowAfterScrolling() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let anchor = NSRect(x: screen.frame.midX, y: screen.frame.minY + 40, width: 48, height: 32)
+        let rows = (0..<48).map { entry("app-\($0)", pid: Int32(5000 + $0), bundleID: "test.app\($0)",
+                                       name: "App \($0)", section: .running, windows: 1) }
+        let popover = RunningAppsController()
+        defer { popover.hide(animated: false) }
+        popover.snapshotProvider = { RunningAppsSnapshot(noOpenWindows: [], running: rows, background: [], hasWindowAccess: true) }
+        var requests = [String]()
+        popover.contextMenuProvider = { requests.append($0.id); return AppMenu() }
+        popover.open(at: anchor, on: screen, style: TaskbarStyle(), mode: .hover)
+        let panel = try XCTUnwrap(popover.panel)
+        let root = try XCTUnwrap(panel.contentView)
+        root.layoutSubtreeIfNeeded()
+        func findScrollView(_ view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            return view.subviews.lazy.compactMap(findScrollView).first
+        }
+        let scroll = try XCTUnwrap(findScrollView(root))
+        let doc = try XCTUnwrap(scroll.documentView)
+        let point = doc.convert(NSPoint(x: 80, y: 60), to: nil)
+        for offset in [CGFloat.zero, RunningAppsLayout.rowHeight + RunningAppsLayout.rowVerticalSpacing] {
+            doc.scroll(NSPoint(x: 0, y: offset))
+            root.layoutSubtreeIfNeeded()
+            panel.displayIfNeeded()
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1))
+            NSApp.postEvent(event, atStart: true)
+            NSApp.sendEvent(try XCTUnwrap(NSApp.nextEvent(matching: .rightMouseDown, until: .distantPast, inMode: .default, dequeue: true)))
+        }
+        XCTAssertEqual(requests, [rows[0].id, rows[2].id])
+    }
+
     func testHoverClickTriggerWarmPanelLifecycleAndContextMenus() async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)

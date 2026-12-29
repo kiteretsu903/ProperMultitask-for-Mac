@@ -77,7 +77,6 @@ import TaskbarCore
     private var idleReleaseWork: DispatchWorkItem?
     private var noticeDismissWork: DispatchWorkItem?
     private var isAnimatingOut = false
-    private var targetPanelFrame: NSRect?
     private var lastVisibleDisplayID: UInt32?
     private var handoffMotion: PanelMotion?
     private var handoffMotionDestination: NSRect?
@@ -138,7 +137,6 @@ import TaskbarCore
         presentationCompletionWork?.cancel()
         presentationCompletionWork = nil
         isAnimatingOut = false
-        targetPanelFrame = nil
         lastVisibleDisplayID = nil
         removeModifierMonitors()
         panel = nil
@@ -146,15 +144,14 @@ import TaskbarCore
         sceneModel = nil
     }
 
-    private func stopHandoffMotion(restoreContent: Bool) {
-        let hadMotion = handoffMotion != nil || handoffMotionDestination != nil
-        let restoredFrame = handoffMotionDestination ?? targetPanelFrame
+    private func stopHandoffMotion() {
+        guard let restoredFrame = handoffMotionDestination else { return }
         if let motion = handoffMotion {
             _ = motion.interrupt()
             handoffMotion = nil
         }
         handoffMotionDestination = nil
-        guard hadMotion, restoreContent, let panel, let chrome else { return }
+        guard let panel, let chrome else { return }
         if panel.isVisible {
             panel.disableScreenUpdatesUntilFlush()
         }
@@ -168,7 +165,7 @@ import TaskbarCore
             layer.anchorPoint = .zero
             layer.position = .zero
         }
-        if let restoredFrame, !panel.frame.equalTo(restoredFrame) {
+        if !panel.frame.equalTo(restoredFrame) {
             panel.setFrame(restoredFrame, display: false)
         }
         if panel.contentView !== chrome {
@@ -177,26 +174,6 @@ import TaskbarCore
         }
         chrome.frame = NSRect(origin: .zero, size: panel.frame.size)
         chrome.clearCrossHandoffContentFade()
-        CATransaction.commit()
-    }
-
-    private func settleHandoffMotion() {
-        guard handoffMotion != nil || handoffMotionDestination != nil else { return }
-        let destination = handoffMotionDestination ?? targetPanelFrame
-        stopHandoffMotion(restoreContent: true)
-        guard let panel, let chrome else { return }
-        panel.disableScreenUpdatesUntilFlush()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if let destination {
-            panel.setFrame(destination, display: false)
-        }
-        chrome.frame = NSRect(origin: .zero, size: panel.frame.size)
-        chrome.needsLayout = true
-        chrome.layoutSubtreeIfNeeded()
-        panel.alphaValue = 1
-        let plateRect = Self.plateRect(forWindowFrame: panel.frame)
-        panel.ignoresMouseEvents = !plateRect.contains(NSEvent.mouseLocation)
         CATransaction.commit()
     }
 
@@ -351,8 +328,10 @@ import TaskbarCore
         let previousDisplayID = displayID
         let wasVisible = isVisible
         let wasAnimatingOut = isAnimatingOut
-        let interruptedPose = wasAnimatingOut ? chrome?.presentationMotionState : nil
-        stopHandoffMotion(restoreContent: true)
+        let interruptedHandoff = wasAnimatingOut && handoffMotionDestination != nil
+            ? visiblePlatePose(on: destinationID) : nil
+        let interruptedPose = wasAnimatingOut && handoffMotionDestination == nil ? chrome?.presentationMotionState : nil
+        stopHandoffMotion()
         presentationCompletionWork?.cancel()
         presentationCompletionWork = nil
         idleReleaseWork?.cancel()
@@ -376,7 +355,6 @@ import TaskbarCore
 
         let computed = computePanelLayout(anchor: anchor, screen: screen, snapshot: snapshot)
         let targetFrame = computed.frame
-        targetPanelFrame = targetFrame
 
         let p: RunningAppsPanel
         if let existing = panel {
@@ -416,8 +394,8 @@ import TaskbarCore
             needsVerticalScroll: computed.layout.needsVerticalScroll
         )
         if model.style != style { model.style = style }
-        model.optionKeyPressed = NSEvent.modifierFlags.contains(.option)
         sceneModel = model
+        updateOptionKeyState(NSEvent.modifierFlags.contains(.option))
 
         let contentChrome: RunningAppsChrome
         if let existingChrome = chrome {
@@ -449,32 +427,12 @@ import TaskbarCore
         generation = token
         let alreadyOnDisplay = wasVisible && previousDisplayID == destinationID && p.isVisible
 
-        if let handoffFrom, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, !alreadyOnDisplay {
+        if let source = handoffFrom ?? interruptedHandoff, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, !alreadyOnDisplay {
             contentChrome.setPresentationPose(opacity: 1, translationY: 0)
-            let sourceFrame = handoffFrom.motionSourceWindowFrame(
-                forTargetWindowFrame: targetFrame.integral,
-                plateInsets: Self.plateInsets
-            )
-            let replacement = (p.contentView === contentChrome) ? nil : contentChrome
-            if replacement != nil {
-                contentChrome.removeFromSuperview()
+            startHandoff(from: source, to: targetFrame, panel: p)
+            if handoffFrom != nil {
+                contentChrome.animateCrossHandoffContentFadeIn()
             }
-            handoffMotionDestination = targetFrame.integral
-            handoffMotion = PanelMotion(
-                panel: p,
-                to: targetFrame,
-                alpha: 1,
-                curve: HoverPopoverMotion.handoffCurve(from: handoffFrom.plateFrame, to: plateRect),
-                from: (frame: sourceFrame, alpha: handoffFrom.alpha),
-                content: replacement
-            ) { [weak self] in
-                guard let self else { return }
-                self.handoffMotion = nil
-                self.handoffMotionDestination = nil
-                guard self.generation == token else { return }
-                self.updateMousePassthrough(at: NSEvent.mouseLocation)
-            }
-            contentChrome.animateCrossHandoffContentFadeIn()
             if targetMode == .locked {
                 NSApp.activate(ignoringOtherApps: true)
                 p.orderFrontRegardless()
@@ -488,7 +446,7 @@ import TaskbarCore
 
         contentChrome.clearCrossHandoffContentFade()
 
-        if !alreadyOnDisplay || !p.frame.equalTo(targetFrame) {
+        if !p.frame.equalTo(targetFrame) {
             p.setFrame(targetFrame, display: alreadyOnDisplay)
             contentChrome.frame = NSRect(origin: .zero, size: targetFrame.size)
             contentChrome.needsLayout = true
@@ -519,14 +477,14 @@ import TaskbarCore
             p.orderFrontRegardless()
         }
 
-        let openDuration: TimeInterval = 0.20
+        let openDuration = HoverPopoverMotion.openDuration
         contentChrome.animatePresentation(
             fromOpacity: startOpacity,
             toOpacity: 1,
             fromY: startY,
             toY: 0,
             duration: openDuration,
-            timing: CAMediaTimingFunction(controlPoints: 1.0 / 3, 1, 2.0 / 3, 1)
+            timing: HoverPopoverMotion.openTiming
         )
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.generation == token else { return }
@@ -538,9 +496,38 @@ import TaskbarCore
         onPresentationChanged?()
     }
 
+    private func startHandoff(from source: HoverPopoverPose, to target: NSRect, panel: RunningAppsPanel) {
+        let sourceFrame = source.motionSourceWindowFrame(
+            forTargetWindowFrame: target.integral,
+            plateInsets: Self.plateInsets
+        )
+        let movingContent = handoffMotion == nil ? nil : chrome
+        _ = handoffMotion?.interrupt()
+        movingContent?.removeFromSuperview()
+        handoffMotionDestination = target.integral
+        handoffMotion = PanelMotion(
+            panel: panel,
+            to: target,
+            alpha: 1,
+            curve: HoverPopoverMotion.handoffCurve(from: source.plateFrame, to: Self.plateRect(forWindowFrame: target)),
+            from: (frame: sourceFrame, alpha: source.alpha),
+            content: movingContent
+        ) { [weak self] in
+            guard let self else { return }
+            self.handoffMotion = nil
+            self.handoffMotionDestination = nil
+            self.updateMousePassthrough(at: NSEvent.mouseLocation)
+        }
+    }
+
     func promoteToLockedOpen() {
         guard mode == .hover, let panel else { return }
-        settleHandoffMotion()
+        if handoffMotion != nil {
+            // The moving host intercepts hit tests. A click must unlock the actual controls immediately.
+            stopHandoffMotion()
+            chrome?.layoutSubtreeIfNeeded()
+            panel.ignoresMouseEvents = !containsPoint(NSEvent.mouseLocation)
+        }
         mode = .locked
         stopHoverDismiss()
         panel.allowKeyFocus = true
@@ -558,7 +545,6 @@ import TaskbarCore
         presentationCompletionWork = nil
         mode = .hidden
         displayID = nil
-        targetPanelFrame = nil
         postActionGraceUntil = 0
         generation = UUID()
         finalizeHiddenState(orderOut: true)
@@ -574,12 +560,10 @@ import TaskbarCore
         if isAnimatingOut && animated && panel?.isVisible == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             return
         }
-        let activeHandoffDestination = handoffMotionDestination ?? targetPanelFrame
         presentationCompletionWork?.cancel()
         presentationCompletionWork = nil
         mode = .hidden
         displayID = nil
-        targetPanelFrame = nil
         postActionGraceUntil = 0
 
         let hideToken = UUID()
@@ -600,15 +584,12 @@ import TaskbarCore
             return
         }
 
-        let closeDuration: TimeInterval = 0.16
-        let closeTiming = CAMediaTimingFunction(controlPoints: 1.0 / 3, 0, 2.0 / 3, 1.0 / 3)
+        let closeDuration = HoverPopoverMotion.closeDuration
+        let closeTiming = HoverPopoverMotion.closeTiming
         if let motion = handoffMotion {
-            let liveFrame = motion.visibleFrame
-            let liveAlpha = motion.visibleAlpha
-            let dest = activeHandoffDestination ?? panel.frame
-            _ = motion.interrupt()
+            let dest = motion.destination
+            let (liveFrame, liveAlpha) = motion.interrupt()
             handoffMotion = nil
-            handoffMotionDestination = dest
             isAnimatingOut = true
             if let layer = chrome?.layer {
                 let sx = liveFrame.width / max(1, dest.width)
@@ -685,7 +666,7 @@ import TaskbarCore
                 panel.orderOut(nil)
             }
         }
-        stopHandoffMotion(restoreContent: true)
+        stopHandoffMotion()
         presentationCompletionWork?.cancel()
         presentationCompletionWork = nil
         idleReleaseWork?.cancel()
@@ -725,6 +706,7 @@ import TaskbarCore
     }
 
     func updateSnapshot(_ snapshot: RunningAppsSnapshot) {
+        guard currentSnapshot != snapshot else { return }
         currentSnapshot = snapshot
         if let notice = sceneModel?.backgroundStopNotice,
            !snapshot.background.contains(where: { $0.id == notice.entryID }) {
@@ -867,7 +849,10 @@ import TaskbarCore
 
     func updateMousePassthrough(at point: NSPoint) {
         guard isVisible, let panel, panel.isVisible, NSEvent.pressedMouseButtons == 0 else { return }
-        panel.ignoresMouseEvents = !(visibleFrame?.contains(point) ?? false)
+        let ignores = !(visibleFrame?.contains(point) ?? false)
+        if panel.ignoresMouseEvents != ignores {
+            panel.ignoresMouseEvents = ignores
+        }
     }
 
     func pointerEvent(
@@ -1012,15 +997,16 @@ import TaskbarCore
             needsVerticalScroll: computed.layout.needsVerticalScroll
         )
 
-        let desiredDestination = computed.frame.integral
-        if let activeDest = handoffMotionDestination, activeDest.equalTo(desiredDestination) {
-            targetPanelFrame = computed.frame
-            return
+        if let motion = handoffMotion {
+            guard motion.destination != computed.frame.integral else { return }
+            // Background results can resize the destination while the plate is still moving.
+            if let displayID, let source = visiblePlatePose(on: displayID),
+               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                startHandoff(from: source, to: computed.frame, panel: panel)
+                return
+            }
+            stopHandoffMotion()
         }
-        if handoffMotion != nil || handoffMotionDestination != nil {
-            settleHandoffMotion()
-        }
-        targetPanelFrame = computed.frame
         if !panel.frame.equalTo(computed.frame) {
             panel.setFrame(computed.frame, display: true)
             chrome?.frame = NSRect(origin: .zero, size: computed.frame.size)

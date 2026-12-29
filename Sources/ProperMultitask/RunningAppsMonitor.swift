@@ -90,7 +90,7 @@ private final class LaunchServicesBackgroundAPI: @unchecked Sendable {
         copyMatchingApplications != nil && copyApplicationInformation != nil && asnToUInt64 != nil
     }
 
-    func queryExitedForegroundApps() -> [QueriedBackgroundApp] {
+    func queryExitedForegroundApps(prefilter: Bool = false) -> [QueriedBackgroundApp] {
         guard #available(macOS 27.0, *),
               let copyMatchingApplications,
               let copyApplicationInformation,
@@ -98,7 +98,12 @@ private final class LaunchServicesBackgroundAPI: @unchecked Sendable {
             return []
         }
 
-        let criteria: [CFString: Any] = [Self.includeExitedKey as CFString: kCFBooleanTrue as Any]
+        var criteria: [CFString: Any] = [Self.includeExitedKey as CFString: kCFBooleanTrue as Any]
+        // Only prefilter display refreshes. Stop checks need the complete set of competing instances.
+        if prefilter {
+            criteria["ApplicationType" as CFString] = "Foreground" as CFString
+            criteria[Self.exitedWithSubordinatesKey as CFString] = kCFBooleanTrue as Any
+        }
         guard let asns = copyMatchingApplications(Self.defaultSessionID, criteria as CFDictionary)?
             .takeRetainedValue() as? [AnyObject] else {
             return []
@@ -326,22 +331,27 @@ final class RunningAppsMonitor {
 
     func snapshot(
         windows: [TrackedWindow],
-        verifiedWindowPIDs: Set<Int32>,
+        verifiedWindowLaunches: [Int32: TimeInterval],
         hasWindowAccess: Bool,
         excludedQuitAllBundleIDs: Set<String>
     ) -> RunningAppsSnapshot {
         let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        var verifiedWindowPIDs: Set<Int32> = []
         let liveApps: [LiveRunningApp] = NSWorkspace.shared.runningApplications.compactMap { app in
             guard app.activationPolicy == .regular, !app.isTerminated, app.processIdentifier > 0 else {
                 return nil
             }
             let pid = app.processIdentifier
+            let launch = ProcessLaunch.kernelTime(pid)
+            if let launch, launch == verifiedWindowLaunches[pid] {
+                verifiedWindowPIDs.insert(pid)
+            }
             let bundleID = app.bundleIdentifier ?? ""
             let bundlePath = app.bundleURL?.path
             let name = Self.displayName(for: app)
             return LiveRunningApp(
                 pid: pid,
-                processStartTime: ProcessLaunch.kernelTime(pid),
+                processStartTime: launch,
                 bundleID: bundleID,
                 name: name,
                 bundlePath: bundlePath,
@@ -392,7 +402,7 @@ final class RunningAppsMonitor {
         }
         backgroundRefreshInFlight = true
         backgroundQueue.async { [weak self] in
-            let queried = LaunchServicesBackgroundAPI.shared.queryExitedForegroundApps()
+            let queried = LaunchServicesBackgroundAPI.shared.queryExitedForegroundApps(prefilter: true)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self?.finishBackgroundRefresh(queried)
@@ -635,7 +645,11 @@ final class RunningAppsMonitor {
         NSWorkspace.shared.open(url)
     }
 
-    func icon(for entry: RunningAppEntry) -> NSImage {
+    func icon(for entry: RunningAppEntry, appIcons: [TaskbarAppIdentity: NSImage]) -> NSImage {
+        if let pid = entry.pid, let launch = entry.processStartTime,
+           let prepared = appIcons[TaskbarAppIdentity(pid: pid, launched: launch)] {
+            return prepared
+        }
         let cacheKey = iconCacheKey(for: entry)
         if let cached = iconCache[cacheKey] {
             return cached

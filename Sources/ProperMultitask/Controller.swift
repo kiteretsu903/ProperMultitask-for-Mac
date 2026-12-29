@@ -14,7 +14,6 @@ import TaskbarCore
     let runningAppsMonitor = RunningAppsMonitor()
     let runningApps = RunningAppsController()
     private(set) var verifiedWindowLaunches: [Int32: TimeInterval] = [:]
-    var verifiedWindowPIDs: Set<Int32> { liveVerifiedWindowPIDs() }
     private(set) var cachedRunningAppsSnapshot = RunningAppsSnapshot.empty
     enum FocusFeedback: Equatable {
         case focused(WindowIdentity)
@@ -347,7 +346,8 @@ import TaskbarCore
         runningAppsMonitor.onChange = { [weak self] in self?.handleRunningAppsChanged() }
         runningApps.snapshotProvider = { [weak self] in self?.currentRunningAppsSnapshot() ?? .empty }
         runningApps.iconProvider = { [weak self] entry in
-            self?.runningAppsMonitor.icon(for: entry) ?? TaskbarIconCache.fallbackApplicationIcon
+            guard let self else { return TaskbarIconCache.fallbackApplicationIcon }
+            return self.runningAppsMonitor.icon(for: entry, appIcons: self.appIcons)
         }
         runningApps.onRefreshBackgroundApps = { [weak self] in self?.runningAppsMonitor.refreshBackgroundApps() }
         runningApps.onWillPresent = { [weak self] in
@@ -3202,7 +3202,8 @@ import TaskbarCore
             }
         }
         if runningApps.isVisible {
-            let overRunningAppsButton = settings.runningAppsEnabled && panels.values.contains { panel in
+            let checkButton = !runningApps.isLockedOpen || event == .leftMouseDown || event == .rightMouseDown
+            let overRunningAppsButton = checkButton && settings.runningAppsEnabled && panels.values.contains { panel in
                 panel.isVisible && panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending &&
                     !panel.runningAppsButton.isHidden && screenRect(panel.runningAppsButton).contains(point)
             }
@@ -4256,18 +4257,10 @@ import TaskbarCore
         menu.command(L10n.tr("Quit ProperMultitask")) { NSApp.terminate(nil) }
         return menu
     }
-    private func liveVerifiedWindowPIDs() -> Set<Int32> {
-        var verified = Set<Int32>()
-        for (pid, expectedLaunch) in verifiedWindowLaunches where ProcessLaunch.kernelTime(pid) == expectedLaunch {
-            verified.insert(pid)
-        }
-        return verified
-    }
-    func currentRunningAppsSnapshot(refreshCache: Bool = true) -> RunningAppsSnapshot {
-        guard refreshCache else { return cachedRunningAppsSnapshot }
+    func currentRunningAppsSnapshot() -> RunningAppsSnapshot {
         let snapshot = runningAppsMonitor.snapshot(
             windows: windows,
-            verifiedWindowPIDs: liveVerifiedWindowPIDs(),
+            verifiedWindowLaunches: verifiedWindowLaunches,
             hasWindowAccess: WindowControlPermission.granted,
             excludedQuitAllBundleIDs: Set(settings.excludedQuitAllApps)
         )
