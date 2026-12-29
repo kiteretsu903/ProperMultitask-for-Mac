@@ -185,7 +185,7 @@ struct BarButtonSample: View {
     let width: CGFloat
     let selected: Bool
     enum Button {
-        case shelf, running(Int), stickies, overflow, window(LayoutItem)
+        case shelf, running(Int), stickies, clipboard, overflow, window(LayoutItem)
     }
 
     @Environment(\.displayScale) private var displayScale
@@ -200,6 +200,7 @@ struct BarButtonSample: View {
         let (identifier, symbol, count, launcher): (String, String?, Int, Bool) = switch button {
         case .shelf: ("taskbar-app-shelf", "square.grid.3x3.fill", 0, true)
         case .running(let badge): ("taskbar-running-apps", "square.stack", badge, true)
+        case .clipboard: ("taskbar-clipboard", "doc.on.clipboard", 0, true)
         case .stickies: ("taskbar-stickies", "note.text", 0, true)
         case .overflow: ("overflow", "ellipsis", 0, false)
         case .window(let item): (item.app, nil, item.windows.count, false)
@@ -249,6 +250,7 @@ struct BarSample: View {
         let leading = (appPanelEnabled ? launcher + metrics.spacing : 0)
             + (settings.runningAppsEnabled ? runningWidth + metrics.spacing : 0)
             + (settings.stickiesEnabled ? metrics.controlHeight + metrics.spacing : 0)
+            + (model.controller.clipboard.options.button ? metrics.controlHeight + metrics.spacing : 0)
         let available = (model.sampleScreenWidth ?? width) - metrics.horizontalInsets - leading
         let documents = L10n.tr("Documents")
         let items = [LayoutItem(app: "Finder", windows: [documents]),
@@ -279,6 +281,10 @@ struct BarSample: View {
                 BarButtonSample(style: style, button: .stickies, title: "", width: metrics.controlHeight,
                                 selected: false)
                     .padding(.bottom, metrics.controlY)
+            }
+            if model.controller.clipboard.options.button {
+                BarButtonSample(style: style, button: .clipboard, title: "", width: metrics.controlHeight, selected:false)
+                    .padding(.bottom,metrics.controlY)
             }
             ForEach(buttons, id: \.0.windows.first) { item, logicalWidth in
                 let merged = layout.collapsedApps.contains(item.app)

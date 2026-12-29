@@ -245,6 +245,14 @@ final class Settings {
             defaults.set(normalized, forKey: "excludedQuitAllApps"); changed?()
         }
     }
+    var clipboardOptions: Data? {
+        get { defaults.data(forKey:"clipboardOptions") }
+        set { defaults.set(newValue,forKey:"clipboardOptions") }
+    }
+    var clipboardActivated: Bool {
+        get { defaults.bool(forKey:"clipboardActivated") }
+        set { defaults.set(newValue,forKey:"clipboardActivated") }
+    }
     var stickiesEnabled: Bool {
         get { defaults.object(forKey: "stickiesEnabled") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "stickiesEnabled"); changed?() }

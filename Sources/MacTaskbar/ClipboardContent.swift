@@ -1,0 +1,485 @@
+import AppKit
+import QuickLookThumbnailing
+import QuickLookUI
+import SwiftUI
+import TaskbarCore
+import UniformTypeIdentifiers
+
+@MainActor private struct ClipSearch: NSViewRepresentable {
+    @ObservedObject var model: ClipboardController
+    final class Delegate: NSObject, NSSearchFieldDelegate {
+        let model: ClipboardController
+        init(_ model: ClipboardController) { self.model = model }
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSSearchField, (field.currentEditor() as? NSTextView)?.hasMarkedText() != true else {
+                return
+            }
+            model.query = field.stringValue
+        }
+    }
+    func makeCoordinator() -> Delegate { Delegate(model) }
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.placeholderString = L10n.tr("Search content or app")
+        field.delegate = context.coordinator
+        model.search = field
+        return field
+    }
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        if field.stringValue != model.query && (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
+            field.stringValue = model.query
+        }
+    }
+}
+
+@MainActor struct ClipboardStrip: View {
+    @ObservedObject var model: ClipboardController
+    @State private var initialHeight: CGFloat?
+    @State private var hovered: String?
+    var body: some View {
+        VStack(spacing: 8) {
+            if !model.host.settings.clipboardActivated && !model.options.enabled {
+                VStack(spacing: 12) {
+                    Image(systemName: "doc.on.clipboard").font(.system(size: 34)).accessibilityHidden(true)
+                    Text(L10n.tr("Clipboard")).font(.title2.bold())
+                    Text(L10n.tr("History is stored on this Mac.")).foregroundStyle(.secondary)
+                    Button(L10n.tr("Enable Clipboard History")) { model.options.enabled = true }
+                        .buttonStyle(.borderedProminent).controlSize(.large)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                toolbar.frame(height: 28)
+                if let message = model.message {
+                    HStack {
+                        Text(message)
+                        Button(L10n.tr("Dismiss")) { model.message = nil }
+                    }
+                }
+                if model.options.enabled && !WindowControlPermission.granted {
+                    Button(L10n.tr("Enable direct paste in Accessibility…")) { SettingsWindow.openWindowControlSettings() }
+                }
+                if !model.options.enabled {
+                    HStack {
+                        Text(L10n.tr("History is stored on this Mac."))
+                        Button(L10n.tr("Enable Clipboard History")) { model.options.enabled = true }
+                    }
+                } else if model.options.pausedUntil != nil {
+                    Button(L10n.tr("Resume Recording")) { model.options.pausedUntil = nil }
+                }
+                if model.previewing, let row = model.current {
+                    ClipCard(model: model, row: row, full: true, hovered: true).id(row.id)
+                } else if model.rows.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: model.favorites ? "star" : "doc.on.clipboard").font(.largeTitle)
+                        Text(
+                            model.query.isEmpty && model.kind == nil
+                                ? (model.favorites
+                                    ? L10n.tr("Select a star to keep an item here.")
+                                    : L10n.tr("Copy text, images, or files to see them here.")) : L10n.tr("No matching items"))
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    cards
+                }
+            }
+        }
+        .padding(12)
+        .background(
+            PreviewPlate(style: model.host.settings.style, shape: RoundedRectangle(cornerRadius: 24), brightenedLightSurface: false)
+        )
+        .overlay(alignment: .top) {
+            Capsule().fill(.secondary).frame(width: 36, height: 3).padding(4).contentShape(Rectangle())
+                .onTapGesture(count: 2) { model.options.height = nil }
+                .gesture(
+                    DragGesture(coordinateSpace: .global).onChanged { _ in
+                        if initialHeight == nil {
+                            initialHeight = NSEvent.mouseLocation.y - (model.options.height ?? model.options.width)
+                        }
+                        model.options.height = StickyStripLayout.clampedCardHeight(NSEvent.mouseLocation.y - initialHeight!)
+                    }.onEnded { _ in initialHeight = nil })
+        }
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 8) {
+            Picker("", selection: $model.favorites) {
+                Text(L10n.tr("History")).tag(false)
+                Text(L10n.tr("Favorites")).tag(true)
+            }.labelsHidden().pickerStyle(.segmented).fixedSize()
+            Menu {
+                Button(L10n.tr("All Types")) { model.kind = nil }
+                ForEach([ClipKind.text, .image, .link, .file], id: \.self) { kind in
+                    Button(kind.title) { model.kind = kind }
+                }
+            } label: {
+                ViewThatFits {
+                    Label(model.kind?.title ?? L10n.tr("All Types"), systemImage: "line.3.horizontal.decrease.circle")
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                }
+            }.frame(maxWidth: 118)
+            Spacer(minLength: 0)
+            if model.deleted != nil { Button(L10n.tr("Undo")) { model.undo() } }
+            ClipSearch(model: model).frame(minWidth: 60, maxWidth: 220)
+            Menu {
+                AppMenuContent(menu: model.menu())
+            } label: {
+                Label(L10n.tr("Clipboard Settings…"), systemImage: "gearshape").labelStyle(.iconOnly)
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        }
+    }
+
+    private var cards: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 10) {
+                    ForEach(model.rows) { row in
+                        ClipCard(model: model, row: row, full: false, hovered: hovered == row.id)
+                            .frame(width: model.options.width)
+                            .onHover { inside in
+                                if inside { hovered = row.id } else if hovered == row.id { hovered = nil }
+                            }
+                            .id(row.id)
+                    }
+                }
+                .onGeometryChange(for: Range<Int>.self) { [stride = model.options.width + 10] geometry in
+                    guard let viewport = geometry.bounds(of: .scrollView) else { return 0..<0 }
+                    // Count cards whose centers are visible, excluding the sliver of the next card.
+                    let start = max(0, Int(((viewport.minX + 5) / stride).rounded()))
+                    let end = max(start, Int(((viewport.maxX + 5) / stride).rounded()))
+                    return start..<end
+                } action: { indices in
+                    model.updateVisibleCards(indices)
+                }
+                .padding(3)
+            }
+            .scrollIndicators(.hidden).scrollClipDisabled()
+            .defaultScrollAnchor(model.fromEnd ? .trailing : .leading)
+            .onChange(of: model.pageAnchor) { _, first in
+                // Keep the leading card in place when a page is prepended or discarded.
+                if let first { proxy.scrollTo(first, anchor: .leading) }
+            }
+            .onChange(of: model.selected, initial: true) { _, id in if let id { proxy.scrollTo(id) } }
+        }
+    }
+}
+
+@MainActor private struct ClipCard: View {
+    @ObservedObject var model: ClipboardController
+    let row: ClipRecord
+    let full: Bool
+    let hovered: Bool
+    @State private var payload: ClipPayload?
+    @State private var icon: NSImage?
+    @State private var image: NSImage?
+    @State private var tint = Color.clear
+    @State private var zoom = 1.0
+    @State private var unavailable = false
+    @State private var fileSize = ""
+    @State private var formatted: AttributedString?
+    private var selected: Bool { model.selected == row.id }
+    private var textual: Bool { row.kind != .image && row.kind != .file }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 12) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                if model.options.source {
+                    if let icon { Image(nsImage: icon).resizable().frame(width: 18, height: 18) }
+                    Text(row.app).lineLimit(1).font(.system(size: 13, weight: .medium))
+                } else {
+                    Text(row.kind.title)
+                }
+                Spacer()
+                Button {
+                    model.favorite(row)
+                } label: {
+                    Label(
+                        row.favorite > 0 ? L10n.tr("Remove from Favorites") : L10n.tr("Add to Favorites"),
+                        systemImage: row.favorite > 0 ? "star.fill" : "star"
+                    )
+                    .labelStyle(.iconOnly).frame(width: 24, height: 24).contentShape(Rectangle())
+                }.buttonStyle(.plain).opacity(hovered || row.favorite > 0 || selected ? 1 : 0)
+                if full {
+                    Button {
+                        model.previewing = false
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                    }.buttonStyle(.plain)
+                }
+            }.padding(.horizontal, 10).frame(height: 34)
+                .background(model.options.colors && model.options.source ? tint.opacity(0.14) : Color.clear)
+            content.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                .overlay {
+                    if !full, let payload {
+                        ClipDrag(model: model, row: row, payload: payload, available: !unavailable)
+                    }
+                }
+            HStack(spacing: 5) {
+                if selected && !full { Image(systemName: "checkmark") }
+                Text(row.kind == .image ? row.text : row.kind.title)
+                if model.options.time {
+                    Text(row.time.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if !full, let index = model.visibleRows.prefix(9).firstIndex(where: { $0.id == row.id }) {
+                    Text("⌘\(index - model.visibleRows.startIndex + 1)")
+                }
+                if full {
+                    Button(L10n.tr("Copy")) { model.perform(row, copy: true) }.disabled(unavailable)
+                    Button(L10n.tr("Paste")) { model.perform(row, copy: false) }.disabled(unavailable || !model.canPaste)
+                }
+            }.font(.system(size: 12)).foregroundStyle(.secondary).padding(.horizontal, 10).frame(height: 30)
+        }
+        .background(Color(nsColor: .textBackgroundColor))
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(hovered ? Color.primary.opacity(0.2) : Color.clear))
+        .overlay(shape.inset(by: -2).stroke(selected && !full ? Color.accentColor : Color.clear, lineWidth: 2))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel((model.options.source ? row.app + ", " : "") + row.kind.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAction { model.perform(row, copy: model.options.copyOnly) }
+        .contextMenu { actions }
+        .onTapGesture {
+            if !full {
+                model.perform(
+                    row, copy: model.options.copyOnly || NSEvent.modifierFlags.contains(.command),
+                    plain: textual && NSEvent.modifierFlags.contains(.shift))
+            }
+        }
+        .task(id: row.id) { await load() }
+    }
+
+    private func load() async {
+        if model.options.source, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: row.bundle) {
+            let appIcon = NSWorkspace.shared.icon(forFile: url.path)
+            icon = appIcon
+            if model.options.colors,
+                let rep = NSBitmapImageRep(
+                    bitmapDataPlanes: nil, pixelsWide: 1, pixelsHigh: 1, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                    isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+                let context = NSGraphicsContext(bitmapImageRep: rep)
+            {
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = context
+                appIcon.draw(in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                NSGraphicsContext.restoreGraphicsState()
+                if let color = rep.colorAt(x: 0, y: 0) { tint = Color(nsColor: color.withAlphaComponent(1)) }
+            }
+        }
+        do {
+            let bytes = try await model.store.payload(row.id)
+            guard !Task.isCancelled else { return }
+            payload = bytes
+            if row.kind == .image, let data = bytes.imageData {
+                if full {
+                    image = NSImage(data: data)
+                } else if let cg = await Task.detached(
+                    priority: .userInitiated,
+                    operation: { () -> CGImage? in
+                        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+                        return CGImageSourceCreateThumbnailAtIndex(
+                            source, 0,
+                            [
+                                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                kCGImageSourceCreateThumbnailWithTransform: true,
+                                kCGImageSourceThumbnailMaxPixelSize: 640,
+                            ] as CFDictionary)
+                    }
+                ).value {
+                    image = NSImage(cgImage: cg, size: .zero)
+                }
+            } else if let url = bytes.fileURLs.first {
+                unavailable = bytes.fileURLs.contains { !FileManager.default.fileExists(atPath: $0.path) }
+                image = NSWorkspace.shared.icon(forFile: url.path)
+                if !unavailable && !full {
+                    let request = QLThumbnailGenerator.Request(
+                        fileAt: url, size: CGSize(width: 150, height: 100), scale: 2, representationTypes: .thumbnail)
+                    if let thumbnail = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) {
+                        image = thumbnail.nsImage
+                    }
+                }
+                if !unavailable, bytes.fileURLs.count == 1, let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                    fileSize = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
+                }
+            } else if let rich = bytes.richText {
+                formatted = AttributedString(rich)
+            }
+        } catch { if !Task.isCancelled { model.message = error.localizedDescription } }
+    }
+    private var snippet: Text {
+        if !full, !model.query.isEmpty, let range = row.text.range(of: model.query, options: .caseInsensitive) {
+            return Text(String(row.text[..<range.lowerBound].suffix(45))) + Text(String(row.text[range])).bold().underline()
+                + Text(String(row.text[range.upperBound...].prefix(300)))
+        }
+        if let formatted { return Text(formatted) }
+        return Text(full ? row.text : String(row.text.prefix(500)))
+    }
+    @ViewBuilder private var content: some View {
+        if row.kind == .color, let color = NSColor.clipColor(row.text) {
+            Color(nsColor: color).overlay {
+                Text(color.clipHex).monospaced().bold().padding(6).background(.regularMaterial, in: Capsule())
+            }
+        } else if row.kind == .image, let image {
+            if full {
+                ScrollView([.horizontal, .vertical]) {
+                    Image(nsImage: image).resizable().frame(width: image.size.width * zoom, height: image.size.height * zoom)
+                }.overlay(alignment: .topTrailing) { Slider(value: $zoom, in: 0.05...3).frame(width: 120).padding() }
+            } else {
+                Image(nsImage: image).resizable().scaledToFit().background {
+                    Canvas { context, size in
+                        for y in stride(from: 0, to: size.height, by: 8) {
+                            for x in stride(from: 0, to: size.width, by: 8) where Int(x + y) % 16 == 0 {
+                                context.fill(Path(CGRect(x: x, y: y, width: 8, height: 8)), with: .color(.secondary.opacity(0.12)))
+                            }
+                        }
+                    }
+                }
+            }
+        } else if row.kind == .file, let urls = payload?.fileURLs, let url = urls.first {
+            if full && !unavailable {
+                HStack {
+                    ClipFilePreview(url: url)
+                    if urls.count > 1 {
+                        ScrollView {
+                            ForEach(Array(urls.enumerated()), id: \.offset) { _, file in
+                                Text(file.lastPathComponent).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                            }
+                        }.frame(maxWidth: 200)
+                    }
+                }
+            } else {
+                VStack {
+                    if let image { Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 60) }
+                    Text(url.lastPathComponent).lineLimit(2).truncationMode(.middle)
+                    Text(unavailable ? L10n.tr("File unavailable") : urls.count > 1 ? L10n.fmt("%lld items", urls.count) : fileSize)
+                        .foregroundStyle(.secondary)
+                }.padding(8)
+            }
+        } else if full {
+            ScrollView { snippet.textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding() }
+        } else if let link = payload?.link {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(link.host ?? "").font(.headline)
+                Text(payload?.string(ClipPayload.titleType) ?? link.absoluteString).lineLimit(4)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
+        } else {
+            snippet.font(.system(size: row.text.count < 32 ? 17 : 14))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(12)
+        }
+    }
+    @ViewBuilder private var actions: some View {
+        Button(L10n.tr("Paste")) { model.perform(row, copy: false) }.disabled(unavailable || !model.canPaste)
+        if textual {
+            Button(L10n.tr("Paste as Plain Text")) { model.perform(row, copy: false, plain: true) }.disabled(!model.canPaste)
+        }
+        Button(L10n.tr("Copy")) { model.perform(row, copy: true) }.disabled(unavailable)
+        Divider()
+        Button(L10n.tr("Quick Look")) {
+            model.selected = row.id
+            model.previewing = true
+        }
+        Button(row.favorite > 0 ? L10n.tr("Remove from Favorites") : L10n.tr("Add to Favorites")) { model.favorite(row) }
+        if let link = payload?.link {
+            Button(L10n.tr("Open Link")) {
+                model.hide()
+                NSWorkspace.shared.open(link)
+            }
+            Button(L10n.tr("Copy as Markdown")) {
+                model.perform(
+                    row, copy: true,
+                    replacement: "[\(payload?.string(ClipPayload.titleType) ?? link.host ?? "")](\(link.absoluteString))")
+            }
+        }
+        if row.kind == .color, let color = NSColor.clipColor(row.text) {
+            Button(L10n.tr("Copy as HEX")) { model.perform(row, copy: true, replacement: color.clipHex) }
+            Button(L10n.tr("Copy as RGB")) { model.perform(row, copy: true, replacement: color.clipRGB) }
+        }
+        if row.kind == .file, let urls = payload?.fileURLs {
+            Button(L10n.tr("Copy Path")) { model.perform(row, copy: true, replacement: row.text) }
+            Button(L10n.tr("Show in Finder")) {
+                model.hide()
+                NSWorkspace.shared.activateFileViewerSelecting(urls)
+            }.disabled(unavailable)
+        }
+        if row.kind == .image, let data = payload?.imageData {
+            Button(L10n.tr("Save Image As…")) {
+                let save = NSSavePanel()
+                guard let source = CGImageSourceCreateWithData(data as CFData, nil), let type = CGImageSourceGetType(source),
+                    let contentType = UTType(type as String)
+                else { return }
+                save.allowedContentTypes = [contentType]
+                if save.runModal() == .OK, let url = save.url {
+                    do { try data.write(to: url, options: .atomic) } catch { NSApp.presentError(error) }
+                }
+            }
+        }
+        if textual && model.host.settings.stickiesEnabled {
+            Button(L10n.tr("Create Sticky")) {
+                model.hide()
+                model.host.stickies.createNewNote(content: payload?.string(.string) ?? row.text)
+            }.disabled(model.host.stickies.loadError != nil)
+        }
+        Divider()
+        Button(L10n.tr("Delete")) { model.delete(row) }
+    }
+}
+
+private struct ClipFilePreview: NSViewRepresentable {
+    let url: URL
+    func makeNSView(context: Context) -> QLPreviewView { QLPreviewView(frame: .zero, style: .normal) }
+    func updateNSView(_ view: QLPreviewView, context: Context) { view.previewItem = url as NSURL }
+}
+
+private struct ClipDrag: NSViewRepresentable {
+    let model: ClipboardController
+    let row: ClipRecord
+    let payload: ClipPayload
+    let available: Bool
+    func makeNSView(context: Context) -> Surface { Surface() }
+    func updateNSView(_ view: Surface, context: Context) {
+        view.card = self
+        view.registerForDraggedTypes(Array(ClipPayload.supported))
+    }
+    final class Surface: NSView, NSDraggingSource {
+        var card: ClipDrag!
+        var origin = NSPoint.zero
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) { origin = event.locationInWindow }
+        override func mouseUp(with event: NSEvent) {
+            guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+            let plain = event.modifierFlags.contains(.shift) && card.row.kind != .file && card.row.kind != .image
+            card.model.perform(card.row, copy: event.modifierFlags.contains(.command) || card.model.options.copyOnly, plain: plain)
+        }
+        override func mouseDragged(with event: NSEvent) {
+            guard card.available, hypot(origin.x - event.locationInWindow.x, origin.y - event.locationInWindow.y) > 4 else {
+                return
+            }
+            let items = card.payload.pasteboardItems().map { bytes in
+                let item = NSDraggingItem(pasteboardWriter: bytes)
+                item.setDraggingFrame(
+                    CGRect(origin: convert(event.locationInWindow, from: nil), size: NSSize(width: 36, height: 36)),
+                    contents: NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil))
+                return item
+            }
+            beginDraggingSession(with: items, event: event, source: self)
+        }
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            context == .withinApplication && card.model.favorites ? [.move, .copy] : .copy
+        }
+        override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+            card.model.favorites && sender.draggingSource is Surface ? .move : []
+        }
+        override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+            guard let source = sender.draggingSource as? Surface, source !== self else { return false }
+            card.model.favorite(source.card.row, onto: card.row.id)
+            return true
+        }
+        override func scrollWheel(with event: NSEvent) {
+            if !event.hasPreciseScrollingDeltas, event.scrollingDeltaX == 0, let scroll = enclosingScrollView {
+                let clip = scroll.contentView
+                clip.scroll(to: NSPoint(x: clip.bounds.minX - event.scrollingDeltaY * 36, y: 0))
+                scroll.reflectScrolledClipView(clip)
+            } else {
+                super.scrollWheel(with: event)
+            }
+        }
+    }
+}

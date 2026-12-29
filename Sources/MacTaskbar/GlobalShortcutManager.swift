@@ -190,7 +190,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
             return true
         case .toggleAppPanel:
             return appPanelEnabled
-        case .toggleRunningApps, .toggleStickies, .newSticky, .newFloatingSticky,
+        case .toggleRunningApps, .toggleClipboard, .toggleStickies, .newSticky, .newFloatingSticky,
              .previousTaskbarWindow, .nextTaskbarWindow, .toggleAutoHideTaskbar, .toggleDesktopScope:
             return taskbarEnabled
         }

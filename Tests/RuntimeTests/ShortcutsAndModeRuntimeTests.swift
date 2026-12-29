@@ -413,7 +413,7 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         XCTAssertEqual(SettingsSidebarSection.allCases.map(\.pages), [
             [.general],
             [.taskbar, .launchpad, .switcher, .gestures],
-            [.windows, .previews, .runningApps, .stickies],
+            [.windows, .previews, .runningApps, .stickies, .clipboard],
             [.shortcuts, .exclusions, .advanced, .about],
         ])
         XCTAssertNil(SettingsSidebarSection.general.title)
@@ -489,7 +489,7 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
             XCTAssertEqual(model.sidebarShowsOffBadge(for: .launchpad), !a, "mask=\(mask)")
             XCTAssertEqual(model.sidebarShowsOffBadge(for: .switcher), !s, "mask=\(mask)")
             XCTAssertEqual(model.sidebarShowsOffBadge(for: .gestures), !g, "mask=\(mask)")
-            for child in [SettingsPage.windows, .previews, .runningApps, .stickies] {
+            for child in [SettingsPage.windows, .previews, .runningApps, .stickies, .clipboard] {
                 XCTAssertEqual(model.sidebarDimmed(for: child), !t, "mask=\(mask)")
                 XCTAssertFalse(model.sidebarShowsOffBadge(for: child), "mask=\(mask)")
             }

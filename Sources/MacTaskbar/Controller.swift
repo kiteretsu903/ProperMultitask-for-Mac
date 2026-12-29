@@ -9,6 +9,7 @@ import TaskbarCore
     let rectangle: RectangleCompatibility
     let stateDirectory: URL
     let preview: PreviewController
+    lazy var clipboard = ClipboardController(host:self)
     let stickies: StickiesController
     let runningAppsMonitor = RunningAppsMonitor()
     let runningApps = RunningAppsController()
@@ -157,6 +158,7 @@ import TaskbarCore
     var scanCount = 0
     var tokens: [NSObjectProtocol] = []
     private var inputSourceObserver: NSObjectProtocol?
+    private var lockObserver: NSObjectProtocol?
     private var unlockObserver: NSObjectProtocol?
     var runningAppsObserver: NSKeyValueObservation?
     private var appearanceObserver: NSKeyValueObservation?
@@ -290,6 +292,7 @@ import TaskbarCore
             guard let self else { return }
             guard !self.handlingSpaceChange else { return }
             if presence.occupiesTaskbar {
+                self.clipboard.hide()
                 self.globalShortcut.cancelSlotOverlay()
                 self.cancelPreviewHover(); self.preview.hide(); self.stickies.hide(animated: false); self.runningApps.hide(animated: false)
             }
@@ -301,6 +304,7 @@ import TaskbarCore
             self.scheduleBadgeTimerIfNeeded()
         }
         stickies.onWillPresent = { [weak self] in
+            self?.clipboard.hide()
             self?.globalShortcut.cancelSlotOverlay()
             self?.cancelPreviewHover()
             self?.preview.hide()
@@ -329,6 +333,17 @@ import TaskbarCore
         stickies.setEnabled(settings.taskbarEnabled && settings.stickiesEnabled, style: settings.style, cardSize: settings.stickiesCardSize,
                             customCardHeight: settings.stickiesCardHeight.map { CGFloat($0) })
         stickies.start()
+        clipboard.onPresentationChanged = { [weak self] in
+            guard let self else { return }
+            self.syncGlobalMotion(at:NSEvent.mouseLocation)
+            self.updateFullscreenReveal(renderChanges:false)
+            for (id,bar) in self.panels {
+                bar.clipboardButton.selected = self.clipboard.locked && self.clipboard.displayID == id
+                bar.clipboardButton.applyStyle(self.settings.barStyle)
+            }
+            if self.settings.autoHideTaskbar { self.render() }
+        }
+        clipboard.start()
         runningAppsMonitor.onChange = { [weak self] in self?.handleRunningAppsChanged() }
         runningApps.snapshotProvider = { [weak self] in self?.currentRunningAppsSnapshot() ?? .empty }
         runningApps.iconProvider = { [weak self] entry in
@@ -336,6 +351,7 @@ import TaskbarCore
         }
         runningApps.onRefreshBackgroundApps = { [weak self] in self?.runningAppsMonitor.refreshBackgroundApps() }
         runningApps.onWillPresent = { [weak self] in
+            self?.clipboard.hide()
             self?.globalShortcut.cancelSlotOverlay()
             self?.cancelPreviewHover()
             self?.preview.hide()
@@ -401,7 +417,9 @@ import TaskbarCore
             } else if taskbarChanged && self.shelf.occupied {
                 self.shelf.dismiss(.taskbarRebuild)
             }
+            if taskbarChanged { self.clipboard.monitor.configure() }
             if taskbarChanged && !self.settings.taskbarEnabled {
+                self.clipboard.hide()
                 self.disableTaskbarSurface()
             }
             if previousInventoryActive && !nextInventoryActive {
@@ -640,10 +658,15 @@ import TaskbarCore
             self.screenParametersDidChange(DisplayState.read())
             }
         })
+        lockObserver = DistributedNotificationCenter.default().addObserver(
+            forName:Notification.Name("com.apple.screenIsLocked"),object:nil,queue:.main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.clipboard.monitor.setLocked(true) }
+        }
         unlockObserver = DistributedNotificationCenter.default().addObserver(
             forName:Notification.Name("com.apple.screenIsUnlocked"),object:nil,queue:.main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.snapshots.recoverFirstFrames() }
+            MainActor.assumeIsolated { self?.clipboard.monitor.setLocked(false); self?.snapshots.recoverFirstFrames() }
         }
         for (sleep,wake) in [(NSWorkspace.willSleepNotification,NSWorkspace.didWakeNotification),
                              (NSWorkspace.screensDidSleepNotification,NSWorkspace.screensDidWakeNotification),
@@ -652,6 +675,7 @@ import TaskbarCore
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.systemAsleep = true
+                    self.clipboard.monitor.setAsleep(true)
                     self.timer?.invalidate(); self.timer = nil
                     self.badgeTimer?.invalidate(); self.badgeTimer = nil; self.badgeTimerInterval = 0
                     self.validityTimer?.invalidate(); self.validityTimer = nil; self.validityTimerInterval = 0
@@ -665,6 +689,7 @@ import TaskbarCore
                     self.resumeOpeningInputs(sleep)
                     guard !self.openingInputSuspended else { return }
                     self.systemAsleep = false
+                    self.clipboard.monitor.setAsleep(false)
                     self.snapshots.recoverFirstFrames()
                     self.recordActivity()
                     self.scheduleCalibrationTimer()
@@ -688,7 +713,7 @@ import TaskbarCore
         for bar in bars {
             bar.background.configure(style)
             if !bar.pinnedDivider.isHidden { bar.pinnedDivider.configure(style, size: bar.pinnedDivider.bounds.size) }
-            (bar.buttons + [bar.shelfButton, bar.runningAppsButton, bar.stickiesButton]).forEach { $0.applyStyle(style) }
+            (bar.buttons + [bar.shelfButton, bar.runningAppsButton, bar.stickiesButton, bar.clipboardButton]).forEach { $0.applyStyle(style) }
         }
     }
     private func syncMouseMonitors() {
@@ -744,7 +769,7 @@ import TaskbarCore
         // The bar's tracking area wakes us even over click-through gaps.
         // Hidden edges and open surfaces still need motion outside our windows.
         let needed = mouseMonitorScope == .shelf || mouseMonitorScope == .switcher || shelf.occupied || windowSwitcher.active ||
-            preview.panel != nil || preview.isPreparing || stickies.isVisible || runningApps.isVisible ||
+            preview.panel != nil || preview.isPreparing || clipboard.visible || stickies.isVisible || runningApps.isVisible ||
             !fullscreenHiddenDisplays.isEmpty || settings.autoHideTaskbar ||
             panels.values.contains { $0.isVisible && $0.frame.contains(point) }
         if needed, globalMotionMonitor == nil {
@@ -1025,6 +1050,7 @@ import TaskbarCore
     func prepareForWindowSwitcher() {
         globalShortcut.cancelModifierShortcuts()
         if shelf.occupied { shelf.dismiss(.escape) }
+        clipboard.hide()
         stickies.hide(animated:false)
         runningApps.hide(animated:false)
         cancelPreviewHover()
@@ -1053,6 +1079,9 @@ import TaskbarCore
                 toggleShelfFromShortcut()
             case .toggleRunningApps:
                 handleRunningAppsShortcut()
+            case .toggleClipboard:
+                if clipboard.visible { clipboard.hide() }
+                else if let (_,bar) = shelfOpeningTarget(.pointer,retainingPanel:true) { showClipboard(bar,hover:false) }
             case .toggleStickies, .newSticky, .newFloatingSticky:
                 handleStickyShortcut(action)
             case .previousTaskbarWindow:
@@ -1086,6 +1115,18 @@ import TaskbarCore
         }
         guard let (display, bar) = shelfOpeningTarget(.pointer, retainingPanel: true) else { return }
         runningApps.toggle(at: screenRect(bar.runningAppsButton), on: display.screen, style: settings.style)
+    }
+    private func showClipboard(_ bar: BarPanel, hover: Bool) {
+        guard settings.taskbarEnabled, let screen = displays.first(where: { $0.geometry.id == bar.displayID })?.screen else { return }
+        cancelPreviewHover()
+        preview.hide(animated:false)
+        runningApps.hide(animated:false)
+        clipboard.hide()
+        stickies.hide(animated:false)
+        if shelf.occupied { shelf.dismiss(.escape) }
+        globalShortcut.cancelSlotOverlay()
+        let rect = bar.clipboardButton.isHidden ? bar.frame : screenRect(bar.clipboardButton)
+        clipboard.show(at:rect,screen:screen,id:bar.displayID,hover:hover)
     }
     private func handleStickyShortcut(_ action: ShortcutAction) {
         guard settings.taskbarEnabled, settings.stickiesEnabled else { return }
@@ -1360,7 +1401,7 @@ import TaskbarCore
         let start = ProcessInfo.processInfo.systemUptime
         spaceRevision &+= 1
         workArea.cancel()
-        cancelPreviewHover(); preview.hide(); stickies.hide(animated: false); runningApps.hide(animated: false)
+        cancelPreviewHover(); preview.hide(); clipboard.hide(); stickies.hide(animated: false); runningApps.hide(animated: false)
         let latest = readActiveSpaces()
         let queried = ProcessInfo.processInfo.systemUptime
         // An unavailable display query must not turn a retained inventory into
@@ -1608,6 +1649,7 @@ import TaskbarCore
         removeMouseMonitors()
         desktopPanelCache.cancelPreparation()
         preview.hide(animated:false)
+        clipboard.stop()
         stickies.hide(animated:false)
         runningApps.hide(animated:false)
         runningAppsMonitor.stop()
@@ -1616,6 +1658,7 @@ import TaskbarCore
             DistributedNotificationCenter.default().removeObserver(inputSourceObserver)
             self.inputSourceObserver = nil
         }
+        if let lockObserver { DistributedNotificationCenter.default().removeObserver(lockObserver); self.lockObserver = nil }
         if let unlockObserver {
             DistributedNotificationCenter.default().removeObserver(unlockObserver)
             self.unlockObserver = nil
@@ -2327,7 +2370,7 @@ import TaskbarCore
         }
         p.runningAppsButton.enter = { [weak self, weak p] in
             guard let self, let p, self.settings.runningAppsEnabled, !self.shelf.occupied, !self.windowSwitcher.active,
-                  !self.stickies.isLockedOpen, !self.runningApps.isLockedOpen,
+                  !self.clipboard.locked, !self.stickies.isLockedOpen, !self.runningApps.isLockedOpen,
                   !self.trackingMenu, self.reorderDisplayID == nil,
                   NSEvent.pressedMouseButtons == 0,
                   let current = self.displays.first(where: { $0.geometry.id == p.displayID && $0.uuid == p.displayUUID }) else { return }
@@ -2390,9 +2433,40 @@ import TaskbarCore
             }
             self.runningApps.toggle(at: self.screenRect(p.runningAppsButton), on: current.screen, style: self.settings.style)
         }
+        p.clipboardButton.clicked = { [weak self,weak p] in
+            guard let self, let p else { return }
+            if self.clipboard.locked { self.clipboard.hide() }
+            else if self.clipboard.visible { self.clipboard.lock() }
+            else { self.showClipboard(p,hover:false) }
+        }
+        p.clipboardButton.enter = { [weak self,weak p] in
+            guard let self, self.clipboard.options.hover, !self.clipboard.visible else { return }
+            self.clipboard.hoverWork?.cancel()
+            let item = DispatchWorkItem { [weak self,weak p] in
+                guard let self, let p, !self.trackingMenu, !self.shelf.occupied, !self.windowSwitcher.active,
+                      !self.clipboard.visible, !self.clipboard.locked, !self.stickies.isLockedOpen, !self.runningApps.isLockedOpen,
+                      self.screenRect(p.clipboardButton).contains(NSEvent.mouseLocation) else { return }
+                self.showClipboard(p,hover:true)
+            }
+            self.clipboard.hoverWork = item
+            DispatchQueue.main.asyncAfter(deadline:.now()+self.settings.previewShowDelay/1000,execute:item)
+        }
+        p.clipboardButton.leave = { [weak self] in
+            self?.clipboard.hoverWork?.cancel()
+            self?.clipboard.pointer(NSEvent.mouseLocation,event:nil)
+        }
+        p.clipboardButton.context = { [weak self,weak p] in
+            guard let self, let p else { return AppMenu() }
+            self.clipboard.hide()
+            var menu = self.clipboard.menu()
+            menu.command(L10n.tr("Open Clipboard")) { [weak self,weak p] in
+                if let p { self?.showClipboard(p,hover:false) }
+            }
+            return menu
+        }
         p.stickiesButton.enter = { [weak self, weak p] in
             guard let self, let p, self.settings.stickiesEnabled, !self.shelf.occupied, !self.windowSwitcher.active,
-                  !self.stickies.isLockedOpen, !self.runningApps.isLockedOpen,
+                  !self.clipboard.locked, !self.stickies.isLockedOpen, !self.runningApps.isLockedOpen,
                   !self.trackingMenu, self.reorderDisplayID == nil,
                   NSEvent.pressedMouseButtons == 0,
                   let current = self.displays.first(where: { $0.geometry.id == p.displayID && $0.uuid == p.displayUUID }) else { return }
@@ -2471,6 +2545,7 @@ import TaskbarCore
         if geometryChanged {
             if settings.taskbarEnabled {
                 preview.hide()
+                clipboard.hide()
                 stickies.hide()
                 runningApps.hide()
             }
@@ -2617,6 +2692,7 @@ import TaskbarCore
         let leadingSpace = (appPanelEnabled ? shelfWidth + gap : 0)
             + (runningAppsEnabled ? runningAppsWidth + gap : 0)
             + (stickiesEnabled ? buttonHeight + gap : 0)
+            + (clipboard.options.button ? buttonHeight + gap : 0)
         let x = metrics.leadingInset + leadingSpace
         let pinnedIDs = settings.pinnedTaskbarApps
         let pinnedSet = Set(pinnedIDs)
@@ -2712,6 +2788,7 @@ import TaskbarCore
         if !preparing && shouldHideBar(on: display.geometry.id) {
             if hoverDisplayID == display.geometry.id { cancelPreviewHover(); hoverDisplayID = nil }
             preview.hide(on: display.geometry.id)
+            if clipboard.displayID == display.geometry.id { clipboard.hide() }
             stickies.hide(on: display.geometry.id)
             runningApps.hide(on: display.geometry.id)
             panel.setPresented(false,fadeOut: enteringFullscreen); return
@@ -2754,6 +2831,10 @@ import TaskbarCore
         panel.runningAppsButton.selected = runningAppsEnabled && !preparing && runningApps.isLockedOpen && runningApps.displayID == display.geometry.id
 
         let stickiesEnabled = settings.stickiesEnabled
+        panel.clipboardButton.isHidden = !clipboard.options.button
+        panel.clipboardButton.frame = NSRect(x: metrics.leadingInset + shelfSpace + runningAppsSpace + (stickiesEnabled ? buttonHeight + gap : 0), y: buttonY, width:buttonHeight,height:buttonHeight)
+        panel.clipboardButton.selected = !preparing && clipboard.locked && clipboard.displayID == display.geometry.id
+        panel.clipboardButton.icon = clipboard.options.pausedUntil == nil ? BarPanel.clipboardIcon : BarPanel.pausedIcon
         panel.stickiesButton.isHidden = !stickiesEnabled
         panel.stickiesButton.text = ""
         panel.stickiesButton.frame = NSRect(x: metrics.leadingInset + shelfSpace + runningAppsSpace, y: buttonY, width: buttonHeight, height: buttonHeight)
@@ -2976,6 +3057,7 @@ import TaskbarCore
         let aligned = (appPanelEnabled ? [panel.shelfButton] : [])
             + (runningAppsEnabled ? [panel.runningAppsButton] : [])
             + (stickiesEnabled ? [panel.stickiesButton] : [])
+            + (clipboard.options.button ? [panel.clipboardButton] : [])
             + panel.buttons
         if let first = aligned.first, let last = aligned.last {
             let contentWidth = last.frame.maxX-first.frame.minX
@@ -3028,7 +3110,8 @@ import TaskbarCore
             (discoveryUpdate || panel.hasArtworkReplacement(since: previousAppearance))
         (panel.buttons + [panel.shelfButton]
             + (runningAppsEnabled ? [panel.runningAppsButton] : [])
-            + (stickiesEnabled ? [panel.stickiesButton] : [])).forEach {
+            + (stickiesEnabled ? [panel.stickiesButton] : [])
+            + (clipboard.options.button ? [panel.clipboardButton] : [])).forEach {
             $0.applyStyle(style, animatedWidth: animateWidth && !fadeContent)
         }
         previous.filter { old in !panel.buttons.contains { $0 === old } }.forEach { $0.removeFromSuperview() }
@@ -3073,6 +3156,7 @@ import TaskbarCore
     func shouldHideBar(on display: UInt32) -> Bool {
         if !settings.taskbarEnabled { return true }
         if shelf.occupied && shelf.displayID == display { return false }
+        if clipboard.displayID == display { return false }
         if stickies.isVisible && stickies.displayID == display { return false }
         if runningApps.isVisible && runningApps.displayID == display { return false }
         if slotBadgeDisplayID == display && !fullscreenHiddenDisplays.contains(display) { return false }
@@ -3120,6 +3204,7 @@ import TaskbarCore
             runningApps.pointerEvent(event, at: point, overButton: overRunningAppsButton,
                                      trackingMenu: trackingMenu, hideDelay: settings.previewHideDelay / 1000)
         }
+        if clipboard.visible && !trackingMenu { clipboard.pointer(point,event:event) }
         if stickies.isVisible {
             let overStickiesButton = settings.stickiesEnabled && panels.values.contains { panel in
                 panel.isVisible && panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending &&
@@ -3196,6 +3281,7 @@ import TaskbarCore
             var state = fullscreenReveal[id] ?? FullscreenReveal()
             let previous = state.revealed
             let interacting = (shelf.occupied && shelf.displayID == id) ||
+                clipboard.displayID == id ||
                 (stickies.isVisible && stickies.displayID == id) ||
                 (runningApps.isVisible && runningApps.displayID == id) ||
                 barFrame.contains(point) || overOrb || preview.containsInteraction(at: point,on: id) ||
@@ -3371,6 +3457,7 @@ import TaskbarCore
             preview.hide()
         }
         previewDismissTimer?.invalidate(); previewDismissTimer = nil; previewOutsideSince = nil
+        if !clipboard.locked { clipboard.hide() }
         if stickies.mode == .hover { stickies.hide() }
         if runningApps.mode == .hover { runningApps.hide() }
     }
@@ -3390,7 +3477,7 @@ import TaskbarCore
     }
     func reconcilePreviewHover() {
         let point = NSEvent.mouseLocation
-        guard !shelf.occupied, !stickies.isLockedOpen, !runningApps.isLockedOpen,
+        guard !shelf.occupied, !clipboard.locked, !stickies.isLockedOpen, !runningApps.isLockedOpen,
               !trackingMenu, reorderDisplayID == nil,
               NSEvent.pressedMouseButtons == 0 else { return }
         guard let panel = panels.values.first(where: {
@@ -3435,7 +3522,7 @@ import TaskbarCore
     }
     func scheduleHoverPreview(_ windows: [TrackedWindow],button: TaskButton,display: DisplayState) {
         let point = NSEvent.mouseLocation
-        guard !windowSwitcher.active, !shelf.occupied, !stickies.isLockedOpen, !runningApps.isLockedOpen,
+        guard !windowSwitcher.active, !shelf.occupied, !clipboard.locked, !stickies.isLockedOpen, !runningApps.isLockedOpen,
               !trackingMenu, settings.previews, NSEvent.pressedMouseButtons == 0,
               screenRect(button).contains(point),
               !isPreviewHoverSuppressed(button: button,displayID: display.geometry.id,at: point) else { return }
@@ -3444,6 +3531,7 @@ import TaskbarCore
         let permitted = snapshots.permitted
         let hasHandoffSource = activeHoverPopoverPose(on: display.geometry.id, excluding: .preview) != nil
         if !hasHandoffSource || (!permitted && windows.count == 1) {
+            if !clipboard.locked { clipboard.hide() }
             if stickies.mode == .hover { stickies.hide() }
             if runningApps.mode == .hover { runningApps.hide() }
         }
@@ -3463,7 +3551,7 @@ import TaskbarCore
             guard let self else { return }
             let point = NSEvent.mouseLocation
             guard let button, self.previewHoverRevision == revision, !self.trackingMenu,
-                  !self.shelf.occupied, !self.stickies.isLockedOpen, !self.runningApps.isLockedOpen,
+                  !self.shelf.occupied, !self.clipboard.locked, !self.stickies.isLockedOpen, !self.runningApps.isLockedOpen,
                   NSEvent.pressedMouseButtons == 0, button.window?.isVisible == true,
                   self.settings.previews, self.screenRect(button).contains(point),
                   !self.isPreviewHoverSuppressed(button: button,displayID: display.geometry.id,at: point) else {
@@ -3487,7 +3575,7 @@ import TaskbarCore
             suppressedPreviewCapsule = nil
         }
 
-        guard !shelf.occupied, !stickies.isLockedOpen, !runningApps.isLockedOpen,
+        guard !shelf.occupied, !clipboard.locked, !stickies.isLockedOpen, !runningApps.isLockedOpen,
               !shouldHideBar(on: display.geometry.id) else { return }
         if !fromHover {
             if stickies.isVisible { stickies.hide(animated: false) }
@@ -3554,7 +3642,7 @@ import TaskbarCore
                      consumeHandoff: consumeHandoff,
                      isStillValid: { [weak self,weak button] in
                          guard let self, let button, button.window?.isVisible == true,
-                               !self.shelf.occupied, !self.stickies.isLockedOpen, !self.runningApps.isLockedOpen,
+                               !self.shelf.occupied, !self.clipboard.locked, !self.stickies.isLockedOpen, !self.runningApps.isLockedOpen,
                                !self.shouldHideBar(on:display.geometry.id),
                                windows.allSatisfy({ candidate in self.windows.contains { $0.identity == candidate.identity } }) else { return false }
                          let point=NSEvent.mouseLocation
@@ -3832,6 +3920,7 @@ import TaskbarCore
         // Persist the latest order after any older queued snapshots before exiting.
         orderWriter.submit(windowOrder)
         await orderWriter.flush()
+        await clipboard.pendingWrite?.value
         await stickies.flush()
         await rectangle.stopAndDrain(self)
         RefreshDiagnostics.shared.flush(wait: true)
@@ -4625,6 +4714,7 @@ import TaskbarCore
     }
     func showSettings(page: SettingsPage? = nil) {
         cancelPreviewHover(); preview.hide(animated:false)
+        clipboard.hide()
         stickies.hide(animated:false)
         runningApps.hide(animated:false)
         shelf.dismiss(.settings)

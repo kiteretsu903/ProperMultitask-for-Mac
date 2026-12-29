@@ -490,6 +490,7 @@ struct ShelfCategoryManagerData {
             case .previews: Form { previews }
             case .launchpad: Form { launchpad }
             case .runningApps: Form { runningApps }
+            case .clipboard: ClipboardSettings(model:model.controller.clipboard)
             case .stickies: Form { stickies }
             case .switcher: Form { SwitcherSettingsSections(model: model) }
             case .shortcuts: Form { ShortcutsSettingsSections(model: model) }

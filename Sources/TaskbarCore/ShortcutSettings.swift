@@ -291,6 +291,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Hashable, Sendable, I
     case toggleAutoHideTaskbar
     case toggleDesktopScope
     case openSettings
+    case toggleClipboard
 
     public var id: String { rawValue }
 
@@ -298,6 +299,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Hashable, Sendable, I
         switch self {
         case .toggleAppPanel: return L10n.tr("Toggle App Panel")
         case .toggleRunningApps: return L10n.tr("Toggle Running Apps")
+        case .toggleClipboard: return L10n.tr("Toggle Clipboard")
         case .toggleStickies: return L10n.tr("Toggle Stickies")
         case .newSticky: return L10n.tr("New Sticky")
         case .newFloatingSticky: return L10n.tr("New Floating Sticky")
@@ -334,6 +336,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Hashable, Sendable, I
         case .toggleDesktopScope: return 8
         case .openSettings: return 9
         case .toggleRunningApps: return 10
+        case .toggleClipboard: return 11
         }
     }
 

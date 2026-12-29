@@ -479,7 +479,7 @@ final class BarPanel: NSPanel {
     }
 
     func contentAppearance() -> [ContentAppearance] {
-        ([shelfButton, runningAppsButton, stickiesButton] + buttons).map {
+        ([shelfButton, runningAppsButton, stickiesButton, clipboardButton] + buttons).map {
             ContentAppearance(id: $0.accessibilityIdentifier(),frame: $0.frame,
                 icon: $0.icon.map(ObjectIdentifier.init),text: $0.text,count: $0.count,
                 showsSingleCount: $0.showsSingleCount,
@@ -510,6 +510,7 @@ final class BarPanel: NSPanel {
         var tracked: [(id: String, view: NSView)] = ((shelfButton.isHidden ? [] : [shelfButton])
             + (runningAppsButton.isHidden ? [] : [runningAppsButton])
             + (stickiesButton.isHidden ? [] : [stickiesButton])
+            + (clipboardButton.isHidden ? [] : [clipboardButton])
             + buttons).map {
             ($0.accessibilityIdentifier(), $0)
         }
@@ -781,6 +782,9 @@ final class BarPanel: NSPanel {
 
     let shelfButton = TaskButton()
     let runningAppsButton = TaskButton()
+    static let clipboardIcon = NSImage(systemSymbolName:"doc.on.clipboard",accessibilityDescription:L10n.tr("Clipboard"))
+    static let pausedIcon = NSImage(systemSymbolName:"pause.circle",accessibilityDescription:L10n.tr("Pause Recording"))
+    let clipboardButton = TaskButton()
     let stickiesButton = TaskButton()
     let pinnedDivider = TaskbarPinnedDivider()
     var buttons: [TaskButton] = []
@@ -843,6 +847,13 @@ final class BarPanel: NSPanel {
         stickiesButton.toolTip = L10n.tr("Stickies")
         stickiesButton.isHidden = true
         background.controls.addSubview(stickiesButton)
+        clipboardButton.icon = Self.clipboardIcon
+        clipboardButton.isLaunchpadGrid = true
+        clipboardButton.setAccessibilityLabel(L10n.tr("Clipboard"))
+        clipboardButton.setAccessibilityIdentifier("taskbar-clipboard")
+        clipboardButton.toolTip = L10n.tr("Clipboard")
+        clipboardButton.isHidden = true
+        background.controls.addSubview(clipboardButton)
         pinnedDivider.isHidden = true
         background.controls.addSubview(pinnedDivider)
     }
@@ -1013,7 +1024,7 @@ final class BarPanel: NSPanel {
     func resetDesktopInteraction() {
         background.suspendPointerLight(animated: false)
         _ = background.endReorderPreview()
-        for button in buttons + [shelfButton, runningAppsButton, stickiesButton] {
+        for button in buttons + [shelfButton, runningAppsButton, stickiesButton, clipboardButton] {
             button.endFileDrag(); button.hovered = false; button.highlight(false); button.setShortcutBadge(nil, animated: false)
         }
     }
@@ -1028,7 +1039,7 @@ final class BarPanel: NSPanel {
         reorderMotionGeneration += 1; isSettlingLayout = false
         background.controls.layer?.removeAnimation(forKey: kCATransition)
         resetLayoutZPositions()
-        ([shelfButton, runningAppsButton, stickiesButton, pinnedDivider]+buttons).forEach {
+        ([shelfButton, runningAppsButton, stickiesButton, clipboardButton, pinnedDivider]+buttons).forEach {
             $0.layer?.removeAnimation(forKey: "reorder-settle")
             $0.layer?.removeAnimation(forKey: "layout-reveal")
         }
@@ -1060,7 +1071,7 @@ final class BarPanel: NSPanel {
         return !containsControl(at:point)
     }
     func containsControl(at point: NSPoint) -> Bool {
-        (buttons + [shelfButton, runningAppsButton, stickiesButton]).contains { b in
+        (buttons + [shelfButton, runningAppsButton, stickiesButton, clipboardButton]).contains { b in
             !b.isHidden && convertToScreen(b.convert(b.bounds,to: nil)).contains(point)
         }
     }

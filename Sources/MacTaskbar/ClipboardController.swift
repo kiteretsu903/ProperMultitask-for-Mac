@@ -1,0 +1,479 @@
+import AppKit
+import SwiftUI
+import TaskbarCore
+
+@MainActor final class ClipboardController: ObservableObject {
+    unowned let host: TaskbarController
+    let store: ClipboardStore
+    lazy var monitor = ClipboardMonitor(self)
+    @Published var options: ClipboardOptions {
+        didSet {
+            do {
+                let first = !host.settings.clipboardActivated && options.enabled
+                host.settings.clipboardOptions = try PropertyListEncoder().encode(options)
+                if first {
+                    host.settings.clipboardActivated = true
+                    var shortcuts = host.settings.shortcutSettings
+                    if shortcuts.bindings[.toggleClipboard] == nil {
+                        shortcuts.assign(
+                            KeyCombo(keyCode: 9, modifiers: KeyCombo.commandBit | KeyCombo.shiftBit, keyName: "V"),
+                            to: .toggleClipboard)
+                        host.settings.shortcutSettings = shortcuts
+                    }
+                }
+                if oldValue.button != options.button || oldValue.enabled != options.enabled
+                    || oldValue.pausedUntil != options.pausedUntil
+                {
+                    host.settings.changed?()
+                }
+                monitor.configure()
+                if oldValue.days != options.days || oldValue.megabytes != options.megabytes {
+                    prune()
+                }
+                resize()
+            } catch { message = error.localizedDescription }
+        }
+    }
+    @Published var message: String?
+    @Published var rows: [ClipRecord] = []
+    @Published var selected: String?
+    @Published var query = "" { didSet { if query != oldValue { reload(.first) } } }
+    @Published var favorites = false { didSet { if favorites != oldValue { reload(.first) } } }
+    @Published var kind: ClipKind? { didSet { if kind != oldValue { reload(.first) } } }
+    @Published var previewing = false { didSet { resize() } }
+    @Published var usage = (0, Int64(0), Int64(0))
+    @Published var deleted: (ClipRecord, ClipPayload)?
+    @Published var locked = false
+    private(set) var pendingWrite: Task<Void, Never>?
+    private var expiry: Timer?
+    private var undoTask: Task<Void, Never>?
+    private var queryTask: Task<Void, Never>?
+    private static let pageSize = 40
+    private var offset = 0
+    private(set) var pageAnchor: String?
+    private(set) var fromEnd = false
+    private var more = false
+    @Published private var viewport = 0..<0
+    var visibleRows: ArraySlice<ClipRecord> { rows[viewport.clamped(to: rows.indices)] }
+    var panel: StickiesPanel?
+    var visible: Bool { panel != nil }
+    var displayID: UInt32?
+    var anchor = NSRect.zero
+    private var screen: NSScreen?
+    private var target: NSRunningApplication?
+    private var focus: AXUIElement?
+    var canPaste: Bool { focus != nil }
+    private var dismissWork: DispatchWorkItem?
+    var hoverWork: DispatchWorkItem?
+    weak var search: NSSearchField?
+    var current: ClipRecord? { rows.first { $0.id == selected } }
+    var onPresentationChanged: (() -> Void)?
+
+    init(host: TaskbarController) {
+        self.host = host
+        store = ClipboardStore(url: host.stateDirectory.appendingPathComponent("Clipboard/History.sqlite"))
+        if host.settings.clipboardActivated || host.settings.clipboardOptions != nil {
+            do {
+                guard let data = host.settings.clipboardOptions else { throw CocoaError(.fileReadCorruptFile) }
+                let saved = try PropertyListDecoder().decode(ClipboardOptions.self, from: data)
+                guard [0, 1, 7, 30, 90, 365].contains(saved.days), [0, 100, 500, 1000, 2000, 5000].contains(saved.megabytes),
+                    saved.height.map({ StickyStripLayout.cardHeightRange.contains($0) }) ?? true
+                else { throw CocoaError(.fileReadCorruptFile) }
+                options = saved
+            } catch {
+                // Unknown retention must never expire existing records.
+                options = .init(days: 0, megabytes: 0)
+                message = error.localizedDescription
+            }
+        } else {
+            options = .init()
+        }
+    }
+
+    func start() {
+        monitor.configure()
+        if host.settings.clipboardActivated { prune() }
+    }
+    func stop() {
+        monitor.stop()
+        expiry?.invalidate()
+        hide()
+    }
+    func prune() {
+        let value = options
+        change { try await $0.prune(value) }
+    }
+    func change(_ operation: @escaping (ClipboardStore) async throws -> Void) {
+        pendingWrite = Task { [pendingWrite] in
+            await pendingWrite?.value
+            do {
+                try await operation(store)
+                let (count, ordinary, pinned, oldest) = try await store.usage()
+                usage = (count, ordinary, pinned)
+                if visible {
+                    resize()
+                    reload(.refresh)
+                }
+                expiry?.invalidate()
+                if options.days > 0, let oldest {
+                    let date = Date(timeIntervalSince1970: oldest + Double(options.days) * 86400)
+                    let t = Timer(fire: date, interval: 0, repeats: false) { [weak self = self] _ in
+                        MainActor.assumeIsolated { self?.prune() }
+                    }
+                    expiry = t
+                    RunLoop.main.add(t, forMode: .common)
+                }
+            } catch { message = error.localizedDescription }
+        }
+    }
+
+    // Keep two overlapping pages. End reads from the oldest edge, including for filtered results.
+    private enum Page { case first, last, refresh, forward, backward }
+
+    private func reload(_ page: Page) {
+        guard visible else { return }
+        queryTask?.cancel()
+        let step = Self.pageSize
+        let limit = 2 * step
+        let nextOffset: Int
+        switch page {
+        case .first, .last:
+            fromEnd = page == .last
+            nextOffset = 0
+            offset = 0
+            if !previewing {
+                selected = nil
+                rows = []
+            }
+        case .refresh: nextOffset = offset
+        case .forward: nextOffset = offset + step
+        case .backward: nextOffset = offset - step
+        }
+        queryTask = Task {
+            do {
+                let result = try await store.list(
+                    query: query, favorites: favorites, kind: kind, offset: nextOffset, limit: limit + 1, fromEnd: fromEnd)
+                guard !Task.isCancelled else { return }
+                if result.isEmpty && nextOffset > 0 {
+                    reload(.first)
+                    return
+                }
+                let follow = page == .refresh && !fromEnd && offset == 0 && !previewing && selected == rows.first?.id
+                    && visibleRows.first?.id == selected
+                let visibleIDs = visibleRows.map(\.id)
+                pageAnchor = nextOffset == offset || previewing ? nil : visibleIDs.first
+                offset = nextOffset
+                more = result.count > limit
+                let next = result.prefix(limit)
+                rows = fromEnd ? Array(next.reversed()) : Array(next)
+                if page == .last { selected = rows.last?.id }
+                else if page == .first || follow { selected = rows.first?.id }
+                else if current == nil {
+                    selected = rows.first(where: { visibleIDs.contains($0.id) })?.id ?? rows.first?.id
+                }
+                if rows.isEmpty { previewing = false }
+            } catch { message = error.localizedDescription }
+        }
+    }
+
+    func updateVisibleCards(_ indices: Range<Int>) {
+        viewport = indices
+        if !previewing { loadAdjacentPage(visibleRows.indices) }
+    }
+
+    private func loadAdjacentPage(_ indices: Range<Int>) {
+        guard !indices.isEmpty else { return }
+        let nearStart = indices.lowerBound < 4
+        let nearEnd = indices.upperBound > rows.count - 4
+        if more && (fromEnd ? nearStart : nearEnd) { reload(.forward) }
+        else if offset > 0 && (fromEnd ? nearEnd : nearStart) { reload(.backward) }
+    }
+
+    func favorite(_ row: ClipRecord, onto: String? = nil) {
+        let options = options
+        change {
+            try await $0.favorite(row.id, onto: onto)
+            if row.favorite > 0 && onto == nil { try await $0.prune(options) }
+        }
+    }
+    func delete(_ row: ClipRecord) {
+        change { [weak self] db in
+            let bytes = try await db.payload(row.id)
+            try await db.remove(row.id)
+            self?.deleted = (row, bytes)
+            self?.undoTask?.cancel()
+            self?.undoTask = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .seconds(6)) } catch { return }
+                self?.deleted = nil
+            }
+        }
+    }
+    func undo() {
+        guard let (row, bytes) = deleted else { return }
+        let options = options
+        deleted = nil
+        change { try await $0.insert(row, bytes, options: options) }
+    }
+    func clear(all: Bool) {
+        let alert = NSAlert()
+        alert.messageText =
+            all ? L10n.tr("Clear all clipboard data, including favorites?") : L10n.tr("Clear clipboard history and keep favorites?")
+        alert.addButton(withTitle: L10n.tr("Cancel"))
+        alert.addButton(withTitle: L10n.tr("Clear")).hasDestructiveAction = true
+        if alert.runModal() == .alertSecondButtonReturn {
+            deleted = nil
+            change { try await $0.clear(all: all) }
+        }
+    }
+
+    private func focusedElement(_ app: NSRunningApplication) -> AXUIElement? {
+        var value: CFTypeRef?
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        guard AXUIElementCopyAttributeValue(element, kAXFocusedUIElementAttribute as CFString, &value) == .success,
+            let value, CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return nil }
+        return (value as! AXUIElement)
+    }
+    func perform(_ row: ClipRecord, copy: Bool, plain: Bool = false, replacement: String? = nil) {
+        guard let source = panel else { return }
+        Task {
+            do {
+                let bytes = try await store.payload(row.id)
+                guard panel === source else { return }
+                if row.kind == .file && replacement == nil
+                    && !bytes.fileURLs.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) })
+                {
+                    message = L10n.tr("File unavailable")
+                    return
+                }
+                let outgoing: ClipPayload
+                if plain || replacement != nil {
+                    let text = replacement ?? bytes.string(.string) ?? bytes.link?.absoluteString ?? row.text
+                    outgoing = ClipPayload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)]])
+                } else {
+                    outgoing = bytes
+                }
+                guard let version = monitor.write(outgoing) else {
+                    message = L10n.tr("Could not copy this item.")
+                    return
+                }
+                let app = target
+                let original = focus
+                hide()
+                change { try await $0.touch(row.id) }
+                guard !copy, let app, !app.isTerminated, app.isActive, let original,
+                    let now = focusedElement(app), CFEqual(original, now),
+                    let down = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true),
+                    let up = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: false)
+                else { return }
+                down.flags = .maskCommand
+                up.flags = .maskCommand
+                guard NSPasteboard.general.changeCount == version else { return }
+                down.postToPid(app.processIdentifier)
+                up.postToPid(app.processIdentifier)
+            } catch { message = error.localizedDescription }
+        }
+    }
+
+    func show(at rect: CGRect, screen: NSScreen, id: UInt32, hover: Bool) {
+        monitor.check()
+        anchor = rect
+        self.screen = screen
+        displayID = id
+        target = NSWorkspace.shared.frontmostApplication
+        focus = WindowControlPermission.granted ? target.flatMap(focusedElement) : nil
+        locked = !hover
+        _ = TaskbarGlassAppearance.isStickiesInstalled
+        let p = StickiesPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.title = L10n.tr("Clipboard")
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.level = .popUpMenu
+        p.isReleasedWhenClosed = false
+        p.hidesOnDeactivate = false
+        p.animationBehavior = .none
+        p.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle]
+        p.allowKeyFocus = locked
+        p.onEscape = { [weak self] in self?.escape() }
+        p.onOpenSearch = { [weak self] in self?.startSearch() }
+        p.onPanelKey = { [weak self] in self?.key($0) ?? false }
+        let view = NSHostingView(rootView: ClipboardStrip(model: self))
+        view.sizingOptions = []
+        p.contentView = view
+        panel = p
+        resize()
+        p.orderFrontRegardless()
+        if locked {
+            p.makeKey()
+            p.makeFirstResponder(nil)
+        }
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            view.wantsLayer = true
+            HoverPopoverMotion.animateContentHandoffFadeIn(on: view.layer)
+        }
+        if host.settings.clipboardActivated { reload(.first) }
+        onPresentationChanged?()
+    }
+    func resize() {
+        guard let p = panel, let screen else { return }
+        let bounds = screen.frame.insetBy(dx: 8, dy: 8)
+        let width = min(bounds.width, max(520, CGFloat(min(usage.0, 6)) * (options.width + 10) + (usage.0 > 6 ? 64 : 20)))
+        let height = min(bounds.height, previewing ? 600 : (options.height ?? options.width) + 66)
+        let x = min(max(anchor.midX - width / 2, bounds.minX), bounds.maxX - width)
+        let y = min(anchor.maxY + HoverPopoverMotion.anchorGap, bounds.maxY - height)
+        p.appearance = host.settings.style.appearance
+        p.prefersActiveGlass = host.settings.style.usesLiquidGlass
+        p.setFrame(NSRect(x: x.rounded(), y: y, width: width, height: height), display: true)
+    }
+    func lock() {
+        guard !locked else { return }
+        locked = true
+        dismissWork?.cancel()
+        panel?.allowKeyFocus = true
+        panel?.makeKey()
+        onPresentationChanged?()
+    }
+    func hide() {
+        hoverWork?.cancel()
+        dismissWork?.cancel()
+        dismissWork = nil
+        guard let p = panel else { return }
+        panel = nil
+        p.orderOut(nil)
+        p.contentView = nil
+        displayID = nil
+        screen = nil
+        target = nil
+        focus = nil
+        locked = false
+        previewing = false
+        query = ""
+        kind = nil
+        favorites = false
+        selected = nil
+        queryTask?.cancel()
+        viewport = 0..<0
+        rows = []
+        onPresentationChanged?()
+    }
+    func pointer(_ point: CGPoint, event: NSEvent.EventType?) {
+        guard let panel else { return }
+        let inside = panel.frame.contains(point)
+        let click = event == .leftMouseDown || event == .rightMouseDown
+        if inside && click { lock() }
+        if anchor.contains(point) || inside
+            || (!click && HoverPopoverMotion.hoverBridgeRect(plateFrame: panel.frame, anchorRect: anchor).contains(point))
+        {
+            dismissWork?.cancel()
+            dismissWork = nil
+        } else if click {
+            hide()
+        } else if !locked && dismissWork == nil {
+            let item = DispatchWorkItem { [weak self] in self?.hide() }
+            dismissWork = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + host.settings.previewHideDelay / 1000, execute: item)
+        }
+    }
+    func startSearch() {
+        lock()
+        panel?.makeFirstResponder(search)
+    }
+    func escape() {
+        if previewing {
+            previewing = false
+        } else if !query.isEmpty || panel?.firstResponder is NSTextView {
+            query = ""
+            panel?.makeFirstResponder(nil)
+        } else {
+            hide()
+        }
+    }
+    func key(_ event: NSEvent) -> Bool {
+        guard locked, let panel else { return false }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let cmd = flags.contains(.command)
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if let editor = panel.firstResponder as? NSTextView {
+            if editor.hasMarkedText() { return false }
+            if event.keyCode == 53 {
+                escape()
+                return true
+            }
+            if event.keyCode != 36 { return false }
+        }
+        if event.keyCode == 53 {
+            escape()
+            return true
+        }
+        if event.keyCode == 36 && !host.settings.clipboardActivated {
+            options.enabled = true
+            return true
+        }
+        if cmd && key == "f" {
+            startSearch()
+            return true
+        }
+        if cmd && key == "z", deleted != nil {
+            undo()
+            return true
+        }
+        if cmd, !previewing, let number = Int(key), (1...9).contains(number), number <= visibleRows.count {
+            perform(visibleRows[visibleRows.startIndex + number - 1], copy: false)
+            return true
+        }
+        if let row = current, let index = rows.firstIndex(where: { $0.id == row.id }) {
+            switch event.keyCode {
+            case 123, 124:
+                let next = event.keyCode == 123 ? max(0, index - 1) : min(rows.count - 1, index + 1)
+                selected = rows[next].id
+                if previewing { loadAdjacentPage(next..<(next + 1)) }
+            case 115: reload(.first)
+            case 119: reload(.last)
+            case 49: previewing.toggle()
+            case 36, 76:
+                perform(row, copy: options.copyOnly, plain: flags.contains(.shift) && row.kind != .image && row.kind != .file)
+            case 51 where cmd: delete(row)
+            case 8 where cmd: perform(row, copy: true)
+            case 2 where cmd: favorite(row)
+            default: return typeToSearch(event)
+            }
+            return true
+        }
+        return typeToSearch(event)
+    }
+    private func typeToSearch(_ event: NSEvent) -> Bool {
+        guard let panel, search != nil, event.modifierFlags.intersection([.command, .control]).isEmpty,
+            let first = event.charactersIgnoringModifiers?.unicodeScalars.first,
+            first.value >= 32, first.value < 0xf700
+        else { return false }
+        startSearch()
+        (panel.firstResponder as? NSTextView)?.keyDown(with: event)
+        return true
+    }
+}
+
+extension ClipboardController {
+    func menu() -> AppMenu {
+        var result = AppMenu()
+        if options.enabled {
+            if options.pausedUntil != nil {
+                result.command(L10n.tr("Resume Recording")) { [weak self] in self?.options.pausedUntil = nil }
+            } else {
+                var pause = AppMenu()
+                pause.command(L10n.tr("15 Minutes")) { [weak self] in self?.options.pausedUntil = Date().addingTimeInterval(900) }
+                pause.command(L10n.tr("1 Hour")) { [weak self] in self?.options.pausedUntil = Date().addingTimeInterval(3600) }
+                pause.command(L10n.tr("Until Tomorrow")) { [weak self] in
+                    self?.options.pausedUntil = Calendar.current.date(
+                        byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date()))
+                }
+                pause.command(L10n.tr("Until Resumed")) { [weak self] in self?.options.pausedUntil = .distantFuture }
+                result.submenu(L10n.tr("Pause Recording"), pause)
+            }
+        }
+        result.command(L10n.tr("Clear History…"), enabled: usage.1 > 0) { [weak self] in self?.clear(all: false) }
+        result.command(L10n.tr("Clipboard Settings…"), symbol: "gearshape") { [weak self] in
+            self?.host.showSettings(page: .clipboard)
+        }
+        return result
+    }
+}

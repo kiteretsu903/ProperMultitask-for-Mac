@@ -5,6 +5,7 @@ import TaskbarCore
 @MainActor final class StickiesPanel: NSPanel {
     var prefersActiveGlass = false
     var allowKeyFocus = false
+    var onPanelKey: ((NSEvent) -> Bool)?
     var onEscape: (() -> Void)?
     var onOpenSearch: (() -> Void)?
     var onCreateNew: (() -> Void)?
@@ -19,6 +20,7 @@ import TaskbarCore
         if !allowKeyFocus && (event.type == .keyDown || event.type == .keyUp) {
             return
         }
+        if event.type == .keyDown, onPanelKey?(event) == true { return }
         super.sendEvent(event)
     }
 
@@ -1033,17 +1035,17 @@ import TaskbarCore
         onDataChanged?()
     }
 
-    func createNewNote() {
+    func createNewNote(content: String = "") {
         if !initialLoadDone {
             Task { @MainActor [weak self] in
                 await self?.ensureLoaded()
-                self?.createNewNote()
+                self?.createNewNote(content:content)
             }
             return
         }
         guard loadError == nil else { return }
         if mode == .hover { promoteToLockedOpen() }
-        appendNewNoteInMemory()
+        appendNewNoteInMemory(content:content)
         if let created = document.notes.last {
             sceneModel?.setNotes(document.notes)
             sceneModel?.requestFocus(noteID: created.id)
@@ -1267,9 +1269,9 @@ import TaskbarCore
         }
     }
 
-    private func appendNewNoteInMemory() {
+    private func appendNewNoteInMemory(content: String = "") {
         let now = Date()
-        let note = StickyNote(id: UUID(), content: "", color: lastUsedColor, createdAt: now, updatedAt: now)
+        let note = StickyNote(id: UUID(), content: content, color: lastUsedColor, createdAt: now, updatedAt: now)
         document.notes.append(note)
         sceneModel?.isSearchActive = false
         sceneModel?.searchQuery = ""

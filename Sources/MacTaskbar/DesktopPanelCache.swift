@@ -17,6 +17,7 @@ struct DesktopPanelContent: Equatable {
     let runningAppsEnabled: Bool
     let runningAppsShowCountBadge: Bool
     let runningAppsBadgeCount: Int
+    let clipboardButton: Bool
     let stickiesEnabled: Bool
     let groupByApp: Bool
     let mergeMode: AppMergeMode
@@ -179,6 +180,7 @@ extension TaskbarController {
                     runningAppsEnabled:settings.runningAppsEnabled,
                     runningAppsShowCountBadge:settings.runningAppsShowCountBadge,
                     runningAppsBadgeCount:settings.runningAppsEnabled && settings.runningAppsShowCountBadge ? cachedRunningAppsSnapshot.badgeCount : 0,
+                    clipboardButton:clipboard.options.button,
                     stickiesEnabled:settings.stickiesEnabled,
                     groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,showAppNames: settings.showMergedAppName,
                     notificationBadgesEnabled: settings.taskbarNotificationBadges,

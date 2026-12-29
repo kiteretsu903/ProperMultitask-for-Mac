@@ -245,6 +245,7 @@ import TaskbarCore
                     }
                 }
 
+                shortcutRow(for: .toggleClipboard)
                 shortcutRow(for: .toggleRunningApps)
                     .disabled(!enabled || !settings.runningAppsEnabled)
 
