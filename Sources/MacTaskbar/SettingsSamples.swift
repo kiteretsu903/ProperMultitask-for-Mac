@@ -4,7 +4,9 @@ import SwiftUI
 import TaskbarCore
 
 private enum SampleArt {
-    @MainActor static let finder = NSWorkspace.shared.icon(forFile: "/System/Library/CoreServices/Finder.app")
+    @MainActor static let finder = TaskbarIconCache.prepare(
+        NSWorkspace.shared.icon(forFile: "/System/Library/CoreServices/Finder.app")
+    ) ?? TaskbarIconCache.fallbackApplicationIcon
     static let desktop: CGImage? = {
         let file = URL(fileURLWithPath: "/System/Library/CoreServices/DefaultDesktop.heic")
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
@@ -182,11 +184,11 @@ private struct BarButtonSample: View {
 
     @Environment(\.displayScale) private var displayScale
 
-    private static let icons = [
+    private static let icons: [String: NSImage] = [
         "Finder": SampleArt.finder,
-        "Music": NSWorkspace.shared.icon(forFile: "/System/Applications/Music.app"),
-        "Maps": NSWorkspace.shared.icon(forFile: "/System/Applications/Maps.app")
-    ].compactMapValues { TaskbarIconCache.prepare($0) }
+        "Music": TaskbarIconCache.prepare(NSWorkspace.shared.icon(forFile: "/System/Applications/Music.app")),
+        "Maps": TaskbarIconCache.prepare(NSWorkspace.shared.icon(forFile: "/System/Applications/Maps.app"))
+    ].compactMapValues { $0 }
 
     var body: some View {
         let (identifier, symbol, count, launcher): (String, String?, Int, Bool) = switch button {
