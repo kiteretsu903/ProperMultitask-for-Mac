@@ -738,7 +738,7 @@ private struct CardDragOffset: ViewModifier {
     private func topBar(matchCount: Int) -> some View {
         HStack(spacing: 10) {
             PanelSearch(style: model.style, placeholder: L10n.tr("Filter stickies…"),
-                        identifier: "stickies-search-input", query: model.searchQuery,
+                        identifier: "stickies-search-input", expanded: model.isSearchActive, query: model.searchQuery,
                         count: model.isFiltering ? "\(matchCount)/\(model.orderedCards.count)" : nil,
                         open: { model.onOpenSearch?() }, change: { model.onSearchQueryChanged?($0) },
                         cancel: { model.onCloseSearch?() }, submit: { model.onSearchSubmit?() })

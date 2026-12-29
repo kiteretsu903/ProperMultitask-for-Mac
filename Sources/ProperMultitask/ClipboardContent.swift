@@ -116,9 +116,9 @@ private extension ClipKind {
     private var toolbar: some View {
         HStack(spacing: 8) {
             PanelSearch(style: style, placeholder: L10n.tr("Search content or app"),
-                        identifier: "clipboard-search-input", query: model.query, count: nil,
-                        open: model.startSearch, change: { model.searching = true; model.query = $0 },
-                        cancel: model.escape, submit: nil)
+                        identifier: "clipboard-search-input", expanded: model.searching, query: model.query, count: nil,
+                        open: model.startSearch, change: { model.query = $0 },
+                        cancel: model.closeSearch, submit: nil)
             Spacer(minLength: 0)
             if model.deleted != nil {
                 Button { model.undo() } label: { PanelTool(style: style, title: L10n.tr("Undo"), symbol: "arrow.uturn.backward") }

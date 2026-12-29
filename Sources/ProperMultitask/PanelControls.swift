@@ -127,6 +127,7 @@ struct PanelSearch: View {
     let style: TaskbarStyle
     let placeholder: String
     let identifier: String
+    let expanded: Bool
     let query: String
     let count: String?
     let open: () -> Void
@@ -135,28 +136,36 @@ struct PanelSearch: View {
     let submit: (() -> Void)?
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 14))
-                .contentShape(Rectangle())
-                .onTapGesture(perform: open)
-                .accessibilityHidden(true)
-            PanelSearchInput(control: self)
-            if let count {
-                Text(count).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(.secondary)
-            }
-            if !query.isEmpty {
-                Button { change("") } label: {
+        if expanded {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14))
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: open)
+                    .accessibilityHidden(true)
+                PanelSearchInput(control: self)
+                if let count {
+                    Text(count).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Button {
+                    if query.isEmpty { cancel() } else { change("") }
+                } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 22, height: 22)
                 }
-                .accessibilityLabel(L10n.tr("Clear search"))
+                .accessibilityLabel(query.isEmpty ? L10n.tr("Cancel") : L10n.tr("Clear search"))
             }
+            .buttonStyle(.plain)
+            .padding(.leading, 12).padding(.trailing, 5)
+            .frame(maxWidth: 320)
+            .frame(height: StickyStripLayout.topBarHeight)
+            .background(PreviewPlate(style: style, shape: Capsule(), interactive: true, brightenedLightSurface: false))
+        } else {
+            Button(action: open) {
+                PanelTool(style: style, title: L10n.tr("Search"), symbol: "magnifyingglass")
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
         }
-        .buttonStyle(.plain)
-        .padding(.leading, 12).padding(.trailing, query.isEmpty ? 12 : 5)
-        .frame(maxWidth: 320)
-        .frame(height: StickyStripLayout.topBarHeight)
-        .background(PreviewPlate(style: style, shape: Capsule(), interactive: true, brightenedLightSurface: false))
     }
 }
 

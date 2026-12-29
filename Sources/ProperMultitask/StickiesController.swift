@@ -17,6 +17,12 @@ import TaskbarCore
     override var canBecomeKey: Bool { allowKeyFocus }
     override var canBecomeMain: Bool { false }
 
+    func focusSearch() {
+        // Mount the SwiftUI field before forwarding the key that opened it.
+        contentView?.layoutSubtreeIfNeeded()
+        makeFirstResponder(searchField)
+    }
+
     override func sendEvent(_ event: NSEvent) {
         if !allowKeyFocus && (event.type == .keyDown || event.type == .keyUp) {
             return
@@ -1067,7 +1073,7 @@ import TaskbarCore
         sceneModel.requestFocus(noteID: nil)
         sceneModel.bumpFocusRequestRevision()
         sceneModel.isSearchActive = true
-        if let panel { panel.makeFirstResponder(panel.searchField) }
+        panel?.focusSearch()
     }
 
     func closeSearch() {
@@ -1081,7 +1087,6 @@ import TaskbarCore
     }
 
     func updateSearchQuery(_ query: String) {
-        if sceneModel?.isSearchActive == false { sceneModel?.isSearchActive = true }
         sceneModel?.activeSearchEditNoteID = nil
         sceneModel?.searchQuery = query
     }

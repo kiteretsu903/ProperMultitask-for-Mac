@@ -584,7 +584,11 @@ import TaskbarCore
     func startSearch() {
         lock()
         searching = true
-        if let panel { panel.makeFirstResponder(panel.searchField) }
+        panel?.focusSearch()
+    }
+    func closeSearch() {
+        searching = false
+        panel?.makeFirstResponder(nil)
     }
     func escape() {
         if previewing {
@@ -592,8 +596,7 @@ import TaskbarCore
         } else if !query.isEmpty {
             query = ""
         } else if searching {
-            searching = false
-            panel?.makeFirstResponder(nil)
+            closeSearch()
         } else {
             hide()
         }
@@ -656,7 +659,7 @@ import TaskbarCore
         return typeToSearch(event)
     }
     private func typeToSearch(_ event: NSEvent) -> Bool {
-        guard let panel, panel.searchField != nil, event.modifierFlags.intersection([.command, .control]).isEmpty,
+        guard let panel, host.settings.clipboardActivated, event.modifierFlags.intersection([.command, .control]).isEmpty,
             let first = event.charactersIgnoringModifiers?.unicodeScalars.first,
             first.value >= 32, first.value < 0xf700
         else { return false }

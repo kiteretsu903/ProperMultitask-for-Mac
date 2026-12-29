@@ -517,6 +517,7 @@ extension ClipboardTests {
         model.options.height = model.options.width + 40
         XCTAssertEqual(panel.frame.height, original + 40, accuracy: 1)
         XCTAssertNotEqual(host.settings.clipboardOptions, saved)
+        XCTAssertNil(panel.searchField)
         let typed = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: panel.windowNumber, context: nil, characters: "s", charactersIgnoringModifiers: "s", isARepeat: false, keyCode: 1))
         panel.sendEvent(typed)

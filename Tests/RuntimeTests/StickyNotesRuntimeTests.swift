@@ -60,7 +60,7 @@ final class StickyNotesRuntimeTests: XCTestCase {
         XCTAssertTrue(controller.isVisible && controller.isLockedOpen)
         controller.createNewNote()
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertNotNil(findView("stickies-search-input", in: controller.panel?.contentView))
+        XCTAssertNil(findView("stickies-search-input", in: controller.panel?.contentView))
 
         controller.createNewNote()
         let alphaID = controller.document.notes[0].id, betaID = controller.document.notes[1].id
@@ -73,7 +73,9 @@ final class StickyNotesRuntimeTests: XCTestCase {
         controller.reorderNote(noteID: alphaID, toIndex: 0)
 
         let chrome = try XCTUnwrap(controller.panel?.contentView as? StickiesChrome)
-        controller.openSearch(); XCTAssertTrue(chrome.model.isSearchActive)
+        controller.openSearch()
+        let search = try XCTUnwrap(controller.panel?.searchField)
+        XCTAssertNotNil(search.currentEditor())
         controller.updateSearchQuery("  GROCERIES ")
         XCTAssertEqual(chrome.model.visibleCards.map(\.id), [betaID])
         controller.updateSearchQuery("alpha")
