@@ -463,21 +463,13 @@ private struct TrafficLightGlyph: View {
 
     var body: some View {
         Button { card.performAction(.quitApp) } label: {
-            let label = Text(card.actionLabel(.quitApp))
+            Text(card.actionLabel(.quitApp))
                 .font(Font(PreviewCard.quitFont))
                 .lineLimit(1).truncationMode(.middle)
                 .padding(.horizontal,8)
-                .foregroundStyle(hovered ? Color(nsColor:.systemRed) : .primary)
+                .foregroundStyle(hovered ? Color(nsColor:.systemRed) : Color.primary.opacity(0.78))
                 .frame(width:size.width,height:size.height)
-            Group {
-                if card.style.usesLiquidGlass, #available(macOS 26,*) {
-                    label.glassEffect(.regular.interactive().tint(Color(nsColor:card.style.tintColor)),in:PreviewCardGeometry.innerShape)
-                        .environment(\.appearsActive,true)
-                } else {
-                    label.background(PreviewPlate(style:card.style,shape:PreviewCardGeometry.innerShape,interactive:true))
-                }
-            }
-                .overlay(PreviewCardGeometry.innerShape.fill(Color(nsColor:.systemRed).opacity(hovered ? (card.style.dark ? 0.18 : 0.12) : 0)))
+                .background(hovered ? Color(nsColor:.systemRed).opacity(card.style.dark ? 0.18 : 0.12) : Color.white.opacity(0.07),in:Capsule())
                 .contentShape(PreviewCardGeometry.innerShape)
                 .allowedDynamicRange(.standard)
                 .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:hovered)
