@@ -285,7 +285,7 @@ struct ShelfCategoryManagerData {
             "\(controller.shelf.categoryUIRevision)",
             "\(s.taskbarNotificationBadges)",
             "\(s.selectionTintMode)|\(s.selectionCustomColor)|\(s.selectionStrength)",
-            "\(s.appPanelOnlyMode)|\(s.showMenuBarIcon)|\(s.showDisplayStyleMenu)|\(s.missionControlOverlays)|\(s.middleClickClosesWindow)|\(s.unifyExclusions)",
+            "\(s.appPanelOnlyMode)|\(s.showMenuBarIcon)|\(s.showDisplayStyleMenu)|\(s.middleClickClosesWindow)|\(s.unifyExclusions)",
             s.excludedTaskbarApps.joined(separator: "|"),
             s.excludedWindowGestureApps.joined(separator: "|"),
             s.pinnedTaskbarApps.joined(separator: "|"),
@@ -946,12 +946,6 @@ struct ShelfCategoryManagerData {
                 }
 
                 Section {
-                    toggle(
-                        L10n.tr("Show app icons in Mission Control"),
-                        \Settings.missionControlOverlays,
-                        subtitle: L10n.tr("Hover over a window to show its close button."),
-                        id: "mission-control-overlays"
-                    )
                     toggle(L10n.tr("Middle-click to close window"), \Settings.middleClickClosesWindow, id: "middle-click-closes-window")
                 } header: {
                     sectionTitle(L10n.tr("Actions"))

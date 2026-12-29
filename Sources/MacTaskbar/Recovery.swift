@@ -365,10 +365,6 @@ final class Settings {
         get { defaults.object(forKey: "showMenuBarIcon") as? Bool ?? true }
         set { defaults.set(newValue,forKey: "showMenuBarIcon"); changed?() }
     }
-    var missionControlOverlays: Bool {
-        get { defaults.bool(forKey: "missionControlOverlays") }
-        set { defaults.set(newValue, forKey: "missionControlOverlays"); changed?() }
-    }
     var middleClickClosesWindow: Bool {
         get { defaults.object(forKey: "middleClickClosesWindow") as? Bool ?? false }
         set { defaults.set(newValue,forKey: "middleClickClosesWindow"); changed?() }

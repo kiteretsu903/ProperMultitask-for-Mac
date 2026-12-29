@@ -17,7 +17,6 @@ Non-derivable OS and WindowServer behaviors distilled from project investigation
 
 ## Spaces, Fullscreen, and Stage Manager
 
-- On macOS 27.3, SkyLight connection events 1325/1326/1508 accompanied Mission Control transitions only after subscribing a window. One hidden panel sufficed. These signals also fire outside Mission Control and did not cover thumbnail reflow after closing a different window. Confirm via AX and recheck live geometry while open.
 
 - Reusing a single ordinary panel across Spaces caused late/incorrect content flashes on Space arrival; keep one prepared persistent panel per ordinary Space and keep fullscreen overlays separate.
 - Do not set `.canJoinAllSpaces` on `ShelfPanel`: WindowServer composites `.canJoinAllSpaces` windows onto both outgoing and incoming Spaces during a Space slide (duplicating the App Panel) and drops behind-window blur when fading mid-slide. Keep `[.fullScreenAuxiliary, .ignoresCycle]` at rest, apply `.moveToActiveSpace` in `ShelfPanel.orderFrontRegardless()` when hidden or off-Space, and restore on a subsequent main-loop turn (synchronous restoration can defeat the Space move).

@@ -7,67 +7,6 @@ import XCTest
 
 @MainActor
 final class ShortcutsAndModeRuntimeTests: XCTestCase {
-    func testMissionControlRejectsAmbiguousMovedOrReplacedTiles() {
-        let frame = CGRect(x: -480, y: 160, width: 380, height: 250)
-        let tile = MissionControlTarget(identity: WindowIdentity(pid: 4, launched: 1, windowID: 21), frame: frame)
-        let other = MissionControlTarget(identity: WindowIdentity(pid: 4, launched: 1, windowID: 22), frame: frame)
-        let moved = MissionControlTarget(identity: tile.identity, frame: frame.offsetBy(dx: 10, dy: 0))
-        XCTAssertEqual(MissionControlTarget.hovered(in: [tile], at: CGPoint(x: -300, y: 220)), tile)
-        XCTAssertNil(MissionControlTarget.hovered(in: [tile], at: .zero))
-        let release = CGPoint(x: tile.button.maxX - 2, y: tile.button.midY)
-        let overlapping = MissionControlTarget(identity: other.identity,
-            frame: frame.offsetBy(dx: release.x - frame.minX - 1, dy: 0))
-        XCTAssertTrue(tile.stillMatches([tile], at: release, blockers: []))
-        XCTAssertFalse(tile.stillMatches([tile, overlapping], at: release, blockers: []))
-        XCTAssertFalse(tile.stillMatches([tile], at: release, blockers: [overlapping.frame]))
-        XCTAssertTrue(tile.stillMatches([tile], at: release, blockers: [frame.offsetBy(dx: 800, dy: 0)]))
-        XCTAssertFalse(tile.stillMatches([moved], at: release, blockers: []))
-        XCTAssertFalse(tile.stillMatches([other], at: release, blockers: []))
-        XCTAssertFalse(tile.stillMatches([], at: release, blockers: []))
-    }
-
-    func testMissionControlExitRequiresAConclusiveIdentifierRead() {
-        for error: AXError in [.failure, .cannotComplete, .invalidUIElement, .apiDisabled, .notImplemented] {
-            XCTAssertFalse(MissionControlLayout.excludesDisplay(nil, error: error))
-        }
-        XCTAssertFalse(MissionControlLayout.excludesDisplay(nil, error: .success))
-        XCTAssertFalse(MissionControlLayout.excludesDisplay("mc.display" as CFString, error: .success))
-        XCTAssertTrue(MissionControlLayout.excludesDisplay("other" as CFString, error: .success))
-        XCTAssertTrue(MissionControlLayout.excludesDisplay(nil, error: .attributeUnsupported))
-        XCTAssertTrue(MissionControlLayout.excludesDisplay(nil, error: .noValue))
-    }
-
-    func testMissionControlShowsIdentifiedIconBeforeEnablingClose() throws {
-        let id = WindowIdentity(pid: 4, launched: 1, windowID: 21)
-        let destination = CGRect(x: 17, y: 337, width: 288, height: 219)
-        let moving = CGRect(x: 37, y: 286, width: 429, height: 327)
-        var layout = MissionControlLayout(destinations: [21: destination, 22: moving])
-        XCTAssertNil(layout.tile(for: id))
-        layout.live[21] = (8, moving)
-        XCTAssertNil(layout.tile(for: id))
-        layout.live[21] = (4, moving)
-        let tile = try XCTUnwrap(layout.tile(for: id))
-        XCTAssertEqual(tile.frame, destination)
-        XCTAssertFalse(layout.canClose(tile))
-        layout.live[21] = (4, destination.offsetBy(dx: 1, dy: -1))
-        XCTAssertEqual(layout.tile(for: id), tile)
-        XCTAssertTrue(layout.canClose(tile))
-        layout.destinations.removeValue(forKey: 21)
-        layout.unidentified = [destination]
-        XCTAssertEqual(layout.tile(for: id), tile)
-        layout.live[21] = (4, moving)
-        XCTAssertNil(layout.tile(for: id))
-    }
-
-    func testMissionControlControlsFitSmallThumbnails() {
-        for size in [CGSize(width: 22, height: 95), CGSize(width: 60, height: 21), CGSize(width: 35, height: 35)] {
-            let frame = CGRect(origin: CGPoint(x: -120, y: 340), size: size)
-            let tile = MissionControlTarget(identity: WindowIdentity(pid: 4, launched: 1, windowID: 21), frame: frame)
-            XCTAssertTrue(frame.contains(tile.icon) && frame.contains(tile.button))
-            XCTAssertFalse(tile.icon.isEmpty || tile.button.isEmpty || tile.icon.intersects(tile.button))
-        }
-    }
-
     func testTrackpadSetupChoices() {
         XCTAssertNil(ShelfGestureSystemSettings().availableSwipeFingers)
         for (occupied, expected) in [([], 4), ([3], 4), ([4], 3), ([3,4], nil)] as [([Int], Int?)] {
@@ -89,15 +28,12 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         XCTAssertEqual(settings.shelfAppearance, .dark)
         XCTAssertTrue(settings.shortcutSettings.replaceCommandTab)
         XCTAssertFalse(settings.onboardingComplete)
-        XCTAssertFalse(settings.missionControlOverlays)
-        settings.missionControlOverlays = true
         settings.theme = "system"
         settings.shelfAppearance = .system
         settings.shortcutSettings.replaceCommandTab = false
         settings.resumePermissions = true
         settings.requestedPreviews = true
         let resumed = Settings(suite: suite)
-        XCTAssertTrue(resumed.missionControlOverlays)
         XCTAssertTrue(resumed.resumePermissions)
         XCTAssertTrue(resumed.requestedPreviews)
         XCTAssertFalse(resumed.onboardingComplete)

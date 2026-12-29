@@ -28,27 +28,6 @@
       "last_verified_macos": "27.2"
     },
     {
-      "symbol": "SLSRegisterConnectionNotifyProc",
-      "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
-      "failure_behavior": "Missing symbol or failed registration keeps AX detection active and removes partial registrations.",
-      "last_verified_macos": "27.3"
-    },
-    {
-      "symbol": "SLSRemoveConnectionNotifyProc",
-      "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
-      "failure_behavior": "Missing symbol prevents registration. Callbacks after teardown have no active recipient.",
-      "last_verified_macos": "27.3"
-    },
-    {
-      "symbol": "SLSRequestNotificationsForWindows",
-      "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
-      "failure_behavior": "Missing symbol or failed window subscription keeps AX detection active.",
-      "last_verified_macos": "27.3"
-    },
-    {
       "symbol": "_AXUIElementGetWindow",
       "kind": "ax",
       "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],

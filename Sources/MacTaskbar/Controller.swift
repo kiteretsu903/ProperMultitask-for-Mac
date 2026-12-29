@@ -40,7 +40,6 @@ import TaskbarCore
     private let allowSystemIntegration: Bool
     let writeStatusFile: Bool
     let globalGesture = ShelfGlobalGesture()
-    private lazy var missionControl = MissionControlOverlay(controller: self)
     let windowGesture = WindowGlobalGesture()
     lazy var windowSwitcher = WindowSwitcher(controller:self)
     let globalShortcut: GlobalShortcutManager
@@ -526,7 +525,6 @@ import TaskbarCore
                 guard let self, !self.inventoryStopped else { return }
                 self.windowGesture.refreshEngineStateIfChanged()
                 guard !self.settings.appPanelOnlyMode else { return }
-                if self.settings.missionControlOverlays { self.missionControl.refreshHosts() }
                 // Menu-bar apps can change a pin without a window or a launch notification.
                 let current = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
                 let previous = self.runningBundleIDs
@@ -805,7 +803,6 @@ import TaskbarCore
     func stopOpeningInputs() {
         openingInputsStopped = true; shortcutRecording = false
         wakeInputRetryWork?.cancel(); wakeInputRetryWork = nil; pendingWakeInputRetries = []
-        missionControl.configure(enabled: false)
         windowSwitcher.configure(enabled:false)
         globalShortcut.stop(); globalGesture.stop(); windowGesture.stop()
     }
@@ -906,10 +903,8 @@ import TaskbarCore
         startWatchdogIfNeeded()
     }
     private func configureSwitcher() {
-        let enabled = allowSystemIntegration && !settings.appPanelOnlyMode &&
-            !openingInputsStopped && !openingInputSuspended && !shortcutRecording
-        missionControl.configure(enabled: enabled && settings.missionControlOverlays && WindowControlPermission.granted)
-        windowSwitcher.configure(enabled: enabled && settings.shortcutSettings.replaceCommandTab)
+        windowSwitcher.configure(enabled:allowSystemIntegration && !settings.appPanelOnlyMode &&
+            !openingInputsStopped && !openingInputSuspended && !shortcutRecording && settings.shortcutSettings.replaceCommandTab)
         snapshots.configureFirstFrames(enabled:allowSystemIntegration && !settings.appPanelOnlyMode &&
             settings.shortcutSettings.replaceCommandTab && settings.previewImageCaching,windows:windows)
     }

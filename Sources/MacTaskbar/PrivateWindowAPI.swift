@@ -44,12 +44,6 @@ final class PrivateWindowAPI: @unchecked Sendable {
     typealias Displays = @convention(c) (UInt32) -> Unmanaged<CFArray>?
     typealias WindowSpaces = @convention(c) (UInt32, CFArray, CFArray) -> Void
 
-    private typealias NotifyProc = @convention(c) (UInt32, UnsafeMutableRawPointer?, Int, UnsafeMutableRawPointer?, UInt32) -> Void
-    private typealias Observe = @convention(c) (UInt32, NotifyProc, UInt32, UnsafeMutableRawPointer?) -> Int32
-    private typealias Subscribe = @convention(c) (UInt32, UnsafePointer<UInt32>, Int32) -> Int32
-    private let register: Observe?
-    private let unregister: Observe?
-    private let subscribe: Subscribe?
     private let handle: UnsafeMutableRawPointer?
     private let connection: Connection?
     private let getID: WindowID?
@@ -66,48 +60,12 @@ final class PrivateWindowAPI: @unchecked Sendable {
             guard let p = skyLight.flatMap({ dlsym($0, name) }) ?? processHandle.flatMap({ dlsym($0, name) }) else { return nil }
             return unsafeBitCast(p, to: type)
         }
-        self.register = symbol("SLSRegisterConnectionNotifyProc", Observe.self)
-        self.unregister = symbol("SLSRemoveConnectionNotifyProc", Observe.self)
-        self.subscribe = symbol("SLSRequestNotificationsForWindows", Subscribe.self)
         self.connection = symbol("CGSMainConnectionID", Connection.self)
         self.getID = symbol("_AXUIElementGetWindow", WindowID.self)
         self.getSpaces = symbol("CGSCopySpacesForWindows", Spaces.self)
         self.getDisplays = symbol("CGSCopyManagedDisplaySpaces", Displays.self)
         self.addWindowSpaces = symbol("CGSAddWindowsToSpaces", WindowSpaces.self)
         self.removeWindowSpaces = symbol("CGSRemoveWindowsFromSpaces", WindowSpaces.self)
-    }
-
-    // Space membership and menu bar changes are wakeups, never proof of Exposé.
-    // The connection needs one subscribed window even for these global signals.
-    private static let spaceSignals: [UInt32] = [1325, 1326, 1508]
-    @MainActor private var wake: AsyncStream<Void>.Continuation?
-    private static let notify: NotifyProc = { _, _, _, _, _ in
-        DispatchQueue.main.async { _ = PrivateWindowAPI.shared.wake?.yield(()) }
-    }
-
-    @MainActor func startSpaceSignals(windowNumber: Int, wake: AsyncStream<Void>.Continuation) -> Bool {
-        guard let connection, let register, let unregister, let subscribe,
-              var window = UInt32(exactly: windowNumber), window != 0 else { return false }
-        let cid = connection()
-        guard subscribe(cid, &window, 1) == 0 else { return false }
-        for (index, event) in Self.spaceSignals.enumerated() {
-            guard register(cid, Self.notify, event, nil) == 0 else {
-                for previous in Self.spaceSignals.prefix(index) { _ = unregister(cid, Self.notify, previous, nil) }
-                _ = subscribe(cid, &window, 0)
-                return false
-            }
-        }
-        self.wake = wake
-        return true
-    }
-
-    @MainActor func stopSpaceSignals() {
-        guard wake != nil, let connection, let unregister, let subscribe else { return }
-        wake = nil
-        let cid = connection()
-        for event in Self.spaceSignals { _ = unregister(cid, Self.notify, event, nil) }
-        var window: UInt32 = 0
-        _ = subscribe(cid, &window, 0)
     }
 
     func attachToFullscreenSpace(windowNumber: Int, space: UInt64) {
