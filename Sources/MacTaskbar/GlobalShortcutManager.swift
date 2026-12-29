@@ -296,6 +296,15 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
     func updateKeyboardLayout(_ layout: KeyboardLayoutProfile) {
         keyboardLayout = layout
         guard configured, !paused, !recording else { changed?(); return }
+        // Launchpad may have moved to a newly usable key while its former key stays registered.
+        if let owned = activeOwnedLeaseCombo, let system = lease.control.read(), !system.matches(owned) {
+            leasedHotKeyID = nil
+            activeOwnedLeaseCombo = nil
+            leaseReleaseError = !lease.release(expectedOwner: getpid())
+            if !leaseReleaseError {
+                externallySupersededLaunchpadCombo = requestedSettings.bindings.values.first(where: system.matches)
+            }
+        }
         // A layout change never changes slot bindings or the modifier monitors.
         for (action, combo) in requestedSettings.activeSingleBindings(
             stickiesEnabled: requestedStickiesEnabled, runningAppsEnabled: requestedRunningAppsEnabled

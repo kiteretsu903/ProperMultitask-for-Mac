@@ -139,6 +139,40 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         XCTAssertFalse(failing.needsPermissionRetry)
     }
 
+    func testLayoutChangeAfterLaunchpadReassignment() throws {
+        let us = try XCTUnwrap(KeyboardLayout.profile(forInputSourceID: "com.apple.keylayout.US"))
+        let german = try XCTUnwrap(KeyboardLayout.profile(forInputSourceID: "com.apple.keylayout.German"))
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let system = StubHotKeyControl()
+        let manager = GlobalShortcutManager(
+            directory: dir, allowSystemOverride: true, control: system, permission: { true },
+            registerHotKey: { _, _, _ in (noErr, {}) }
+        )
+        defer { manager.stop() }
+        let germanY = KeyCombo(keyCode: 6, modifiers: KeyCombo.commandBit, keyName: "Y")
+        // The old Launchpad key either becomes reserved (US Y → German Z) or stays usable (F4).
+        for old in [KeyCombo(keyCode: 16, modifiers: KeyCombo.commandBit, keyName: "Y"), .defaultAppPanelCustom] {
+            system.state = .init(keyCode: old.keyCode, modifiers: old.modifiers, enabled: true)
+            var settings = ShortcutSettings(appPanelMode: .custom)
+            settings.assign(germanY, to: .toggleAppPanel)
+            settings.assign(old, to: .openSettings)
+            manager.updateKeyboardLayout(us)
+            manager.configure(settings: settings, stickiesEnabled: true)
+            XCTAssertTrue(manager.appPanelState.isLayoutConflict)
+            XCTAssertTrue(manager.ownsSystemHotKeyLease && !system.state.enabled)
+
+            let reassigned = ShelfSystemHotKeyState(keyCode: germanY.keyCode, modifiers: germanY.modifiers, enabled: false)
+            system.state = reassigned
+            manager.updateKeyboardLayout(german)
+            XCTAssertTrue(manager.appPanelRegistered, manager.appPanelState.message)
+            XCTAssertEqual(manager.state(for: .openSettings).isRegistered, old == .defaultAppPanelCustom)
+            XCTAssertFalse(manager.ownsSystemHotKeyLease || manager.restorationRequired)
+            manager.stop()
+            XCTAssertEqual(system.state, reassigned)
+        }
+    }
+
     func testDoubleTapRightCommandStateMachine() throws {
         let dir = tempDir("dtap-rt-")
         defer { try? FileManager.default.removeItem(at: dir) }
