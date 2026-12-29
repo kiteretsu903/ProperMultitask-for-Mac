@@ -467,7 +467,11 @@ struct PanelRevealSample: NSViewRepresentable {
         clipsToBounds = false
         placeRevealHostForRest()
         revealHost.present(CGRect(origin: .zero, size: panelSize))
-        scheduleSync(playOpening: false)
+    }
+
+    override func layout() {
+        if canvas.items.isEmpty { applyCanvasContent() }
+        super.layout()
     }
 
     required init?(coder: NSCoder) { fatalError() }

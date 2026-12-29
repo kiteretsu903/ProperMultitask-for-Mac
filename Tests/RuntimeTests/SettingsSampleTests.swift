@@ -48,6 +48,7 @@ import TaskbarCore
         host.frame.size = CGSize(width: 500, height: height)
         host.layoutSubtreeIfNeeded()
         let sample = try XCTUnwrap(firstView(of: ShelfCanvas.self, in: host))
+        XCTAssertFalse(sample.items.isEmpty, "The first layout must include the app icons")
         XCTAssertEqual(sample.bounds.size, CGSize(width: large.width, height: large.height))
         XCTAssertLessThan(sample.convert(sample.bounds, to: host).height, height)
     }
