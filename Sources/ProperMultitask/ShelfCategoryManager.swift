@@ -9,7 +9,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
 }
 
 @MainActor final class ShelfCategoryManagerDrag {
-    static let type = "app.mactaskbar.category-apps"
+    static let type = "app.propermultitask.category-apps"
     static let contentType = UTType(exportedAs:type,conformingTo:.data)
     private var active: ShelfCategoryManagerDragPayload?
     private var generation: UInt64 = 0

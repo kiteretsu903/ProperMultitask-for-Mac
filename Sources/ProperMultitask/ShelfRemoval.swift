@@ -78,7 +78,7 @@ enum ShelfRemovalFailure {
     }
     static func record(_ error: Error) {
         let codes = errors(error).map { "\($0.domain):\($0.code)" }.joined(separator:" → ")
-        Logger(subsystem:"app.mactaskbar.local",category:"AppRemoval").error("Trash operation failed: \(codes,privacy:.public)")
+        Logger(subsystem:"app.propermultitask.mac",category:"AppRemoval").error("Trash operation failed: \(codes,privacy:.public)")
     }
     @MainActor static func dialog(name: String, target: ShelfRemovalTarget, error: Error) -> AppDialog {
         let canAuthorize = ShelfAuthorizedTrash.supports(target.url)

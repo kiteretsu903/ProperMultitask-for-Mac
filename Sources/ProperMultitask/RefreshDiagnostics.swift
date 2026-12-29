@@ -7,7 +7,7 @@ final class RefreshDiagnostics: @unchecked Sendable {
     let enabled: Bool
     var hasTraceOutput: Bool { url != nil }
     private let lock = NSLock()
-    private let writer = DispatchQueue(label: "app.mactaskbar.refresh-trace",qos: .utility)
+    private let writer = DispatchQueue(label: "app.propermultitask.refresh-trace",qos: .utility)
     private var counts: [String:Int] = [:]
     private var timings: [String:(count: Int,total: Double,max: Double)] = [:]
     private var rows: [[String:Any]] = []

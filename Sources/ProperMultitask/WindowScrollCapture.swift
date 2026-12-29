@@ -50,7 +50,7 @@ final class QuartzScrollEventTap: @unchecked Sendable {
                 ready.signal()
                 return
             }
-            Thread.current.name = "app.mactaskbar.window-scroll-tap"
+            Thread.current.name = "app.propermultitask.window-scroll-tap"
             let mask = CGEventMask(1) << CGEventType.scrollWheel.rawValue
             guard let tap = CGEvent.tapCreate(
                 tap: .cgSessionEventTap,

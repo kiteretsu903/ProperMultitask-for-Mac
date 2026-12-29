@@ -14,27 +14,27 @@ from urllib.parse import unquote, urlsplit
 TASKBAR_CORE_ALLOWED_IMPORTS = {"Foundation", "CoreGraphics", "CoreFoundation", "Darwin"}
 
 SETTINGS_ACCESSOR_ALLOWLIST = {
-    "Sources/MacTaskbar/Recovery.swift",
-    "Sources/MacTaskbar/StageManagerPreview.swift",
-    "Sources/MacTaskbar/ShelfPinchRecognizer.swift",
-    "Sources/MacTaskbar/ExcludedApps.swift",
-    "Sources/MacTaskbar/SelectionTint.swift",
-    "Sources/MacTaskbar/PreviewCaptureQuality.swift",
-    "Sources/MacTaskbar/ShelfGestureDisplay.swift",
+    "Sources/ProperMultitask/Recovery.swift",
+    "Sources/ProperMultitask/StageManagerPreview.swift",
+    "Sources/ProperMultitask/ShelfPinchRecognizer.swift",
+    "Sources/ProperMultitask/ExcludedApps.swift",
+    "Sources/ProperMultitask/SelectionTint.swift",
+    "Sources/ProperMultitask/PreviewCaptureQuality.swift",
+    "Sources/ProperMultitask/ShelfGestureDisplay.swift",
 }
 
 LIVE_BLUR_ALLOWLIST = {
-    "Sources/MacTaskbar/ShelfReveal.swift",
-    "Sources/MacTaskbar/ShelfLaunchDeparture.swift",
+    "Sources/ProperMultitask/ShelfReveal.swift",
+    "Sources/ProperMultitask/ShelfLaunchDeparture.swift",
 }
 
 CREATE_FILE_ALLOWLIST = {
-    "Sources/MacTaskbar/RefreshDiagnostics.swift",
-    "Sources/MacTaskbar/ShelfPortal.swift",
+    "Sources/ProperMultitask/RefreshDiagnostics.swift",
+    "Sources/ProperMultitask/ShelfPortal.swift",
 }
 
 SHELF_MOTION_RATE_EXEMPT = {
-    "Sources/MacTaskbar/ShelfMotionRate.swift",
+    "Sources/ProperMultitask/ShelfMotionRate.swift",
 }
 
 BANNED_GHOST_SYMBOLS = ("NSCollectionView",)
@@ -179,7 +179,7 @@ def check_prerelease_compat(root: Path, errors: list[str]) -> None:
     core_dir = root / "Sources/TaskbarCore"
     if core_dir.is_dir():
         candidates.extend(sorted(core_dir.glob("*.swift")))
-    app_dir = root / "Sources/MacTaskbar"
+    app_dir = root / "Sources/ProperMultitask"
     if app_dir.is_dir():
         for p in sorted(app_dir.glob("*.swift")):
             code = _strip_comments(p.read_text(encoding="utf-8", errors="replace"), ".swift")
@@ -246,7 +246,7 @@ def check_animation_and_appkit(root: Path, errors: list[str]) -> None:
                     if not has_motion_rate and not _has_allow_comment(line, "shelf-motion-rate"):
                         errors.append(f"[shelf-motion-rate] CADisplayLink in {rel}:{lineno} must configure 80-120 Hz cadence via ShelfMotionRate.")
 
-                if rel.startswith("Sources/MacTaskbar/") and ca_anim_pat.search(code_part):
+                if rel.startswith("Sources/ProperMultitask/") and ca_anim_pat.search(code_part):
                     if not has_motion_rate and not _has_allow_comment(line, "shelf-motion-rate"):
                         errors.append(f"[shelf-motion-rate] CAAnimation in {rel}:{lineno} must configure cadence via ShelfMotionRate.")
 
@@ -368,7 +368,7 @@ def check_taskbarcore_imports(root: Path, errors: list[str]) -> None:
 
 
 def check_settings_chokepoint(root: Path, errors: list[str]) -> None:
-    src_dir = root / "Sources/MacTaskbar"
+    src_dir = root / "Sources/ProperMultitask"
     if not src_dir.is_dir():
         return
     re_defaults_key = re.compile(r'defaults\.\w+\([^)]*forKey:\s*"([^"]+)"')

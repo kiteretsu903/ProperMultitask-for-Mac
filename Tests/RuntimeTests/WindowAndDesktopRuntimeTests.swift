@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 import TaskbarCore
 import XCTest
-@testable import MacTaskbar
+@testable import ProperMultitask
 
 final class WindowAndDesktopRuntimeTests: XCTestCase {
     @MainActor private final class FakeDesktopMonitor: ShelfDesktopMonitoring {
@@ -37,7 +37,7 @@ final class WindowAndDesktopRuntimeTests: XCTestCase {
                                            _ body: (TaskbarController) throws -> Void) throws {
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("win-desk-rt-" + UUID().uuidString)
-        let suite = "app.mactaskbar.win-desk-rt." + UUID().uuidString
+        let suite = "app.propermultitask.win-desk-rt." + UUID().uuidString
         let c = TaskbarController(stateDirectory: dir, settingsSuite: suite, readActiveSpaces: readActiveSpaces)
         defer {
             c.stopInventoryRefresh(); cancelWork(c); c.desktopPanelCache.removeAll()

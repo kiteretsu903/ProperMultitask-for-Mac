@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import TaskbarCore
 import XCTest
-@testable import MacTaskbar
+@testable import ProperMultitask
 
 final class StickyNotesRuntimeTests: XCTestCase {
     private func tempDir() -> URL {

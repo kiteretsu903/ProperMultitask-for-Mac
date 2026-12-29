@@ -5,7 +5,7 @@
 - Build bundle (verifies `LC_BUILD_VERSION` minos 14.0 + SDK and runs lints): `bash scripts/build.sh`
 - Run structural and invariant lints: `python3 scripts/repo_lint.py`
 - Run XCTests serially with shared SDK options: `bash scripts/test.sh` (optional target/suite filter args, e.g. `bash scripts/test.sh TaskbarCoreTests` or `bash scripts/test.sh RuntimeTests`)
-- For custom SwiftPM invocations, source `scripts/swift-sdk-options.sh` and pass `"${taskbar_sdk_options[@]}"` (plus `"${taskbar_swift_sandbox_options[@]+"${taskbar_swift_sandbox_options[@]}"}"` when `MTB_SANDBOXED=1`).
+- For custom SwiftPM builds, source `scripts/swift-sdk-options.sh` and pass `"${taskbar_sdk_options[@]}"` (plus `"${taskbar_swift_sandbox_options[@]+"${taskbar_swift_sandbox_options[@]}"}"` when `PROPERMULTITASK_SANDBOXED=1`).
 
 ## Compatibility
 

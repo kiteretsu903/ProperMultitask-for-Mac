@@ -52,7 +52,7 @@ struct ExcludedTaskbarApp: Identifiable {
 /// SwiftUI may evaluate the list several times per status update. Path and icon
 /// lookups belong on a worker, with one active batch and the latest requested IDs.
 @MainActor final class ExcludedAppMetadataLoader {
-    private let queue = DispatchQueue(label: "app.mactaskbar.excluded-app-metadata", qos: .utility)
+    private let queue = DispatchQueue(label: "app.propermultitask.excluded-app-metadata", qos: .utility)
     private var requested = Set<String>()
     private var loading = false
     private(set) var entries: [String: ExcludedTaskbarApp] = [:]

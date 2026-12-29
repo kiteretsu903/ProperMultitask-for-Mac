@@ -202,7 +202,7 @@ final class RunningAppsMonitor {
     var onBackgroundStopFailure: ((RunningAppEntry) -> Void)?
 
     private static let backgroundActivitySettingsURL = "x-apple.systempreferences:com.apple.LoginItems-Settings.extension"
-    private let backgroundQueue = DispatchQueue(label: "app.mactaskbar.running-apps.background", qos: .utility)
+    private let backgroundQueue = DispatchQueue(label: "app.propermultitask.running-apps.background", qos: .utility)
 
     private var workspaceTokens: [NSObjectProtocol] = []
     private var pendingQuitObserver: NSObjectProtocol?

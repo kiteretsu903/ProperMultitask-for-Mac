@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import TaskbarCore
 import XCTest
-@testable import MacTaskbar
+@testable import ProperMultitask
 
 final class AppPanelRuntimeTests: XCTestCase {
     private func tempDir(_ prefix: String = "panel-rt-") -> URL {

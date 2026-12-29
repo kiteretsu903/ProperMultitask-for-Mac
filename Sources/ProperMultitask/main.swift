@@ -3,7 +3,7 @@ import SwiftUI
 import ApplicationServices
 import TaskbarCore
 
-let normalDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MacTaskbar")
+let normalDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ProperMultitask")
 let launchOptions: LaunchArguments.Options
 do {
     launchOptions = try LaunchArguments.parse(CommandLine.arguments, defaultStateDirectory: normalDirectory)

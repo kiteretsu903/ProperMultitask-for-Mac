@@ -1142,7 +1142,7 @@
 "Files" = "文件";
 "Forever" = "永久";
 "History" = "历史记录";
-"History is stored on this Mac." = "历史记录仅保存在这台Mac上。";
+"Clipboard history is encrypted and stored on this Mac." = "剪贴板历史经过加密，仅保存在这台Mac上。";
 "Image" = "图片";
 "Images" = "图片";
 "Just now" = "刚刚";
@@ -1175,3 +1175,5 @@
 "Open Clipboard" = "打开剪贴板";
 "Toggle Clipboard" = "切换剪贴板";
 "This item exceeds the clipboard history limit and was not saved." = "此项目超出剪贴板历史记录的容量上限，未保存。";
+"Clipboard history is unavailable. Could not access its encryption key." = "无法访问加密密钥，剪贴板历史暂不可用。";
+"Some clipboard items could not be read." = "部分剪贴板记录无法读取。";

@@ -1,11 +1,12 @@
 import AppKit
+import CryptoKit
 import SwiftUI
 import TaskbarCore
 
 @MainActor final class ClipboardController: ObservableObject {
     unowned let host: TaskbarController
     let store: ClipboardStore
-    lazy var monitor = ClipboardMonitor(self)
+    lazy var monitor = ClipboardMonitor(self, board: .general)
     @Published var options: ClipboardOptions {
         didSet {
             do {
@@ -27,11 +28,11 @@ import TaskbarCore
                     host.settings.changed?()
                 }
                 monitor.configure()
-                if oldValue.days != options.days || oldValue.megabytes != options.megabytes {
+                if first || oldValue.days != options.days || oldValue.megabytes != options.megabytes {
                     prune()
                 }
                 resize()
-            } catch { message = error.localizedDescription }
+            } catch { report(error) }
         }
     }
     @Published var message: String?
@@ -48,7 +49,12 @@ import TaskbarCore
     private(set) var pendingWrite: Task<Void, Never>?
     private var expiry: Timer?
     private var undoTask: Task<Void, Never>?
-    private var queryTask: Task<Void, Never>?
+    private var searchTask: Task<Void, Never>?
+    private var matches: [String] = []
+    @Published private(set) var keyUnavailable = false
+    @Published private(set) var scanning = false
+    @Published private var queryTask: Task<Void, Never>?
+    var loading: Bool { scanning || queryTask != nil }
     private static let pageSize = 40
     private var offset = 0
     private(set) var pageAnchor: String?
@@ -71,9 +77,9 @@ import TaskbarCore
     var current: ClipRecord? { rows.first { $0.id == selected } }
     var onPresentationChanged: (() -> Void)?
 
-    init(host: TaskbarController) {
+    init(host: TaskbarController, loadKey: @escaping @Sendable (Bool) throws -> SymmetricKey) {
         self.host = host
-        store = ClipboardStore(url: host.stateDirectory.appendingPathComponent("Clipboard/History.sqlite"))
+        store = ClipboardStore(url: host.stateDirectory.appendingPathComponent("Clipboard/History.sqlite"), loadKey: loadKey)
         if host.settings.clipboardActivated || host.settings.clipboardOptions != nil {
             do {
                 guard let data = host.settings.clipboardOptions else { throw CocoaError(.fileReadCorruptFile) }
@@ -96,6 +102,48 @@ import TaskbarCore
         monitor.configure()
         if host.settings.clipboardActivated { prune() }
     }
+    func sessionLocked(_ value: Bool) {
+        if value {
+            hide(animated: false)
+            expiry?.invalidate()
+            undoTask?.cancel()
+            deleted = nil
+        }
+        pendingWrite = Task { [pendingWrite] in
+            await pendingWrite?.value
+            await store.setLocked(value)
+            if value {
+                expiry?.invalidate()
+                deleted = nil
+            }
+        }
+        if !value && host.settings.clipboardActivated { retryAccess() }
+    }
+
+    func retryAccess() {
+        guard !monitor.locked else { return }
+        if keyUnavailable { message = nil }
+        keyUnavailable = false
+        monitor.configure()
+        prune()
+    }
+
+    func report(_ error: Error) {
+        if error is CancellationError || Task.isCancelled { return }
+        if error is ClipboardKeyError {
+            keyUnavailable = true
+            cancelSearch()
+            previewing = false
+            selected = nil
+            rows = []
+            deleted = nil
+            undoTask?.cancel()
+            monitor.stop()
+            expiry?.invalidate()
+        }
+        message = error.localizedDescription
+    }
+
     func stop() {
         monitor.stop()
         expiry?.invalidate()
@@ -106,11 +154,14 @@ import TaskbarCore
         change { try await $0.prune(value) }
     }
     func change(_ operation: @escaping (ClipboardStore) async throws -> Void) {
+        guard !monitor.locked, !keyUnavailable else { return }
         pendingWrite = Task { [pendingWrite] in
             await pendingWrite?.value
+            guard !keyUnavailable else { return }
             do {
                 try await operation(store)
                 let (count, ordinary, pinned, oldest) = try await store.usage()
+                guard !monitor.locked else { return }
                 usage = (count, ordinary, pinned)
                 if visible {
                     resize()
@@ -125,55 +176,108 @@ import TaskbarCore
                     expiry = t
                     RunLoop.main.add(t, forMode: .common)
                 }
-            } catch { message = error.localizedDescription }
+            } catch { report(error) }
         }
     }
 
     // Keep two overlapping pages. End reads from the oldest edge, including for filtered results.
-    private enum Page { case first, home, last, refresh, forward, backward }
+    private enum Page { case first, home, last, refresh, results, forward, backward }
+
+    private func cancelSearch() {
+        queryTask?.cancel()
+        queryTask = nil
+        searchTask?.cancel()
+        searchTask = nil
+        matches = []
+        more = false
+        scanning = false
+    }
+
+    private func findMatches() {
+        scanning = true
+        searchTask = Task { [query, favorites, kind] in
+            do {
+                try await Task.sleep(for: .milliseconds(80))
+                try await store.search(query, favorites: favorites, kind: kind) { batch, damaged in
+                    guard !Task.isCancelled else { return }
+                    if damaged { message = L10n.tr("Some clipboard items could not be read.") }
+                    matches.append(contentsOf: batch)
+                    if !batch.isEmpty && !more && queryTask == nil { reload(.results) }
+                }
+            } catch { report(error) }
+            if !Task.isCancelled { scanning = false }
+        }
+    }
 
     private func reload(_ page: Page) {
-        guard visible else { return }
-        queryTask?.cancel()
+        guard visible, !keyUnavailable else { return }
+        if page == .first || page == .refresh {
+            cancelSearch()
+            if page == .first || rows.isEmpty {
+                fromEnd = false
+                offset = 0
+                pageAnchor = nil
+                viewport = 0..<0
+                if previewing { previewing = false }
+                selected = nil
+                rows = []
+            }
+            if !query.isEmpty {
+                findMatches()
+                if rows.isEmpty { return }
+            }
+        } else {
+            queryTask?.cancel()
+        }
         let step = Self.pageSize
         let limit = 2 * step
         let nextOffset: Int
         switch page {
-        case .first, .home, .last:
-            fromEnd = page == .last
-            nextOffset = 0
-            offset = 0
-            if page == .first && previewing { previewing = false }
-            if !previewing {
-                selected = nil
-                rows = []
-            }
-        case .refresh: nextOffset = offset
+        case .first, .home, .last: nextOffset = 0
+        case .refresh, .results: nextOffset = offset
         case .forward: nextOffset = offset + step
         case .backward: nextOffset = offset - step
         }
+        let reverse = page == .last || (page != .home && fromEnd)
         queryTask = Task {
             do {
-                let result = try await store.list(
-                    query: query, favorites: favorites, kind: kind, offset: nextOffset, limit: limit + 1, fromEnd: fromEnd)
-                guard !Task.isCancelled else { return }
+                // Keep the old window while rebuilding search results after a write.
+                // End needs the final match, but browsing the leading pages can start immediately.
+                if reverse || page == .refresh { await searchTask?.value }
+                if page == .first { await pendingWrite?.value }
+                try Task.checkCancellation()
+                let count = matches.count
+                let (result, damaged) = try await store.list(
+                    matches: query.isEmpty ? nil : matches, favorites: favorites, kind: kind,
+                    offset: nextOffset, limit: limit + 1, fromEnd: reverse)
+                try Task.checkCancellation()
+                queryTask = nil
+                if damaged { message = L10n.tr("Some clipboard items could not be read.") }
                 if result.isEmpty && nextOffset > 0 {
-                    reload(.first)
+                    reload(reverse ? .last : .home)
                     return
                 }
                 let visibleIDs = visibleRows.map(\.id)
-                pageAnchor = nextOffset == offset || previewing ? nil : visibleIDs.first
+                let keepPosition = page == .forward || page == .backward ||
+                    (page == .refresh && (offset > 0 || viewport.lowerBound > 0 || selected != nil))
                 offset = nextOffset
+                fromEnd = reverse
                 more = result.count > limit
                 let next = result.prefix(limit)
-                rows = fromEnd ? Array(next.reversed()) : Array(next)
+                rows = reverse ? Array(next.reversed()) : Array(next)
+                pageAnchor = keepPosition && !previewing ? visibleIDs.first { id in rows.contains { $0.id == id } } : nil
                 if page == .last { selected = rows.last?.id }
                 else if page == .home { selected = rows.first?.id }
                 else if selected != nil && current == nil {
                     selected = rows.first(where: { visibleIDs.contains($0.id) })?.id ?? rows.first?.id
                 }
                 if rows.isEmpty { previewing = false }
-            } catch { message = error.localizedDescription }
+                if !more && matches.count > count { reload(.results) }
+            } catch {
+                guard !Task.isCancelled else { return }
+                queryTask = nil
+                report(error)
+            }
         }
     }
 
@@ -183,7 +287,7 @@ import TaskbarCore
     }
 
     private func loadAdjacentPage(_ indices: Range<Int>) {
-        guard !indices.isEmpty else { return }
+        guard queryTask == nil, !indices.isEmpty else { return }
         let nearStart = indices.lowerBound < 4
         let nearEnd = indices.upperBound > rows.count - 4
         if more && (fromEnd ? nearStart : nearEnd) { reload(.forward) }
@@ -201,9 +305,10 @@ import TaskbarCore
         change { [weak self] db in
             let bytes = try await db.payload(row.id)
             try await db.remove(row.id)
-            self?.deleted = (row, bytes)
-            self?.undoTask?.cancel()
-            self?.undoTask = Task { @MainActor [weak self] in
+            guard let self, !monitor.locked else { return }
+            deleted = (row, bytes)
+            undoTask?.cancel()
+            undoTask = Task { @MainActor [weak self] in
                 do { try await Task.sleep(for: .seconds(6)) } catch { return }
                 self?.deleted = nil
             }
@@ -269,14 +374,15 @@ import TaskbarCore
                 else { return }
                 down.flags = .maskCommand
                 up.flags = .maskCommand
-                guard NSPasteboard.general.changeCount == version else { return }
+                guard monitor.board.changeCount == version else { return }
                 down.postToPid(app.processIdentifier)
                 up.postToPid(app.processIdentifier)
-            } catch { message = error.localizedDescription }
+            } catch { report(error) }
         }
     }
 
     func show(at rect: CGRect, screen: NSScreen, id: UInt32, hover: Bool, handoffFrom source: HoverPopoverPose? = nil) {
+        guard !monitor.suspended else { return }
         dismissWork?.cancel()
         dismissWork = nil
         let interrupted = self.screen == screen && source == nil ? presentationPose : nil
@@ -388,7 +494,7 @@ import TaskbarCore
         guard let p = panel, visible || !animated else { return }
         dismissWork?.cancel()
         dismissWork = nil
-        queryTask?.cancel()
+        cancelSearch()
         displayID = nil
         target = nil
         focus = nil
@@ -412,6 +518,7 @@ import TaskbarCore
     }
 
     private func finishHide() {
+        cancelSearch()
         _ = handoff?.interrupt()
         handoff = nil
         panel?.orderOut(nil)
@@ -474,7 +581,7 @@ import TaskbarCore
                 escape()
                 return true
             }
-            if event.keyCode != 36 { return false }
+            if event.keyCode != 36 && event.keyCode != 76 { return false }
         }
         if event.keyCode == 53 {
             escape()
@@ -548,7 +655,7 @@ extension ClipboardController {
                 result.submenu(L10n.tr("Pause Recording"), pause)
             }
         }
-        result.command(L10n.tr("Clear History…"), enabled: usage.1 > 0) { [weak self] in self?.clear(all: false) }
+        result.command(L10n.tr("Clear History…"), enabled: !keyUnavailable && usage.1 > 0) { [weak self] in self?.clear(all: false) }
         result.command(L10n.tr("Clipboard Settings…"), symbol: "gearshape") { [weak self] in
             self?.host.showSettings(page: .clipboard)
         }

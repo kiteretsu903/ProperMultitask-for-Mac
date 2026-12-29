@@ -15,7 +15,7 @@ final class WorkAreaPermit: @unchecked Sendable {
     private var actions = WorkAreaActions()
     private var inFlight = Set<WindowIdentity>()
     private var expediteTokens: [WindowIdentity: UInt] = [:]
-    private let expediteQueue = DispatchQueue(label: "app.mactaskbar.work-area-expedite", qos: .userInteractive)
+    private let expediteQueue = DispatchQueue(label: "app.propermultitask.work-area-expedite", qos: .userInteractive)
     private var draggedSincePress = false
     private var lastEnabled = false
     private var generation = 0

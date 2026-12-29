@@ -4,7 +4,7 @@ import Foundation
 import SwiftUI
 import TaskbarCore
 import XCTest
-@testable import MacTaskbar
+@testable import ProperMultitask
 
 @MainActor
 final class ShortcutsAndModeRuntimeTests: XCTestCase {
@@ -376,7 +376,7 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         XCTAssertEqual(layoutManager.registeredSlotNumbers.count, 9)
 
         // 2. TaskbarController across all 16 module combinations, live toggling, shared inventory/snapshots, and UI release.
-        let suite = "app.mactaskbar.test.modules.\(UUID().uuidString)"
+        let suite = "app.propermultitask.test.modules.\(UUID().uuidString)"
         let ctrlDir = tempDir("ctrl-rt-")
         let ctrlShortcut = GlobalShortcutManager(directory: ctrlDir, allowSystemOverride: false,
                                                  control: StubHotKeyControl(enabled: false), permission: { true },

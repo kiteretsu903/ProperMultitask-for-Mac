@@ -274,7 +274,7 @@ final class WindowAndDesktopModelTests: XCTestCase {
         XCTAssertFalse(disabled.preservedEdit)
         XCTAssertEqual(wp.value.number, 18)
 
-        let domain = "app.mactaskbar.tests.lh.\(UUID().uuidString)"
+        let domain = "app.propermultitask.tests.lh.\(UUID().uuidString)"
         let prefs = RectanglePreferences(domain: domain)
         defer {
             CFPreferencesSetValue(RectanglePreferences.layoutHelperKey as CFString, nil, domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)

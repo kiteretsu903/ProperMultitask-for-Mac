@@ -6,7 +6,7 @@ import TaskbarCore
     private let worker: RectangleGapWorker?
     private let layoutHelperPreferences = RectanglePreferences()
     private let layoutHelperJournal: RectangleLayoutHelperJournal
-    private let layoutHelperQueue = DispatchQueue(label: "app.mactaskbar.rectangle-layout-helper", qos: .userInitiated)
+    private let layoutHelperQueue = DispatchQueue(label: "app.propermultitask.rectangle-layout-helper", qos: .userInitiated)
     private let allowed: Bool
     private var snapshot = RectangleGapSnapshot()
     private var requestedEnabled: Bool?

@@ -749,8 +749,8 @@ final class ShelfTile: NSView {
 }
 
 @MainActor final class ShelfCanvas: NSView {
-    static let dragType = NSPasteboard.PasteboardType("app.mactaskbar.shelf.identity")
-    static let nonceType = NSPasteboard.PasteboardType("app.mactaskbar.shelf.nonce")
+    static let dragType = NSPasteboard.PasteboardType("app.propermultitask.shelf.identity")
+    static let nonceType = NSPasteboard.PasteboardType("app.propermultitask.shelf.nonce")
     let material = MaterialSurface()
     let search = ShelfSearchControl()
     private var searchResizePulse: ShelfDisplayPulse?

@@ -9,84 +9,84 @@
     {
       "symbol": "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
       "kind": "private-framework",
-      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift", "Sources/MacTaskbar/ShelfDesktopMode.swift", "Sources/MacTaskbar/ShelfSystemHotKey.swift", "Sources/MacTaskbar/ShelfPinchEventTap.swift"],
+      "owner": ["Sources/ProperMultitask/PrivateWindowAPI.swift", "Sources/ProperMultitask/ShelfDesktopMode.swift", "Sources/ProperMultitask/ShelfSystemHotKey.swift", "Sources/ProperMultitask/ShelfPinchEventTap.swift"],
       "failure_behavior": "dlopen returns nil; all dependent private calls degrade cleanly to nil/false.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport",
       "kind": "private-framework",
-      "owner": ["Sources/MacTaskbar/ShelfTrackpadSource.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfTrackpadSource.swift"],
       "failure_behavior": "dlopen returns nil; raw contact stream stays disabled.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "CGSMainConnectionID",
       "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift", "Sources/MacTaskbar/ShelfDesktopMode.swift", "Vendor/GenieWarpMesh/Sources/CGSPrivate/CGSPrivate.c"],
+      "owner": ["Sources/ProperMultitask/PrivateWindowAPI.swift", "Sources/ProperMultitask/ShelfDesktopMode.swift", "Vendor/GenieWarpMesh/Sources/CGSPrivate/CGSPrivate.c"],
       "failure_behavior": "Missing symbol returns nil/0; Space, transform, or CGS warp operations fail closed.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "_AXUIElementGetWindow",
       "kind": "ax",
-      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
+      "owner": ["Sources/ProperMultitask/PrivateWindowAPI.swift"],
       "failure_behavior": "Missing symbol or non-zero AXError returns nil; window identity falls back or skips entry.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "CGSCopySpacesForWindows",
       "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
+      "owner": ["Sources/ProperMultitask/PrivateWindowAPI.swift"],
       "failure_behavior": "Missing symbol returns nil; window Space membership stays unknown.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "CGSCopyManagedDisplaySpaces",
       "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
+      "owner": ["Sources/ProperMultitask/PrivateWindowAPI.swift"],
       "failure_behavior": "Missing symbol returns empty active-space dictionary; Desktop switching degrades gracefully.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "CGSAddWindowsToSpaces",
       "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
+      "owner": ["Sources/ProperMultitask/PrivateWindowAPI.swift"],
       "failure_behavior": "Missing symbol no-ops panel Space attachment.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "CGSRemoveWindowsFromSpaces",
       "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
+      "owner": ["Sources/ProperMultitask/PrivateWindowAPI.swift"],
       "failure_behavior": "Missing symbol no-ops panel Space removal.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "CGSGetWindowTransform",
       "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/ShelfDesktopMode.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfDesktopMode.swift"],
       "failure_behavior": "Missing symbol returns nil; transform-based desktop-mode fallback skipped.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "CGSGetSymbolicHotKeyValue",
       "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/ShelfSystemHotKey.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfSystemHotKey.swift"],
       "failure_behavior": "Missing symbol returns nil; Launchpad hotkey takeover is refused.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "CGSIsSymbolicHotKeyEnabled",
       "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/ShelfSystemHotKey.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfSystemHotKey.swift"],
       "failure_behavior": "Missing symbol returns nil; Launchpad hotkey state stays unread and untouched.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "CGSSetSymbolicHotKeyEnabled",
       "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/ShelfSystemHotKey.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfSystemHotKey.swift"],
       "failure_behavior": "Missing symbol returns false; shortcut lease fails without mutating system state.",
       "last_verified_macos": "27.2"
     },
@@ -100,70 +100,70 @@
     {
       "symbol": "MTDeviceCreateList",
       "kind": "multitouch",
-      "owner": ["Sources/MacTaskbar/ShelfTrackpadSource.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfTrackpadSource.swift"],
       "failure_behavior": "Missing symbol returns nil; raw contact stream stays inactive.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "MTRegisterContactFrameCallback",
       "kind": "multitouch",
-      "owner": ["Sources/MacTaskbar/ShelfTrackpadSource.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfTrackpadSource.swift"],
       "failure_behavior": "Missing symbol disables trackpad source start.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "MTUnregisterContactFrameCallback",
       "kind": "multitouch",
-      "owner": ["Sources/MacTaskbar/ShelfTrackpadSource.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfTrackpadSource.swift"],
       "failure_behavior": "Missing symbol disables trackpad source start.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "MTDeviceStart",
       "kind": "multitouch",
-      "owner": ["Sources/MacTaskbar/ShelfTrackpadSource.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfTrackpadSource.swift"],
       "failure_behavior": "Missing symbol disables trackpad source start.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "MTDeviceStop",
       "kind": "multitouch",
-      "owner": ["Sources/MacTaskbar/ShelfTrackpadSource.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfTrackpadSource.swift"],
       "failure_behavior": "Missing symbol disables trackpad source start.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "CGEventCopyIOHIDEvent",
       "kind": "iohid",
-      "owner": ["Sources/MacTaskbar/ShelfPinchEventTap.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfPinchEventTap.swift"],
       "failure_behavior": "macOS 27+ reports decoder unavailable; earlier OS falls back to legacy CGEvent fields.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "IOHIDEventGetType",
       "kind": "iohid",
-      "owner": ["Sources/MacTaskbar/ShelfPinchEventTap.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfPinchEventTap.swift"],
       "failure_behavior": "macOS 27+ reports decoder unavailable; earlier OS falls back to legacy CGEvent fields.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "IOHIDEventGetEventFlags",
       "kind": "iohid",
-      "owner": ["Sources/MacTaskbar/ShelfPinchEventTap.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfPinchEventTap.swift"],
       "failure_behavior": "macOS 27+ reports decoder unavailable; earlier OS falls back to legacy CGEvent fields.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "IOHIDEventGetIntegerValue",
       "kind": "iohid",
-      "owner": ["Sources/MacTaskbar/ShelfPinchEventTap.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfPinchEventTap.swift"],
       "failure_behavior": "macOS 27+ reports decoder unavailable; earlier OS falls back to legacy CGEvent fields.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "IOHIDEventGetFloatValue",
       "kind": "iohid",
-      "owner": ["Sources/MacTaskbar/ShelfPinchEventTap.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfPinchEventTap.swift"],
       "failure_behavior": "macOS 27+ reports decoder unavailable; earlier OS falls back to legacy CGEvent fields.",
       "last_verified_macos": "27.2"
     },
@@ -198,147 +198,147 @@
     {
       "symbol": "set_adaptiveAppearance:",
       "kind": "objc",
-      "owner": ["Sources/MacTaskbar/TaskbarGlassAppearance.swift"],
+      "owner": ["Sources/ProperMultitask/TaskbarGlassAppearance.swift"],
       "failure_behavior": "Only used for taskbar button glass on macOS 26 with an NSInteger setter signature. Otherwise keep SwiftUI glass.",
       "last_verified_macos": "26.6.2"
     },
     {
       "symbol": "_hasActiveAppearance",
       "kind": "objc",
-      "owner": ["Sources/MacTaskbar/TaskbarGlassAppearance.swift"],
+      "owner": ["Sources/ProperMultitask/TaskbarGlassAppearance.swift"],
       "failure_behavior": "Only installed on macOS 26+ when signature matches BOOL(id, SEL); otherwise untouched.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "AXFullScreen",
       "kind": "ax",
-      "owner": ["Sources/MacTaskbar/Platform.swift"],
+      "owner": ["Sources/ProperMultitask/Platform.swift"],
       "failure_behavior": "Missing attribute yields nil; fullscreen classification treats native state as unknown.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "AXExposeShowDesktop",
       "kind": "ax",
-      "owner": ["Sources/MacTaskbar/ShelfDesktopMode.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfDesktopMode.swift"],
       "failure_behavior": "Observer registration failure leaves AX desktop state unknown; SkyLight transform probing remains active.",
       "last_verified_macos": "27.3"
     },
     {
       "symbol": "AXExposeExit",
       "kind": "ax",
-      "owner": ["Sources/MacTaskbar/ShelfDesktopMode.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfDesktopMode.swift"],
       "failure_behavior": "Observer registration failure leaves AX desktop state unknown; SkyLight transform probing remains active.",
       "last_verified_macos": "27.3"
     },
     {
       "symbol": "AXExposeShowAllWindows",
       "kind": "ax",
-      "owner": ["Sources/MacTaskbar/ShelfDesktopMode.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfDesktopMode.swift"],
       "failure_behavior": "Observer registration failure leaves AX desktop state unknown; SkyLight transform probing remains active.",
       "last_verified_macos": "27.3"
     },
     {
       "symbol": "AXExposeShowFrontWindows",
       "kind": "ax",
-      "owner": ["Sources/MacTaskbar/ShelfDesktopMode.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfDesktopMode.swift"],
       "failure_behavior": "Observer registration failure leaves AX desktop state unknown; SkyLight transform probing remains active.",
       "last_verified_macos": "27.3"
     },
     {
       "symbol": "com.apple.dock",
       "kind": "defaults-domain",
-      "owner": ["Sources/MacTaskbar/DockPreferenceRow.swift"],
+      "owner": ["Sources/ProperMultitask/DockPreferenceRow.swift"],
       "failure_behavior": "Report preference or Dock restart failures and retain the original settings for undo.",
       "last_verified_macos": "27.3"
     },
     {
       "symbol": "com.apple.AppleMultitouchTrackpad",
       "kind": "defaults-domain",
-      "owner": ["Sources/MacTaskbar/ShelfDesktopMode.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfDesktopMode.swift"],
       "failure_behavior": "Missing CFPreferences values leave built-in trackpad occupied swipe finger counts empty.",
       "last_verified_macos": "27.3"
     },
     {
       "symbol": "com.apple.driver.AppleBluetoothMultitouch.trackpad",
       "kind": "defaults-domain",
-      "owner": ["Sources/MacTaskbar/ShelfDesktopMode.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfDesktopMode.swift"],
       "failure_behavior": "Missing CFPreferences values leave external trackpad occupied swipe finger counts empty.",
       "last_verified_macos": "27.3"
     },
     {
       "symbol": "com.apple.WindowManager",
       "kind": "defaults-domain",
-      "owner": ["Sources/MacTaskbar/StageManagerPreview.swift"],
+      "owner": ["Sources/ProperMultitask/StageManagerPreview.swift"],
       "failure_behavior": "Missing GloballyEnabled defaults to false (Stage Manager inactive).",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "x-apple.systempreferences:com.apple.Trackpad-Settings.extension",
       "kind": "settings-url",
-      "owner": ["Sources/MacTaskbar/SettingsWindow.swift"],
+      "owner": ["Sources/ProperMultitask/SettingsWindow.swift"],
       "failure_behavior": "NSWorkspace.shared.open returns false if System Settings pane URL changes.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
       "kind": "settings-url",
-      "owner": ["Sources/MacTaskbar/SettingsWindow.swift"],
+      "owner": ["Sources/ProperMultitask/SettingsWindow.swift"],
       "failure_behavior": "NSWorkspace.shared.open returns false if System Settings pane URL changes.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
       "kind": "settings-url",
-      "owner": ["Sources/MacTaskbar/SettingsWindow.swift"],
+      "owner": ["Sources/ProperMultitask/SettingsWindow.swift"],
       "failure_behavior": "NSWorkspace.shared.open returns false if System Settings pane URL changes.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles",
       "kind": "settings-url",
-      "owner": ["Sources/MacTaskbar/ShelfRemoval.swift"],
+      "owner": ["Sources/ProperMultitask/ShelfRemoval.swift"],
       "failure_behavior": "NSWorkspace.shared.open returns false if System Settings pane URL changes.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/LaunchServices",
       "kind": "launchservices",
-      "owner": ["Sources/MacTaskbar/RunningAppsMonitor.swift"],
+      "owner": ["Sources/ProperMultitask/RunningAppsMonitor.swift"],
       "failure_behavior": "dlopen returns nil; macOS 27+ background-app discovery and LaunchServices stop degrade cleanly to empty/fallback.",
       "last_verified_macos": "27.3"
     },
     {
       "symbol": "_LSCopyMatchingApplications",
       "kind": "launchservices",
-      "owner": ["Sources/MacTaskbar/RunningAppsMonitor.swift"],
+      "owner": ["Sources/ProperMultitask/RunningAppsMonitor.swift"],
       "failure_behavior": "Missing symbol disables macOS 27+ exited-with-subordinates background app discovery.",
       "last_verified_macos": "27.3"
     },
     {
       "symbol": "_LSCopyApplicationInformation",
       "kind": "launchservices",
-      "owner": ["Sources/MacTaskbar/RunningAppsMonitor.swift"],
+      "owner": ["Sources/ProperMultitask/RunningAppsMonitor.swift"],
       "failure_behavior": "Missing symbol disables macOS 27+ exited-with-subordinates background app inspection.",
       "last_verified_macos": "27.3"
     },
     {
       "symbol": "_LSASNToUInt64",
       "kind": "launchservices",
-      "owner": ["Sources/MacTaskbar/RunningAppsMonitor.swift"],
+      "owner": ["Sources/ProperMultitask/RunningAppsMonitor.swift"],
       "failure_behavior": "Missing symbol disables macOS 27+ exited-with-subordinates background app discovery.",
       "last_verified_macos": "27.3"
     },
     {
       "symbol": "_LSKillApplication",
       "kind": "launchservices",
-      "owner": ["Sources/MacTaskbar/RunningAppsMonitor.swift"],
+      "owner": ["Sources/ProperMultitask/RunningAppsMonitor.swift"],
       "failure_behavior": "Missing symbol or non-zero status falls back to terminating same-UID coalition PIDs via NSRunningApplication and kill().",
       "last_verified_macos": "27.3"
     },
     {
       "symbol": "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
       "kind": "settings-url",
-      "owner": ["Sources/MacTaskbar/RunningAppsMonitor.swift"],
+      "owner": ["Sources/ProperMultitask/RunningAppsMonitor.swift"],
       "failure_behavior": "NSWorkspace.shared.open returns false if System Settings pane URL changes.",
       "last_verified_macos": "27.3"
     }

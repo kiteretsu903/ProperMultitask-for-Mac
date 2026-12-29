@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 import XCTest
-@testable import MacTaskbar
+@testable import ProperMultitask
 import TaskbarCore
 
 extension KeyboardLayout {
@@ -262,7 +262,7 @@ final class WindowSwitcherTests: XCTestCase {
 
         // End-to-end persistence, SettingsPanelModel conflict warnings, and auto-clear without rewriting UserDefaults.
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("switcher-layout-" + UUID().uuidString)
-        let suite = "app.mactaskbar.switcher.layout." + UUID().uuidString
+        let suite = "app.propermultitask.switcher.layout." + UUID().uuidString
         let controller = TaskbarController(stateDirectory: dir, settingsSuite: suite)
         defer {
             controller.shelf.dismiss(.hostShutdown)
@@ -480,7 +480,7 @@ final class WindowSwitcherTests: XCTestCase {
     }
 
     func testShowDelayPersistsIndependentlyOfHoverAndSize() {
-        let suite = "app.mactaskbar.delay." + UUID().uuidString
+        let suite = "app.propermultitask.delay." + UUID().uuidString
         let settings = Settings(suite:suite)
         defer { settings.defaults.removePersistentDomain(forName:suite) }
         settings.previewShowDelay = 320
@@ -596,7 +596,7 @@ final class WindowSwitcherTests: XCTestCase {
     }
 
     func testSwitcherSizePersistsIndependentlyAndLargeGroupsScroll() {
-        let suite = "app.mactaskbar.switcher." + UUID().uuidString
+        let suite = "app.propermultitask.switcher." + UUID().uuidString
         let settings = Settings(suite:suite)
         defer { settings.defaults.removePersistentDomain(forName:suite) }
         settings.previewHeight = 200
@@ -667,7 +667,7 @@ final class WindowSwitcherTests: XCTestCase {
     @MainActor func testSwitcherPreservesMRUOnTemporaryPausesAndReseedsFromSurfacesOnEnable() throws {
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("switcher-mru-" + UUID().uuidString)
-        let suite = "app.mactaskbar.switcher.mru." + UUID().uuidString
+        let suite = "app.propermultitask.switcher.mru." + UUID().uuidString
         let controller = TaskbarController(stateDirectory: dir, settingsSuite: suite)
         defer {
             controller.shelf.dismiss(.hostShutdown)

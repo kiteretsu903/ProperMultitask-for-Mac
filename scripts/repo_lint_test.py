@@ -38,14 +38,14 @@ class RepoLintTests(unittest.TestCase):
             "    return {'minimum': '14.0'}\n",
         )
         self.write("Sources/TaskbarCore/Model.swift", "import Foundation\npublic struct Model: Codable {}\n")
-        self.write("Sources/MacTaskbar/Recovery.swift", 'import AppKit\nclass S { let defaults = UserDefaults.standard; func f() { _ = defaults.bool(forKey: "k") } }\n')
-        self.write("Sources/MacTaskbar/Platform.swift", 'import Foundation\nlet p = dlsym(nil, "CGSMainConnectionID")\n')
+        self.write("Sources/ProperMultitask/Recovery.swift", 'import AppKit\nclass S { let defaults = UserDefaults.standard; func f() { _ = defaults.bool(forKey: "k") } }\n')
+        self.write("Sources/ProperMultitask/Platform.swift", 'import Foundation\nlet p = dlsym(nil, "CGSMainConnectionID")\n')
         self.write("scripts/private_api_manifest.json", json.dumps({
             "retired_bans": {"SLSSetDockRectWithOrientation": "Retired."},
             "symbols": [{
                 "symbol": "CGSMainConnectionID",
                 "kind": "cgs",
-                "owner": ["Sources/MacTaskbar/Platform.swift"],
+                "owner": ["Sources/ProperMultitask/Platform.swift"],
                 "failure_behavior": "returns 0",
                 "last_verified_macos": "27.2",
             }],
@@ -56,15 +56,15 @@ class RepoLintTests(unittest.TestCase):
         self.assertTrue(res["ok"], res["errors"])
 
     def test_private_api_unlisted_stale_and_retired(self):
-        self.write("Sources/MacTaskbar/Other.swift", 'let x = dlsym(nil, "CGSNewSecret")\nlet y = "SLSSetDockRectWithOrientation"\n')
+        self.write("Sources/ProperMultitask/Other.swift", 'let x = dlsym(nil, "CGSNewSecret")\nlet y = "SLSSetDockRectWithOrientation"\n')
         res = repo_lint.lint(self.root)
         self.assertFalse(res["ok"])
         joined = "\n".join(res["errors"])
         self.assertIn("Unlisted private API `CGSNewSecret`", joined)
         self.assertIn("Retired symbol `SLSSetDockRectWithOrientation`", joined)
 
-        self.write("Sources/MacTaskbar/Other.swift", "")
-        self.write("Sources/MacTaskbar/Platform.swift", "import Foundation\n")
+        self.write("Sources/ProperMultitask/Other.swift", "")
+        self.write("Sources/ProperMultitask/Platform.swift", "import Foundation\n")
         res2 = repo_lint.lint(self.root)
         self.assertFalse(res2["ok"])
         self.assertIn("Stale manifest entry `CGSMainConnectionID`", "\n".join(res2["errors"]))
@@ -74,33 +74,33 @@ class RepoLintTests(unittest.TestCase):
         self.assertTrue(repo_lint.lint(self.root)["ok"])
 
         self.write("Sources/TaskbarCore/NewModel.swift", "struct NewModel { var schemaVersion = 1 }\n")
-        self.write("Sources/MacTaskbar/NewStore.swift", "struct Store: Codable { var legacyKey: String }\n")
+        self.write("Sources/ProperMultitask/NewStore.swift", "struct Store: Codable { var legacyKey: String }\n")
         res = repo_lint.lint(self.root)
         self.assertFalse(res["ok"])
         joined = "\n".join(res["errors"])
         self.assertIn("[no-prerelease-compat] `schemaVersion` in Sources/TaskbarCore/NewModel.swift:1", joined)
-        self.assertIn("[no-prerelease-compat] `legacyKey` in Sources/MacTaskbar/NewStore.swift:1", joined)
+        self.assertIn("[no-prerelease-compat] `legacyKey` in Sources/ProperMultitask/NewStore.swift:1", joined)
 
     def test_animation_flush_blur_and_motion_rate(self):
-        self.write("Sources/MacTaskbar/ShelfMotionRate.swift", "let anim = CABasicAnimation()\n")
+        self.write("Sources/ProperMultitask/ShelfMotionRate.swift", "let anim = CABasicAnimation()\n")
         self.assertTrue(repo_lint.lint(self.root)["ok"])
 
-        self.write("Sources/MacTaskbar/PreviewExtra.swift", "CATransaction.flush()\n")
-        self.write("Sources/MacTaskbar/ShelfCustom.swift", "layer.backgroundFilters = []\n")
-        self.write("Sources/MacTaskbar/AnyAnimatedView.swift", "let anim = CABasicAnimation()\n")
-        self.write("Sources/MacTaskbar/PanelAnim.swift", "NSAnimationContext.runAnimationGroup { _ in p.animator().alphaValue = 0 }\n")
+        self.write("Sources/ProperMultitask/PreviewExtra.swift", "CATransaction.flush()\n")
+        self.write("Sources/ProperMultitask/ShelfCustom.swift", "layer.backgroundFilters = []\n")
+        self.write("Sources/ProperMultitask/AnyAnimatedView.swift", "let anim = CABasicAnimation()\n")
+        self.write("Sources/ProperMultitask/PanelAnim.swift", "NSAnimationContext.runAnimationGroup { _ in p.animator().alphaValue = 0 }\n")
         res = repo_lint.lint(self.root)
         joined = "\n".join(res["errors"])
         self.assertIn("[no-catransaction-flush]", joined)
         self.assertIn("[no-live-blur-filter]", joined)
-        self.assertIn("[shelf-motion-rate] CAAnimation in Sources/MacTaskbar/AnyAnimatedView.swift:1", joined)
+        self.assertIn("[shelf-motion-rate] CAAnimation in Sources/ProperMultitask/AnyAnimatedView.swift:1", joined)
         self.assertIn("[no-appkit-animator]", joined)
 
         # Inline allow comments with reason pass for flush, blur, and animator.
-        self.write("Sources/MacTaskbar/PreviewExtra.swift", "CATransaction.flush() // repo-lint: allow no-catransaction-flush: verified fence\n")
-        self.write("Sources/MacTaskbar/ShelfCustom.swift", "layer.backgroundFilters = [] // repo-lint: allow no-live-blur-filter: bounded backdrop\n")
-        self.write("Sources/MacTaskbar/AnyAnimatedView.swift", "let anim = CABasicAnimation(); ShelfMotionRate.configure(anim)\n")
-        self.write("Sources/MacTaskbar/PanelAnim.swift", "")
+        self.write("Sources/ProperMultitask/PreviewExtra.swift", "CATransaction.flush() // repo-lint: allow no-catransaction-flush: verified fence\n")
+        self.write("Sources/ProperMultitask/ShelfCustom.swift", "layer.backgroundFilters = [] // repo-lint: allow no-live-blur-filter: bounded backdrop\n")
+        self.write("Sources/ProperMultitask/AnyAnimatedView.swift", "let anim = CABasicAnimation(); ShelfMotionRate.configure(anim)\n")
+        self.write("Sources/ProperMultitask/PanelAnim.swift", "")
         res2 = repo_lint.lint(self.root)
         self.assertTrue(res2["ok"], res2["errors"])
 
@@ -130,8 +130,8 @@ class RepoLintTests(unittest.TestCase):
 
     def test_taskbarcore_imports_settings_atomic_and_docs(self):
         self.write("Sources/TaskbarCore/Bad.swift", "import AppKit\n")
-        self.write("Sources/MacTaskbar/Rogue.swift", 'let v = defaults.bool(forKey: "sneaky")\n')
-        self.write("Sources/MacTaskbar/Writer.swift", 'try data.write(to: url)\n')
+        self.write("Sources/ProperMultitask/Rogue.swift", 'let v = defaults.bool(forKey: "sneaky")\n')
+        self.write("Sources/ProperMultitask/Writer.swift", 'try data.write(to: url)\n')
         self.write("README.md", "See [missing](missing.md) and `Sources/DoesNotExist.swift`.\n")
         res = repo_lint.lint(self.root)
         joined = "\n".join(res["errors"])
@@ -162,19 +162,19 @@ class RepoLintTests(unittest.TestCase):
 
     def test_no_em_dash_rule(self):
         em_dash = "\u2014"
-        self.write("Sources/MacTaskbar/Sample.swift", f"// Comment {em_dash} detail\n")
+        self.write("Sources/ProperMultitask/Sample.swift", f"// Comment {em_dash} detail\n")
         self.write("scripts/sample.py", f"# Note {em_dash} detail\n")
         self.write("docs/notes/sample.md", f"# Note\nText {em_dash} detail.\n")
         res = repo_lint.lint(self.root)
         self.assertFalse(res["ok"])
         joined = "\n".join(res["errors"])
-        self.assertIn("[no-em-dash] Em dash in Sources/MacTaskbar/Sample.swift:1", joined)
+        self.assertIn("[no-em-dash] Em dash in Sources/ProperMultitask/Sample.swift:1", joined)
         self.assertIn("[no-em-dash] Em dash in scripts/sample.py:1", joined)
         self.assertIn("[no-em-dash] Em dash in docs/notes/sample.md:2", joined)
 
     def test_lazy_private_api_rules(self):
         self.write(
-            "Sources/MacTaskbar/Lazy.swift",
+            "Sources/ProperMultitask/Lazy.swift",
             "final class C {\n"
             '    private lazy var single = dlsym(nil, "CGSMainConnectionID")\n'
             "    private lazy var split =\n"
@@ -188,9 +188,9 @@ class RepoLintTests(unittest.TestCase):
         res = repo_lint.lint(self.root)
         self.assertFalse(res["ok"])
         joined = "\n".join(res["errors"])
-        self.assertIn("Unsynchronized lazy private symbol lookup in Sources/MacTaskbar/Lazy.swift:2", joined)
-        self.assertIn("Unsynchronized lazy private symbol lookup in Sources/MacTaskbar/Lazy.swift:3", joined)
-        self.assertIn("Unsynchronized lazy private symbol lookup in Sources/MacTaskbar/Lazy.swift:5", joined)
+        self.assertIn("Unsynchronized lazy private symbol lookup in Sources/ProperMultitask/Lazy.swift:2", joined)
+        self.assertIn("Unsynchronized lazy private symbol lookup in Sources/ProperMultitask/Lazy.swift:3", joined)
+        self.assertIn("Unsynchronized lazy private symbol lookup in Sources/ProperMultitask/Lazy.swift:5", joined)
 
 
 if __name__ == "__main__":

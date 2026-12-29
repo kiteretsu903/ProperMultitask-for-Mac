@@ -215,10 +215,10 @@ final class WindowService {
         kAXApplicationShownNotification,
     ]
     let scanPublication = WindowScanPublicationGate()
-    private let queue = DispatchQueue(label: "app.mactaskbar.accessibility", qos: .userInitiated)
-    private let maintenanceQueue = DispatchQueue(label: "app.mactaskbar.ax-maintenance", qos: .utility)
-    private let launchWatchQueue = DispatchQueue(label: "app.mactaskbar.launch-watch", qos: .userInitiated)
-    private let menuQueue = DispatchQueue(label: "app.mactaskbar.menu-probe", qos: .utility)
+    private let queue = DispatchQueue(label: "app.propermultitask.accessibility", qos: .userInitiated)
+    private let maintenanceQueue = DispatchQueue(label: "app.propermultitask.ax-maintenance", qos: .utility)
+    private let launchWatchQueue = DispatchQueue(label: "app.propermultitask.launch-watch", qos: .userInitiated)
+    private let menuQueue = DispatchQueue(label: "app.propermultitask.menu-probe", qos: .utility)
     private let menuCacheLock = NSLock()
     private var canCreateWindowCache: [TaskbarAppIdentity: (allowed: Bool, expires: TimeInterval)] = [:]
     private var elements: [WindowIdentity: AXUIElement] = [:]

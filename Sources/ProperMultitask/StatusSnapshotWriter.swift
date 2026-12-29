@@ -5,7 +5,7 @@ final class StatusSnapshotWriter: @unchecked Sendable {
     // Callers hand over freshly assembled JSON value trees, never mutable AppKit objects.
     private struct Snapshot { let object: [String:Any]; let url: URL }
     private let lock = NSLock()
-    private let queue = DispatchQueue(label: "app.mactaskbar.status-writer",qos: .utility)
+    private let queue = DispatchQueue(label: "app.propermultitask.status-writer",qos: .utility)
     private var pending: Snapshot?
     private var running = false
     private var last: (url: URL,data: Data)? // worker-owned

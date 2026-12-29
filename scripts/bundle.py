@@ -1,10 +1,16 @@
 from pathlib import Path
+import datetime
+import hashlib
 import plistlib
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+
+
+APP_ID = 'app.propermultitask.mac'
+HELPER_ID = 'app.propermultitask.trash'
 
 
 def application_info(name, executable, bundle_id, accessory):
@@ -18,7 +24,7 @@ def application_info(name, executable, bundle_id, accessory):
         info['CFBundleDevelopmentRegion'] = 'en'
         info['CFBundleLocalizations'] = ['en', 'zh-Hans']
         info['UTExportedTypeDeclarations'] = [dict(
-            UTTypeIdentifier='app.mactaskbar.category-apps', UTTypeConformsTo=['public.data'],
+            UTTypeIdentifier='app.propermultitask.category-apps', UTTypeConformsTo=['public.data'],
             UTTypeDescription='ProperMultitask category app selection')]
     return info
 
@@ -46,7 +52,7 @@ def verify_build_metadata(executable):
 
 
 def bundle_app():
-    info = application_info('ProperMultitask', 'ProperMultitask', 'app.mactaskbar.local', True)
+    info = application_info('ProperMultitask', 'ProperMultitask', APP_ID, True)
     path = Path('dist') / 'ProperMultitask.app' / 'Contents' / 'Info.plist'
     resources = path.parent / 'Resources'
     if resources.exists():
@@ -64,8 +70,71 @@ def bundle_app():
     path.write_bytes(plistlib.dumps(info))
 
 
+def signing_profile(identity, team):
+    output = subprocess.check_output(['security', 'find-identity', '-v', '-p', 'codesigning'], text=True)
+    identities = {digest: name for digest, name in re.findall(r'([A-F0-9]{40}) "([^"]+)"', output)
+                  if name.startswith(('Apple Development:', 'Developer ID Application:'))
+                  and (digest == identity.upper() or identity in (name, name.split(':')[0]))}
+    identifier = f'{team}.{APP_ID}'
+    folder = Path.home() / 'Library/Developer/Xcode/UserData/Provisioning Profiles'
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    matches = []
+    for path in folder.glob('*.provisionprofile'):
+        profile = plistlib.loads(subprocess.check_output(['security', 'cms', '-D', '-i', path]))
+        grants = profile['Entitlements']
+        pattern = grants.get('com.apple.application-identifier', '')
+        if grants.get('com.apple.developer.team-identifier') != team or profile['ExpirationDate'] <= now:
+            continue
+        if pattern != identifier and not (pattern.endswith('.*') and identifier.startswith(pattern[:-1])):
+            continue
+        for cert in profile['DeveloperCertificates']:
+            # Keychain identity labels use the SHA-1 fingerprint of the leaf certificate.
+            digest = hashlib.sha1(cert, usedforsecurity=False).hexdigest().upper()
+            if digest in identities:
+                matches.append((pattern == identifier, profile['ExpirationDate'], path, digest))
+    if not matches:
+        sys.exit(f'No matching identity and provisioning profile for {identifier} ({identity}). '
+                 'Set PROPERMULTITASK_SIGN_IDENTITY=- for an ad-hoc test build.')
+    _, _, path, digest = max(matches)
+    return path, digest, identities[digest].startswith('Developer ID Application:')
+
+
+def sign_app(identity):
+    app = Path('dist/ProperMultitask.app')
+    helper = app / 'Contents/Helpers/TaskbarTrash'
+    embedded = app / 'Contents/embedded.provisionprofile'
+    sign = ['codesign', '--force', '--sign']
+    helper_check = f'-R=identifier "{HELPER_ID}"'
+    app_check = f'-R=identifier "{APP_ID}"'
+    if identity == '-':
+        embedded.unlink(missing_ok=True)
+        sign.append('-')
+        app_options = []
+    else:
+        entitlements = Path('Resources/ProperMultitask.entitlements')
+        team = plistlib.loads(entitlements.read_bytes())['com.apple.developer.team-identifier']
+        profile, identity, distribution = signing_profile(identity, team)
+        shutil.copyfile(profile, embedded)
+        sign.extend([identity, '--options', 'runtime', '--timestamp' if distribution else '--timestamp=none'])
+        app_options = ['--entitlements', entitlements]
+        team_check = f' and certificate leaf[subject.OU] = "{team}"'
+        helper_check += team_check
+        app_check += (team_check + f' and entitlement["com.apple.application-identifier"] = "{team}.{APP_ID}"'
+                      f' and entitlement["com.apple.developer.team-identifier"] = "{team}"')
+
+    subprocess.run([*sign, '--identifier', HELPER_ID, helper], check=True)
+    subprocess.run([*sign, *app_options, app], check=True)
+    verify = ['codesign', '--verify', '--strict']
+    subprocess.run([*verify, helper_check, helper], check=True)
+    subprocess.run([*verify, '--deep', app_check, app], check=True)
+
+
 if __name__ == '__main__':
-    if len(sys.argv) >= 2 and sys.argv[1] == '--verify-metadata':
+    if sys.argv[1:2] == ['--sign']:
+        if len(sys.argv) != 3 or not sys.argv[2]:
+            raise SystemExit('Usage: bundle.py --sign <identity>')
+        sign_app(sys.argv[2])
+    elif len(sys.argv) >= 2 and sys.argv[1] == '--verify-metadata':
         targets = sys.argv[2:]
         if not targets:
             raise SystemExit('Usage: bundle.py --verify-metadata <executable> [...]')

@@ -119,20 +119,20 @@ final class RunningAppsModelTests: XCTestCase {
     }
 
     func testBackgroundLaunchdJobParsingAndBootoutSafetyGuards() {
-        let labels = BackgroundLaunchdJobs.parseListLabels("PID\tStatus\tLabel\n-\t0\tcom.apple.Safari\n-\t0\tcom.anthropic.claude.ShipIt\n-\t0\tcom.slack.ShipIt\n1\t0\tapplication.eu.Stats.1\n-\t0\tapp.mactaskbar.local.helper\n-\t0\tcom.anthropic.claude.ShipIt")
+        let labels = BackgroundLaunchdJobs.parseListLabels("PID\tStatus\tLabel\n-\t0\tcom.apple.Safari\n-\t0\tcom.anthropic.claude.ShipIt\n-\t0\tcom.slack.ShipIt\n1\t0\tapplication.eu.Stats.1\n-\t0\tapp.propermultitask.mac.helper\n-\t0\tcom.anthropic.claude.ShipIt")
         XCTAssertEqual(labels.count, 5)
-        XCTAssertTrue(BackgroundLaunchdJobs.isProtectedLabel("com.apple.Dock.agent", ownBundleID: "app.mactaskbar.local"))
+        XCTAssertTrue(BackgroundLaunchdJobs.isProtectedLabel("com.apple.Dock.agent", ownBundleID: "app.propermultitask.mac"))
         XCTAssertTrue(BackgroundLaunchdJobs.isProtectedLabel("application.com.example.App.1", ownBundleID: nil))
-        XCTAssertTrue(BackgroundLaunchdJobs.isProtectedLabel("app.mactaskbar.local.helper", ownBundleID: "app.mactaskbar.local"))
+        XCTAssertTrue(BackgroundLaunchdJobs.isProtectedLabel("app.propermultitask.mac.helper", ownBundleID: "app.propermultitask.mac"))
         XCTAssertTrue(BackgroundLaunchdJobs.isProtectedLabel("gui/501/com.example.foo", ownBundleID: nil))
-        XCTAssertEqual(BackgroundLaunchdJobs.relatedCoalitionCandidateLabels(from: labels, bundleID: "com.anthropic.claude", explicitLoadedJobs: [], ownBundleID: "app.mactaskbar.local"), ["com.anthropic.claude.ShipIt"])
+        XCTAssertEqual(BackgroundLaunchdJobs.relatedCoalitionCandidateLabels(from: labels, bundleID: "com.anthropic.claude", explicitLoadedJobs: [], ownBundleID: "app.propermultitask.mac"), ["com.anthropic.claude.ShipIt"])
         XCTAssertTrue(BackgroundLaunchdJobs.relatedCoalitionCandidateLabels(from: labels, bundleID: "com.slack", explicitLoadedJobs: ["com.slack.ShipIt"], ownBundleID: nil).isEmpty)
 
         let details = BackgroundLaunchdJobs.parsePrintOutput("gui/501/com.anthropic.claude.ShipIt = {\n\tpath = (submitted by Claude[37152])\n\ttype = Submitted\n\tprogram = /Applications/Claude.app/Contents/ShipIt\n\tdomain = gui/501 [100025]\n}", label: "com.anthropic.claude.ShipIt")
         XCTAssertEqual(details.submitterPID, 37152)
         XCTAssertTrue(details.isSubmitted && details.matchesGUIDomain(uid: 501) && !details.matchesGUIDomain(uid: 50))
-        XCTAssertTrue(BackgroundLaunchdJobs.isSafeToBootout(details: details, uid: 501, appBundlePath: "/Applications/Claude.app", requireProgramInsideBundle: true, ownBundleID: "app.mactaskbar.local", liveForegroundPIDs: [900], ownPID: 100, isSubmitterAlive: false))
-        XCTAssertFalse(BackgroundLaunchdJobs.isSafeToBootout(details: details, uid: 501, appBundlePath: "/Applications/Claude.app", requireProgramInsideBundle: true, ownBundleID: "app.mactaskbar.local", liveForegroundPIDs: [900], ownPID: 100, isSubmitterAlive: true))
+        XCTAssertTrue(BackgroundLaunchdJobs.isSafeToBootout(details: details, uid: 501, appBundlePath: "/Applications/Claude.app", requireProgramInsideBundle: true, ownBundleID: "app.propermultitask.mac", liveForegroundPIDs: [900], ownPID: 100, isSubmitterAlive: false))
+        XCTAssertFalse(BackgroundLaunchdJobs.isSafeToBootout(details: details, uid: 501, appBundlePath: "/Applications/Claude.app", requireProgramInsideBundle: true, ownBundleID: "app.propermultitask.mac", liveForegroundPIDs: [900], ownPID: 100, isSubmitterAlive: true))
 
         let prefixCollision = LaunchdJobDetails(label: "com.example.ShipIt", domain: "gui/501 [100025]", type: "Submitted", program: "/Applications/Claude.app-other/ShipIt", pid: nil)
         let launchAgent = BackgroundLaunchdJobs.parsePrintOutput("gui/501/com.example.Agent = {\n\ttype = LaunchAgent\n\tprogram = /Applications/Example.app/Agent\n\tdomain = gui/501 [100025]\n\tpid = 915\n}", label: "com.example.Agent")

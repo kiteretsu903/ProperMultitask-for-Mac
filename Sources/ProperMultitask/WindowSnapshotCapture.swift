@@ -15,7 +15,7 @@ enum WindowSnapshotBackend: Equatable {
 /// use the ScreenCaptureKit sample-buffer API.
 enum WindowSnapshotCapture {
     private static let imageContext = CIContext(options:[.cacheIntermediates:false])
-    private static let imageQueue = DispatchQueue(label:"app.mactaskbar.snapshot-pixels",qos:.userInitiated)
+    private static let imageQueue = DispatchQueue(label:"app.propermultitask.snapshot-pixels",qos:.userInitiated)
     /// Screenshot callbacks do not promise a particular executor. Decode and
     /// inspect pixels on this worker before returning an image to the UI actor.
     static func processImage(_ operation: @escaping () -> CGImage?) async -> CGImage? {

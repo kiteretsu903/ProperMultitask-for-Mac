@@ -162,7 +162,7 @@ enum SettingsPage: String, CaseIterable {
         window.title = navigation.page.title
         window.setContentSize(initialSize)
         window.center()
-        window.setFrameAutosaveName("MacTaskbarSettingsWindow")
+        window.setFrameAutosaveName("ProperMultitaskSettingsWindow")
         let restored = window.contentRect(forFrameRect: window.frame).size
         if restored.width < minContentSize.width || restored.height < minContentSize.height {
             window.setContentSize(NSSize(

@@ -4019,7 +4019,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private let sink: ShelfCallbackTraceSink?
     init(directory: URL) {
         let normalDirectory = FileManager.default.urls(for: .applicationSupportDirectory,in: .userDomainMask)[0]
-            .appendingPathComponent("MacTaskbar").resolvingSymlinksInPath().standardizedFileURL.path
+            .appendingPathComponent("ProperMultitask").resolvingSymlinksInPath().standardizedFileURL.path
         let isNormalDirectory = directory.resolvingSymlinksInPath().standardizedFileURL.path == normalDirectory
         let config = directory.appendingPathComponent("gesture-callback-trace.json")
         if !isNormalDirectory,
@@ -4049,7 +4049,7 @@ private final class ShelfCallbackTraceSink: @unchecked Sendable {
     private var pending: [[String:Any]] = []
     private var remaining = 10000
     private let deadline = CACurrentMediaTime()+180
-    private let queue = DispatchQueue(label:"app.mactaskbar.gesture-callback-trace",qos:.utility)
+    private let queue = DispatchQueue(label:"app.propermultitask.gesture-callback-trace",qos:.utility)
     private var timer: DispatchSourceTimer?
     private var handle: FileHandle?
     private let stop: URL

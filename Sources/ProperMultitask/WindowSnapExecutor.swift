@@ -3,7 +3,7 @@ import ApplicationServices
 import TaskbarCore
 
 @MainActor final class WindowSnapExecutor {
-    private let axQueue = DispatchQueue(label: "app.mactaskbar.window-snap-executor", qos: .userInteractive)
+    private let axQueue = DispatchQueue(label: "app.propermultitask.window-snap-executor", qos: .userInteractive)
     private lazy var menuCatalog: MacOSWindowMenuCatalog? = Self.loadMenuCatalog()
     var onMacOSTileDispatched: (@Sendable (WindowGestureTargeter.Target, CGRect?, @escaping @Sendable () -> Bool) -> Void)?
 

@@ -1,12 +1,12 @@
 import AppKit
 import XCTest
-@testable import MacTaskbar
+@testable import ProperMultitask
 @testable import TaskbarCore
 
 @MainActor final class TaskbarRuntimeTests: XCTestCase {
     private func makeController(readActiveSpaces: (() -> [String: ActiveSpace])? = nil) -> (TaskbarController, () -> Void) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("taskbar-rt-" + UUID().uuidString)
-        let suite = "app.mactaskbar.taskbar-rt." + UUID().uuidString
+        let suite = "app.propermultitask.taskbar-rt." + UUID().uuidString
         let c = TaskbarController(stateDirectory: dir, settingsSuite: suite, readActiveSpaces: readActiveSpaces ?? { [:] })
         return (c, {
             c.stopOpeningInputs(); c.stopInventoryRefresh()

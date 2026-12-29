@@ -51,7 +51,7 @@ final class LocalizationTests: XCTestCase {
     private func extractStaticL10nKeys(from sourcesRoot: URL) throws -> (keys: Set<String>, interpolated: [String]) {
         let callRegex = try NSRegularExpression(pattern: #"\bL10n\.(?:tr|fmt)\s*\("#)
         var keys = Set<String>(), interpolated: [String] = []
-        for subdir in ["TaskbarCore", "MacTaskbar", "TaskbarTrash"] {
+        for subdir in ["TaskbarCore", "ProperMultitask", "TaskbarTrash"] {
             guard let files = FileManager.default.enumerator(at: sourcesRoot.appendingPathComponent(subdir), includingPropertiesForKeys: nil) else { continue }
             for case let fileURL as URL in files where fileURL.pathExtension == "swift" {
                 let src = try String(contentsOf: fileURL, encoding: .utf8), s = Array(src.unicodeScalars)

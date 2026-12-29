@@ -162,7 +162,7 @@ final class SwitcherInput {
                 CFRunLoopRun()
             }
         }
-        thread.name = "app.mactaskbar.switcher"
+        thread.name = "app.propermultitask.switcher"
         thread.qualityOfService = .userInteractive
         thread.start()
         return true

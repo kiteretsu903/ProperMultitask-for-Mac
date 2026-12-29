@@ -2,7 +2,7 @@ import AppKit
 import GenieWarpMesh
 import SwiftUI
 import XCTest
-@testable import MacTaskbar
+@testable import ProperMultitask
 import TaskbarCore
 
 @MainActor final class SettingsSampleTests: XCTestCase {
@@ -224,7 +224,7 @@ import TaskbarCore
 
     func testAppPanelAnimationTypeAndSpeedPreserveGlassSplitAndCenteredSampleSpeed() async throws {
         // Animation type and speed preserve each other and keep separate Glass vs non-Glass preferences.
-        let suite = "app.mactaskbar.anim-speed." + UUID().uuidString
+        let suite = "app.propermultitask.anim-speed." + UUID().uuidString
         let settings = Settings(suite: suite)
         defer { settings.defaults.removePersistentDomain(forName: suite) }
 

@@ -9,7 +9,7 @@ import TaskbarCore
     let rectangle: RectangleCompatibility
     let stateDirectory: URL
     let preview: PreviewController
-    lazy var clipboard = ClipboardController(host:self)
+    lazy var clipboard = ClipboardController(host: self, loadKey: { try ClipboardCrypto.loadKey(create: $0) })
     let stickies: StickiesController
     let runningAppsMonitor = RunningAppsMonitor()
     let runningApps = RunningAppsController()
@@ -64,7 +64,7 @@ import TaskbarCore
     private let statusWriter = StatusSnapshotWriter()
     private lazy var orderWriter: StateFileWriter<TaskbarOrder> = {
         let url = orderURL
-        let writer = StateFileWriter<TaskbarOrder>(label: "app.mactaskbar.order-writer") { order in
+        let writer = StateFileWriter<TaskbarOrder>(label: "app.propermultitask.order-writer") { order in
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),withIntermediateDirectories: true)
             try JSONEncoder().encode(order).write(to: url,options: .atomic)
         }

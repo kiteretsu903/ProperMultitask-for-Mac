@@ -16,7 +16,7 @@ import UniformTypeIdentifiers
                 .padding(12)
                 .background(PreviewPlate(style: model.host.settings.style, shape: RoundedRectangle(cornerRadius: 24)))
                 Toggle(L10n.tr("Enable Clipboard History"), isOn: $model.options.enabled)
-                Text(L10n.tr("History is stored on this Mac.")).foregroundStyle(.secondary)
+                Text(L10n.tr("Clipboard history is encrypted and stored on this Mac.")).foregroundStyle(.secondary)
                 Toggle(L10n.tr("Show in Taskbar"), isOn: $model.options.button)
                 Toggle(L10n.tr("Open on Hover"), isOn: $model.options.hover)
                 Picker(L10n.tr("Click Action"), selection: $model.options.copyOnly) {
@@ -84,15 +84,18 @@ import UniformTypeIdentifiers
                 }
             }
             Section(L10n.tr("Storage")) {
-                LabeledContent(L10n.tr("History"), value: bytes(model.usage.1))
-                LabeledContent(L10n.tr("Favorites"), value: bytes(model.usage.2))
-                HStack {
-                    Text(L10n.fmt("%lld items", model.usage.0))
-                    Spacer()
-                    Button(L10n.tr("Clear History…")) { model.clear(all: false) }.disabled(model.usage.1 == 0)
-                    Button(L10n.tr("Clear All Data…")) { model.clear(all: true) }.disabled(model.usage.0 == 0)
+                if !model.keyUnavailable {
+                    LabeledContent(L10n.tr("History"), value: bytes(model.usage.1))
+                    LabeledContent(L10n.tr("Favorites"), value: bytes(model.usage.2))
+                    HStack {
+                        Text(L10n.fmt("%lld items", model.usage.0))
+                        Spacer()
+                        Button(L10n.tr("Clear History…")) { model.clear(all: false) }.disabled(model.usage.1 == 0)
+                        Button(L10n.tr("Clear All Data…")) { model.clear(all: true) }.disabled(model.usage.0 == 0)
+                    }
                 }
                 if let message = model.message { Text(message).foregroundStyle(.red) }
+                if model.keyUnavailable { Button(L10n.tr("Retry")) { model.retryAccess() } }
             }
         }
     }

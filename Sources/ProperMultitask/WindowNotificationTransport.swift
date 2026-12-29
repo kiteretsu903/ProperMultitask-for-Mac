@@ -14,7 +14,7 @@ final class WindowNotificationLifetime {
 /// attribute. Keep it off the UI and inventory workers; serialize add/remove so
 /// a retiring window cannot be registered again by an older queued request.
 final class WindowNotificationTransport {
-    private let queue = DispatchQueue(label: "app.mactaskbar.ax-notifications", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "app.propermultitask.ax-notifications", qos: .userInitiated)
 
     func register(_ observer: AXObserver, element: AXUIElement, name: String,
                   context: UnsafeMutableRawPointer, lifetime: WindowNotificationLifetime,

@@ -114,7 +114,7 @@ public struct RectangleGapSnapshot: Equatable, Sendable {
             return snapshot
         }
     }
-    private let queue = DispatchQueue(label: "app.mactaskbar.rectangle-preferences",qos: .utility)
+    private let queue = DispatchQueue(label: "app.propermultitask.rectangle-preferences",qos: .utility)
     private let storage: Storage
     private var pending: [Request] = []
     private var active = false

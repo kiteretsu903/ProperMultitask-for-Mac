@@ -1,7 +1,7 @@
 import AppKit
 import TaskbarCore
 import XCTest
-@testable import MacTaskbar
+@testable import ProperMultitask
 
 @MainActor
 final class AppPanelMotionRuntimeTests: XCTestCase {

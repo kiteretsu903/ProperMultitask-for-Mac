@@ -26,7 +26,7 @@ final class WindowGestureTargeter: @unchecked Sendable {
     private typealias PointerWindow = (id: CGWindowID, pid: pid_t, bundleID: String?)
 
     private let lock = NSLock()
-    private let lookupQueue = DispatchQueue(label: "app.mactaskbar.window-gesture-lookup", qos: .userInteractive)
+    private let lookupQueue = DispatchQueue(label: "app.propermultitask.window-gesture-lookup", qos: .userInteractive)
     private var generation: UInt64 = 0
     private var inSession = false
     private var target: Target?

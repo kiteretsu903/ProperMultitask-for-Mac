@@ -1,12 +1,12 @@
 import AppKit
 import TaskbarCore
 import XCTest
-@testable import MacTaskbar
+@testable import ProperMultitask
 
 @MainActor final class RunningAppsRuntimeTests: XCTestCase {
     private func makeController() -> (TaskbarController, () -> Void) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("running-apps-rt-\(UUID().uuidString)")
-        let suite = "app.mactaskbar.running-apps-rt.\(UUID().uuidString)"
+        let suite = "app.propermultitask.running-apps-rt.\(UUID().uuidString)"
         let c = TaskbarController(stateDirectory: dir, settingsSuite: suite)
         return (c, {
             c.stopInventoryRefresh()

@@ -83,7 +83,7 @@ private extension ClipKind {
                 VStack(spacing: 12) {
                     Image(systemName: "doc.on.clipboard").font(.system(size: 34)).accessibilityHidden(true)
                     Text(L10n.tr("Clipboard")).font(.title2.bold())
-                    Text(L10n.tr("History is stored on this Mac.")).foregroundStyle(.secondary)
+                    Text(L10n.tr("Clipboard history is encrypted and stored on this Mac.")).foregroundStyle(.secondary)
                     Button(L10n.tr("Enable Clipboard History")) { model.options.enabled = true }
                         .buttonStyle(.borderedProminent).controlSize(.large)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -92,7 +92,11 @@ private extension ClipKind {
                 if let message = model.message {
                     HStack {
                         Text(message)
-                        Button(L10n.tr("Dismiss")) { model.message = nil }
+                        if model.keyUnavailable {
+                            Button(L10n.tr("Retry")) { model.retryAccess() }
+                        } else {
+                            Button(L10n.tr("Dismiss")) { model.message = nil }
+                        }
                     }
                 }
                 if model.options.enabled && !WindowControlPermission.granted {
@@ -100,7 +104,7 @@ private extension ClipKind {
                 }
                 if !model.options.enabled {
                     HStack {
-                        Text(L10n.tr("History is stored on this Mac."))
+                        Text(L10n.tr("Clipboard history is encrypted and stored on this Mac."))
                         Button(L10n.tr("Enable Clipboard History")) { model.options.enabled = true }
                     }
                 } else if model.options.pausedUntil != nil {
@@ -108,6 +112,10 @@ private extension ClipKind {
                 }
                 if model.previewing, let row = model.current {
                     ClipCard(model: model, row: row, full: true, hovered: true).id(row.id)
+                } else if model.keyUnavailable {
+                    Color.clear
+                } else if model.rows.isEmpty && model.loading {
+                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if model.rows.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: model.favorites ? "star" : "doc.on.clipboard").font(.largeTitle)
@@ -234,9 +242,9 @@ private extension ClipKind {
             }
             .scrollIndicators(.hidden)
             .defaultScrollAnchor(model.fromEnd ? .trailing : .leading)
-            .onChange(of: model.pageAnchor) { _, first in
+            .onChange(of: model.rows.map(\.id)) { _, _ in
                 // Keep the leading card in place when a page is prepended or discarded.
-                if let first { proxy.scrollTo(first, anchor: .leading) }
+                if let first = model.pageAnchor { proxy.scrollTo(first, anchor: .leading) }
             }
             .onChange(of: model.selected, initial: true) { _, id in if let id { proxy.scrollTo(id) } }
         }
@@ -266,7 +274,8 @@ private extension ClipKind {
             HStack(spacing: 6) {
                 if model.options.source {
                     if let icon { Image(nsImage: icon).resizable().frame(width: 18, height: 18) }
-                    Text(row.app).lineLimit(1).font(.system(size: 13, weight: .medium))
+                    (highlight(row.app) ?? highlight(row.bundle) ?? Text(row.app))
+                        .lineLimit(1).font(.system(size: 13, weight: .medium))
                 } else {
                     Text(row.kind.title)
                 }
@@ -296,7 +305,8 @@ private extension ClipKind {
                     }
                 }
             HStack(spacing: 5) {
-                Text(row.kind == .image ? row.text : row.kind.title)
+                if row.kind == .image { highlight(row.text) ?? Text(row.text) }
+                else { Text(row.kind.title) }
                 if model.options.time {
                     Text(row.time.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))).lineLimit(1)
                 }
@@ -377,7 +387,7 @@ private extension ClipKind {
                                 kCGImageSourceThumbnailMaxPixelSize: 640,
                             ] as CFDictionary)
                     }
-                ).value {
+                ).value, !Task.isCancelled {
                     image = NSImage(cgImage: cg, size: .zero)
                 }
             } else if let url = bytes.fileURLs.first {
@@ -386,7 +396,9 @@ private extension ClipKind {
                 if !unavailable && !full {
                     let request = QLThumbnailGenerator.Request(
                         fileAt: url, size: CGSize(width: 150, height: 100), scale: 2, representationTypes: .thumbnail)
-                    if let thumbnail = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) {
+                    let thumbnail = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
+                    guard !Task.isCancelled else { return }
+                    if let thumbnail {
                         image = thumbnail.nsImage
                     }
                 }
@@ -396,20 +408,42 @@ private extension ClipKind {
             } else if let rich = bytes.richText {
                 formatted = AttributedString(rich)
             }
-        } catch { if !Task.isCancelled { model.message = error.localizedDescription } }
+        } catch { model.report(error) }
+    }
+    private func highlight(_ value: String) -> Text? {
+        guard !model.query.isEmpty else { return nil }
+        let needle = model.query.clipboardFolded
+        let range: Range<String.Index>
+        if let match = value.range(of: needle, options: .caseInsensitive) {
+            range = match
+        } else {
+            // A byte match can start or end inside a case-fold expansion, e.g. one s in ß.
+            let folded = value.clipboardFolded
+            guard let match = folded.range(of: needle, options: .literal) else { return nil }
+            let start = folded.utf8.distance(from: folded.startIndex, to: match.lowerBound)
+            let end = start + needle.utf8.count
+            var lower = value.startIndex
+            var upper = lower
+            var offset = 0
+            while upper < value.endIndex && offset < end {
+                offset += String(value[upper]).clipboardFolded.utf8.count
+                upper = value.index(after: upper)
+                if offset <= start { lower = upper }
+            }
+            range = lower..<upper
+        }
+        return Text(String(value[..<range.lowerBound].suffix(45))) + Text(String(value[range])).bold().underline()
+            + Text(String(value[range.upperBound...].prefix(300)))
     }
     private var snippet: Text {
-        if !full, !model.query.isEmpty, let range = row.text.range(of: model.query, options: .caseInsensitive) {
-            return Text(String(row.text[..<range.lowerBound].suffix(45))) + Text(String(row.text[range])).bold().underline()
-                + Text(String(row.text[range.upperBound...].prefix(300)))
-        }
+        if !full, let match = highlight(row.text) { return match }
         if let formatted { return Text(formatted) }
         return Text(full ? row.text : String(row.text.prefix(500)))
     }
     @ViewBuilder private var content: some View {
         if row.kind == .color, let color = NSColor.clipColor(row.text) {
             Color(nsColor: color).overlay {
-                Text(color.clipHex).monospaced().bold().padding(6).background(.regularMaterial, in: Capsule())
+                (highlight(row.text) ?? Text(color.clipHex)).monospaced().bold().padding(6).background(.regularMaterial, in: Capsule())
             }
         } else if row.kind == .image, let image {
             if full {
@@ -442,7 +476,7 @@ private extension ClipKind {
             } else {
                 VStack {
                     if let image { Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 60) }
-                    Text(url.lastPathComponent).lineLimit(2).truncationMode(.middle)
+                    (highlight(row.text) ?? Text(url.lastPathComponent)).lineLimit(2).truncationMode(.middle)
                     Text(unavailable ? L10n.tr("File unavailable") : urls.count > 1 ? L10n.fmt("%lld items", urls.count) : fileSize)
                         .foregroundStyle(.secondary)
                 }.padding(8)
@@ -452,7 +486,7 @@ private extension ClipKind {
         } else if let link = payload?.link {
             VStack(alignment: .leading, spacing: 8) {
                 Text(link.host ?? "").font(.headline)
-                Text(payload?.string(ClipPayload.titleType) ?? link.absoluteString).lineLimit(4)
+                (highlight(row.text) ?? Text(payload?.string(ClipPayload.titleType) ?? link.absoluteString)).lineLimit(4)
             }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
         } else {
             snippet.font(.system(size: row.text.count < 32 ? 17 : 14))

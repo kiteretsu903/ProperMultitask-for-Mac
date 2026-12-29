@@ -1,6 +1,6 @@
 import AppKit
 import XCTest
-@testable import MacTaskbar
+@testable import ProperMultitask
 @testable import TaskbarCore
 
 @MainActor final class PreviewRuntimeTests: XCTestCase {
@@ -39,7 +39,7 @@ import XCTest
     func testDeniedScreenRecordingListDismissalAndSetupFlow() async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
-        let suite = "app.mactaskbar.preview-denied." + UUID().uuidString
+        let suite = "app.propermultitask.preview-denied." + UUID().uuidString
         let settings = Settings(suite: suite)
         let preview = PreviewController(settings: settings)
         defer { preview.hide(animated: false); settings.defaults.removePersistentDomain(forName: suite) }
@@ -357,7 +357,7 @@ import XCTest
     func testVisiblePrewarmSurvivesWarningAndUpgradesAfterDwell() async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
-        let suite = "app.mactaskbar.prewarm." + UUID().uuidString
+        let suite = "app.propermultitask.prewarm." + UUID().uuidString
         let image = try solidImage()
         var qualities: [PreviewCaptureQuality] = []
         let source = Captures()
@@ -539,7 +539,7 @@ import XCTest
             if seeding { return image }
             return await source.capture(id,quality)
         },permission:{ true },serverSize:{ _ in CGSize(width:480,height:320) },stageManagerEnabled:{ true })
-        let suite = "app.mactaskbar.switcher." + UUID().uuidString
+        let suite = "app.propermultitask.switcher." + UUID().uuidString
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
         let controller = TaskbarController(stateDirectory:dir,settingsSuite:suite,readActiveSpaces:{ [:] },snapshotService:snapshots)
         defer {
@@ -640,7 +640,7 @@ import XCTest
         // Controller preview context menu arms post-action grace preventing premature hover dismissal.
         let display = try XCTUnwrap(DisplayState.read().first)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("preview-ctrl-" + UUID().uuidString)
-        let suite = "app.mactaskbar.preview-ctrl." + UUID().uuidString
+        let suite = "app.propermultitask.preview-ctrl." + UUID().uuidString
         let w1 = makeWindow(501), w2 = makeWindow(502), thumb = NSImage(size: w1.frame.size)
         let cached = SnapshotService(captureImage: { _, _ in thumb }, permission: { true }, stageManagerEnabled: { false })
         for w in [w1, w2] { _ = await cached.capture(w.identity) }

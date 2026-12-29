@@ -43,7 +43,7 @@ private final class DockBadgeCacheBox: @unchecked Sendable {
             }
         }
     }
-    private let queue = DispatchQueue(label:"app.mactaskbar.dock-badges",qos:.utility)
+    private let queue = DispatchQueue(label:"app.propermultitask.dock-badges",qos:.utility)
     private let notificationTransport = WindowNotificationTransport()
     private var inFlight = false
     private var pendingRefresh: PendingRefresh = .none

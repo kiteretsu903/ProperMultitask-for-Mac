@@ -72,7 +72,7 @@ extension ClipPayload {
         else { return nil }
         return url
     }
-    func record(app: String, bundle: String, time: Date) -> ClipRecord {
+    func record(id: String, app: String, bundle: String, time: Date) -> ClipRecord {
         var text = string(.string) ?? richText?.string ?? ""
         let kind: ClipKind
         if !fileURLs.isEmpty {
@@ -102,7 +102,7 @@ extension ClipPayload {
                 text = html.replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression)
             }
         }
-        return ClipRecord(id: digest, kind: kind, app: app, bundle: bundle, text: text, time: time)
+        return ClipRecord(id: id, kind: kind, app: app, bundle: bundle, text: text, time: time)
     }
     func pasteboardItems() -> [NSPasteboardItem] {
         items.map { values in
@@ -153,19 +153,25 @@ extension NSColor {
     private var timer: Timer?
     private var version = 0
     private var resume: Timer?
-    private var locked = false
+    private(set) var locked = false
     private var asleep = false
+    var suspended: Bool { locked || asleep }
     private unowned let owner: ClipboardController
-    init(_ owner: ClipboardController) { self.owner = owner }
+    let board: NSPasteboard
+
+    init(_ owner: ClipboardController, board: NSPasteboard) {
+        self.owner = owner
+        self.board = board
+    }
 
     func setLocked(_ value: Bool) {
         locked = value
-        if value { owner.hide() }
+        owner.sessionLocked(value)
         configure()
     }
     func setAsleep(_ value: Bool) {
         asleep = value
-        if value { owner.hide() }
+        if value { owner.hide(animated: false) }
         configure()
     }
     func stop() {
@@ -176,7 +182,7 @@ extension NSColor {
     }
     func configure() {
         let options = owner.options
-        guard owner.host.settings.taskbarEnabled, options.enabled, !asleep, !locked else {
+        guard owner.host.settings.taskbarEnabled, options.enabled, !owner.keyUnavailable, !suspended else {
             stop()
             return
         }
@@ -197,7 +203,7 @@ extension NSColor {
         }
         guard timer == nil else { return }
         resume?.invalidate()
-        version = NSPasteboard.general.changeCount
+        version = board.changeCount
         let tick = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.check() }
         }
@@ -208,7 +214,6 @@ extension NSColor {
 
     func check() {
         guard timer != nil else { return }
-        let board = NSPasteboard.general
         let current = board.changeCount
         guard current != version else { return }
         version = current
@@ -229,7 +234,6 @@ extension NSColor {
     }
 
     func write(_ payload: ClipPayload) -> Int? {
-        let board = NSPasteboard.general
         version = board.clearContents()
         return board.writeObjects(payload.pasteboardItems()) ? version : nil
     }

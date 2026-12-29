@@ -262,7 +262,7 @@ final class ShelfPinchEventTap: ShelfGestureCapture, @unchecked Sendable {
                 ready.signal()
                 return
             }
-            Thread.current.name = "app.mactaskbar.shelf-pinch-tap"
+            Thread.current.name = "app.propermultitask.shelf-pinch-tap"
             let mask: CGEventMask = (1 << 29) | (1 << 30)
             guard let tap = CGEvent.tapCreate(
                 tap: .cgSessionEventTap,

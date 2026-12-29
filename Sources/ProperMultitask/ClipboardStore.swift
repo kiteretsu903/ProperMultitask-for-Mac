@@ -57,8 +57,8 @@ struct ClipRecord: Identifiable, Codable, Sendable {
 
 struct ClipPayload: Codable, Sendable {
     var items: [[String: Data]]
-    var digest: String {
-        var hash = SHA256()
+    func digest(using key: SymmetricKey) -> String {
+        var hash = HMAC<SHA256>(key: key)
         for item in items {
             hash.update(data: withUnsafeBytes(of: item.count.bigEndian) { Data($0) })
             for (type, bytes) in item.sorted(by: { $0.key < $1.key }) {
@@ -75,10 +75,28 @@ struct ClipPayload: Codable, Sendable {
 actor ClipboardStore {
     private let url: URL
     private var connection: OpaquePointer?
-    init(url: URL) { self.url = url }
+    private let loadKey: @Sendable (Bool) throws -> SymmetricKey
+    private var crypto: ClipboardCrypto?
+    private var locked = false
+
+    init(url: URL, loadKey: @escaping @Sendable (Bool) throws -> SymmetricKey) {
+        self.url = url
+        self.loadKey = loadKey
+    }
+
+    func setLocked(_ value: Bool) {
+        locked = value
+        if value {
+            if let connection { sqlite3_close(connection) }
+            connection = nil
+            crypto = nil
+        }
+    }
+
     deinit { if let connection { sqlite3_close(connection) } }
 
     private func database() throws -> OpaquePointer {
+        guard !locked else { throw CancellationError() }
         if let connection { return connection }
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
@@ -89,53 +107,62 @@ actor ClipboardStore {
         }
         defer { free(parent) }
         let path = String(cString: parent) + "/" + url.lastPathComponent
-        let status = sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW, nil)
+        let create: Bool
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: path)
+            create = false
+        } catch CocoaError.fileReadNoSuchFile { create = true }
+        let key = try ClipboardCrypto(master: loadKey(create))
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW | (create ? SQLITE_OPEN_CREATE : 0)
+        let status = sqlite3_open_v2(path, &db, flags, nil)
         guard status == SQLITE_OK, let db else {
             let reason = String(cString: sqlite3_errmsg(db))
             sqlite3_close(db)
             throw NSError(domain: "SQLite", code: Int(status), userInfo: [NSLocalizedDescriptionKey: reason])
         }
         let setup = """
-            PRAGMA secure_delete=ON;
-            CREATE TABLE IF NOT EXISTS clips(
-                id TEXT PRIMARY KEY, kind INTEGER, app TEXT, bundle TEXT, content TEXT, stamp REAL,
+            BEGIN IMMEDIATE;
+            CREATE TABLE vault(keyCheck TEXT NOT NULL);
+            CREATE TABLE clips(
+                id TEXT PRIMARY KEY, kind INTEGER, display BLOB, search BLOB, stamp REAL,
                 favorite INTEGER DEFAULT 0, bytes INTEGER, payload BLOB
             );
-            CREATE INDEX IF NOT EXISTS oversized ON clips(bytes) WHERE favorite=0;
-            CREATE INDEX IF NOT EXISTS recent ON clips(stamp DESC);
-            CREATE INDEX IF NOT EXISTS pinned ON clips(favorite DESC,stamp);
-            CREATE TABLE IF NOT EXISTS usage(id INTEGER PRIMARY KEY, total INTEGER, pinned INTEGER, items INTEGER);
-            INSERT OR IGNORE INTO usage VALUES(1,0,0,0);
-            CREATE TRIGGER IF NOT EXISTS added AFTER INSERT ON clips BEGIN
+            CREATE INDEX oversized ON clips(bytes) WHERE favorite=0;
+            CREATE INDEX recent ON clips(stamp DESC);
+            CREATE INDEX pinned ON clips(favorite DESC,stamp);
+            CREATE TABLE usage(id INTEGER PRIMARY KEY, total INTEGER, pinned INTEGER, items INTEGER);
+            INSERT INTO usage VALUES(1,0,0,0);
+            CREATE TRIGGER added AFTER INSERT ON clips BEGIN
                 UPDATE usage SET items=items+1,total=total+new.bytes,pinned=pinned+(new.favorite>0)*new.bytes;
             END;
-            CREATE TRIGGER IF NOT EXISTS removed AFTER DELETE ON clips BEGIN
+            CREATE TRIGGER removed AFTER DELETE ON clips BEGIN
                 UPDATE usage SET items=items-1,total=total-old.bytes,pinned=pinned-(old.favorite>0)*old.bytes;
             END;
-            CREATE TRIGGER IF NOT EXISTS starred AFTER UPDATE OF favorite ON clips BEGIN
+            CREATE TRIGGER starred AFTER UPDATE OF favorite ON clips BEGIN
                 UPDATE usage SET pinned=pinned+((new.favorite>0)-(old.favorite>0))*new.bytes;
             END;
             """
-        // Use the same Unicode comparison as the highlighted snippet.
-        var result = sqlite3_create_function_v2(db, "clip_contains", 2, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nil, {
-            context, count, args in
-            func string(_ value: OpaquePointer?) -> String? {
-                guard let ptr = sqlite3_value_text(value) else { return nil }
-                return String(bytes: UnsafeBufferPointer(start: ptr, count: Int(sqlite3_value_bytes(value))), encoding: .utf8)
-            }
-            guard count == 2, let args, let text = string(args[0]), let query = string(args[1]) else {
-                sqlite3_result_error_code(context, SQLITE_CORRUPT)
-                return
-            }
-            sqlite3_result_int(context, text.range(of: query, options: .caseInsensitive) == nil ? 0 : 1)
-        }, nil, nil, nil)
-        if result == SQLITE_OK { result = sqlite3_exec(db, setup, nil, nil, nil) }
-        guard result == SQLITE_OK else {
-            let reason = String(cString: sqlite3_errmsg(db))
-            sqlite3_close(db)
-            throw NSError(domain: "SQLite", code: Int(result), userInfo: [NSLocalizedDescriptionKey: reason])
-        }
         connection = db
+        do {
+            if create {
+                let result = sqlite3_exec(db, setup, nil, nil, nil)
+                guard result == SQLITE_OK else {
+                    throw NSError(domain: "SQLite", code: Int(result), userInfo: [NSLocalizedDescriptionKey: String(cString: sqlite3_errmsg(db))])
+                }
+                try sql("INSERT INTO vault VALUES(?)", [key.keyCheck])
+                try sql("COMMIT")
+            } else {
+                var matches = false
+                try sql("SELECT 1 FROM vault WHERE keyCheck=?", [key.keyCheck]) { _ in matches = true }
+                guard matches else { throw ClipboardKeyError(status: errSecDecode) }
+            }
+            try sql("PRAGMA secure_delete=ON")
+            crypto = key
+        } catch {
+            connection = nil
+            sqlite3_close(db)
+            throw error
+        }
         return db
     }
 
@@ -188,7 +215,9 @@ actor ClipboardStore {
     }
 
     func capture(_ payload: ClipPayload, app: String, bundle: String, time: Date, options: ClipboardOptions) throws {
-        try insert(payload.record(app: app, bundle: bundle, time: time), payload, options: options)
+        _ = try database()
+        let id = payload.digest(using: crypto!.deduplication)
+        try insert(payload.record(id: id, app: app, bundle: bundle, time: time), payload, options: options)
     }
 
     func insert(_ record: ClipRecord, _ payload: ClipPayload, options: ClipboardOptions) throws {
@@ -207,18 +236,25 @@ actor ClipboardStore {
             if record.favorite > 0 {
                 try sql("UPDATE clips SET favorite=favorite+1 WHERE favorite>=?", [record.favorite])
             }
-            try sql(
-                """
-                INSERT INTO clips(id,kind,app,bundle,content,stamp,bytes,payload,favorite) VALUES(?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(id) DO UPDATE SET stamp=excluded.stamp,app=excluded.app,bundle=excluded.bundle,
-                    favorite=CASE WHEN excluded.favorite>0 THEN excluded.favorite ELSE clips.favorite END
-                """,
-                [
-                    record.id, record.kind.rawValue, record.app, record.bundle, record.text,
-                    record.time.timeIntervalSince1970, bytes.count, bytes, record.favorite,
-                ])
+            try save(record, bytes: bytes)
             try prune(options)
         }
+    }
+
+    private func save(_ record: ClipRecord, bytes: Data) throws {
+        let key = crypto!
+        let id = record.id
+        let display = try PropertyListEncoder().encode([record.app, record.bundle, record.text])
+        let search = [record.text, record.app, record.bundle].map { $0.clipboardFolded }.joined(separator: "\u{0}")
+        try sql(
+            """
+            INSERT INTO clips(id,kind,display,search,stamp,bytes,payload,favorite) VALUES(?,?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET stamp=excluded.stamp,display=excluded.display,search=excluded.search,
+                favorite=CASE WHEN excluded.favorite>0 THEN excluded.favorite ELSE clips.favorite END
+            """,
+            [id, record.kind.rawValue, try key.seal(display, id: id, field: "display"),
+             try key.seal(Data(search.utf8), id: id, field: "search"), record.time.timeIntervalSince1970,
+             bytes.count, try key.seal(bytes, id: id, field: "payload"), record.favorite])
     }
 
     func prune(_ options: ClipboardOptions) throws {
@@ -250,47 +286,109 @@ actor ClipboardStore {
         return result
     }
 
-    func list(query: String, favorites: Bool, kind: ClipKind?, offset: Int, limit: Int, fromEnd: Bool = false) throws -> [ClipRecord] {
-        var whereSQL = favorites ? "favorite>0" : "1"
-        var values: [Any] = []
+    private func open(_ stmt: OpaquePointer, _ column: Int32, id: String, field: String) throws -> Data {
+        guard let ptr = sqlite3_column_blob(stmt, column) else { throw CocoaError(.fileReadCorruptFile) }
+        let bytes = Data(bytes: ptr, count: Int(sqlite3_column_bytes(stmt, column)))
+        return try crypto!.open(bytes, id: id, field: field)
+    }
+
+    private func identifier(_ stmt: OpaquePointer) throws -> String {
+        guard let ptr = sqlite3_column_text(stmt, 0),
+              let id = String(bytes: UnsafeBufferPointer(start: ptr, count: Int(sqlite3_column_bytes(stmt, 0))), encoding: .utf8)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        return id
+    }
+
+    private func filter(_ favorites: Bool, _ kind: ClipKind?) -> String {
+        var clause = favorites ? "favorite>0" : "1"
         if let kind {
-            whereSQL += kind == .text ? " AND kind IN (?,?)" : " AND kind=?"
-            values.append(kind.rawValue)
-            if kind == .text { values.append(ClipKind.color.rawValue) }
+            clause += kind == .text ? " AND kind IN (\(kind.rawValue),\(ClipKind.color.rawValue))" : " AND kind=\(kind.rawValue)"
         }
-        if !query.isEmpty {
-            whereSQL += " AND (clip_contains(content,?) OR clip_contains(app,?))"
-            values += [query, query]
-        }
+        return clause
+    }
+
+    // Close each statement before yielding so capture and lock events can run between batches.
+    func search(_ query: String, favorites: Bool, kind: ClipKind?,
+                receive: @MainActor @Sendable ([String], Bool) -> Void) async throws {
+        let needle = Data(query.clipboardFolded.utf8)
+        let column = favorites ? "favorite" : "stamp"
+        let clause = filter(favorites, kind)
+        var cursor: [Any] = []
+        repeat {
+            try Task.checkCancellation()
+            let after = cursor.isEmpty ? "" : " AND (\(column),rowid)<(?,?)"
+            var matches: [String] = []
+            var count = 0
+            var damaged = false
+            try sql("SELECT id,search,\(column),rowid FROM clips WHERE \(clause)\(after) ORDER BY \(column) DESC,rowid DESC LIMIT 200", cursor) { stmt in
+                try Task.checkCancellation()
+                count += 1
+                if count == 200 {
+                    let order: Any = favorites ? sqlite3_column_int64(stmt, 2) as Any : sqlite3_column_double(stmt, 2) as Any
+                    cursor = [order, sqlite3_column_int64(stmt, 3)]
+                }
+                do {
+                    let id = try identifier(stmt)
+                    let text = try open(stmt, 1, id: id, field: "search")
+                    if text.range(of: needle) != nil { matches.append(id) }
+                } catch { damaged = true }
+            }
+            if !matches.isEmpty || damaged { await receive(matches, damaged) }
+            if count < 200 { return }
+            await Task.yield()
+        } while true
+    }
+
+    func list(matches: [String]?, favorites: Bool, kind: ClipKind?, offset: Int, limit: Int, fromEnd: Bool = false) throws
+        -> (rows: [ClipRecord], damaged: Bool)
+    {
         let column = favorites ? "favorite" : "stamp"
         let direction = fromEnd ? "ASC" : "DESC"
         var rows: [ClipRecord] = []
-        try sql(
-            "SELECT id,kind,app,bundle,content,stamp,favorite FROM clips WHERE \(whereSQL) ORDER BY \(column) \(direction),rowid \(direction) LIMIT ? OFFSET ?",
-            values + [limit, offset]
-        ) { stmt in
-            func string(_ index: Int32) throws -> String {
-                guard let ptr = sqlite3_column_text(stmt, index),
-                    let s = String(
-                        bytes: UnsafeBufferPointer(start: ptr, count: Int(sqlite3_column_bytes(stmt, index))), encoding: .utf8)
-                else { throw CocoaError(.fileReadCorruptFile) }
-                return s
+        var damaged = false
+        var consumed = 0
+        repeat {
+            let previous = consumed
+            let start = offset + previous
+            let size = limit - rows.count
+            var clause: String
+            var values: [Any] = []
+            if let matches {
+                guard start < matches.count else { break }
+                let ids = fromEnd ? Array(matches.reversed().dropFirst(start).prefix(size)) : Array(matches.dropFirst(start).prefix(size))
+                clause = "id IN (" + Array(repeating: "?", count: ids.count).joined(separator: ",") + ")"
+                values = ids
+                consumed += ids.count
+            } else {
+                clause = filter(favorites, kind)
             }
-            guard let kind = ClipKind(rawValue: Int(sqlite3_column_int(stmt, 1))) else { throw CocoaError(.fileReadCorruptFile) }
-            rows.append(
-                try ClipRecord(
-                    id: string(0), kind: kind, app: string(2), bundle: string(3), text: string(4),
-                    time: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 5)),
-                    favorite: sqlite3_column_int64(stmt, 6)))
-        }
-        return rows
+            try sql(
+                "SELECT id,kind,display,stamp,favorite FROM clips WHERE \(clause) ORDER BY \(column) \(direction),rowid \(direction) LIMIT ? OFFSET ?",
+                values + [size, matches == nil ? start : 0]
+            ) { stmt in
+                try Task.checkCancellation()
+                if matches == nil { consumed += 1 }
+                do {
+                    let id = try identifier(stmt)
+                    let decoded = try open(stmt, 2, id: id, field: "display")
+                    let fields = try PropertyListDecoder().decode([String].self, from: decoded)
+                    guard fields.count == 3, let kind = ClipKind(rawValue: Int(sqlite3_column_int(stmt, 1))) else {
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                    rows.append(ClipRecord(id: id, kind: kind, app: fields[0], bundle: fields[1], text: fields[2],
+                        time: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 3)), favorite: sqlite3_column_int64(stmt, 4)))
+                } catch { damaged = true }
+            }
+            // A damaged display can leave a gap. Read only enough extra candidates to fill it.
+            if consumed - previous < size { break }
+        } while rows.count < limit
+        return (rows, damaged)
     }
 
     func payload(_ id: String) throws -> ClipPayload {
         var result: ClipPayload?
         try sql("SELECT payload FROM clips WHERE id=?", [id]) { stmt in
-            guard let pointer = sqlite3_column_blob(stmt, 0) else { throw CocoaError(.fileReadCorruptFile) }
-            let data = Data(bytes: pointer, count: Int(sqlite3_column_bytes(stmt, 0)))
+            let data = try open(stmt, 0, id: id, field: "payload")
             result = try PropertyListDecoder().decode(ClipPayload.self, from: data)
         }
         guard let result else { throw CocoaError(.fileReadNoSuchFile) }

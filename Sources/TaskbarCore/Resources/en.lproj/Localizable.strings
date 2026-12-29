@@ -1142,7 +1142,7 @@
 "Files" = "Files";
 "Forever" = "Forever";
 "History" = "History";
-"History is stored on this Mac." = "History is stored on this Mac.";
+"Clipboard history is encrypted and stored on this Mac." = "Clipboard history is encrypted and stored on this Mac.";
 "Image" = "Image";
 "Images" = "Images";
 "Just now" = "Just now";
@@ -1175,3 +1175,5 @@
 "Open Clipboard" = "Open Clipboard";
 "Toggle Clipboard" = "Toggle Clipboard";
 "This item exceeds the clipboard history limit and was not saved." = "This item exceeds the clipboard history limit and was not saved.";
+"Clipboard history is unavailable. Could not access its encryption key." = "Clipboard history is unavailable. Could not access its encryption key.";
+"Some clipboard items could not be read." = "Some clipboard items could not be read.";

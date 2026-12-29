@@ -6,7 +6,7 @@ final class TaskButton: NSView, NSDraggingSource {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var isEnabled = true { didSet { if !isEnabled { cancelPointerPress() }; controlSurface?.update(button:self) } }
     private(set) var isHighlighted = false
-    static let reorderType = NSPasteboard.PasteboardType("app.mactaskbar.window-order")
+    static let reorderType = NSPasteboard.PasteboardType("app.propermultitask.window-order")
     var reorderItem: LayoutItem? {
         didSet { if oldValue != reorderItem { cancelPointerPress() } }
     }
