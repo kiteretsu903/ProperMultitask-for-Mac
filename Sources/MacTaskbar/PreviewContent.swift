@@ -482,10 +482,10 @@ private struct TrafficLightGlyph: View {
                 .padding(.horizontal,8)
                 .foregroundStyle(card.quitHovered ? Color.white : Color.primary.opacity(0.78))
                 .frame(width:size.width,height:size.height)
-                .background(card.quitHovered ? Color(nsColor:.systemRed) : Color.white.opacity(0.07),in:Capsule())
+                .background(card.quitHovered ? Color(red:166/255,green:55/255,blue:58/255) : Color.white.opacity(0.07),in:Capsule())
                 .contentShape(PreviewCardGeometry.innerShape)
                 .allowedDynamicRange(.standard)
-                .animation(reduceMotion || !card.quitHovered ? nil : .easeOut(duration:0.08),value:card.quitHovered)
+                .animation(reduceMotion ? nil : .easeOut(duration:card.quitHovered ? 0.12 : 0.10),value:card.quitHovered)
         }
         .buttonStyle(PreviewActionStyle())
         .focused($keyboardFocused).accessibilityFocused($accessibilityFocused)
