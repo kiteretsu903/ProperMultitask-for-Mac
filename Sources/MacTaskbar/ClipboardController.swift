@@ -288,6 +288,7 @@ import TaskbarCore
         p.title = L10n.tr("Clipboard")
         p.isOpaque = false
         p.backgroundColor = .clear
+        p.hasShadow = false
         p.level = .popUpMenu
         p.isReleasedWhenClosed = false
         p.hidesOnDeactivate = false
@@ -323,7 +324,10 @@ import TaskbarCore
         let y = min(anchor.maxY + HoverPopoverMotion.anchorGap, bounds.maxY - height)
         p.appearance = host.settings.style.appearance
         p.prefersActiveGlass = host.settings.style.usesLiquidGlass
-        p.setFrame(NSRect(x: x.rounded(), y: y, width: width, height: height), display: true)
+        let plate = NSRect(x: x.rounded(), y: y, width: width, height: height)
+        let inset = PreviewChrome.shadowInset
+        p.setFrame(plate.insetBy(dx: -inset, dy: -inset), display: true)
+        p.ignoresMouseEvents = !plate.contains(NSEvent.mouseLocation)
     }
     func lock() {
         guard !locked else { return }
@@ -358,11 +362,14 @@ import TaskbarCore
     }
     func pointer(_ point: CGPoint, event: NSEvent.EventType?) {
         guard let panel else { return }
-        let inside = panel.frame.contains(point)
+        let inset = PreviewChrome.shadowInset
+        let plate = panel.frame.insetBy(dx: inset, dy: inset)
+        let inside = plate.contains(point)
+        if NSEvent.pressedMouseButtons == 0 { panel.ignoresMouseEvents = !inside }
         let click = event == .leftMouseDown || event == .rightMouseDown
         if inside && click { lock() }
         if anchor.contains(point) || inside
-            || (!click && HoverPopoverMotion.hoverBridgeRect(plateFrame: panel.frame, anchorRect: anchor).contains(point))
+            || (!click && HoverPopoverMotion.hoverBridgeRect(plateFrame: plate, anchorRect: anchor).contains(point))
         {
             dismissWork?.cancel()
             dismissWork = nil

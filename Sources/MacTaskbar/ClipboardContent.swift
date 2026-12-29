@@ -81,10 +81,13 @@ import UniformTypeIdentifiers
                 }
             }
         }
-        .padding(12)
-        .background(
-            PreviewPlate(style: model.host.settings.style, shape: RoundedRectangle(cornerRadius: 24), brightenedLightSurface: false)
-        )
+        .padding(StickyStripLayout.chromeInset)
+        .background {
+            let style = model.host.settings.style
+            let radius = StickyStripLayout.cardCornerRadius + StickyStripLayout.chromeInset
+            PreviewPlate(style: style, shape: RoundedRectangle(cornerRadius: radius), brightenedLightSurface: false)
+                .shadow(color: .black.opacity(style.dark ? 0.24 : 0.16), radius: 12, y: 3)
+        }
         .overlay(alignment: .top) {
             Capsule().fill(.secondary).frame(width: 36, height: 3).padding(4).contentShape(Rectangle())
                 .onTapGesture(count: 2) { model.options.height = nil }
@@ -96,6 +99,7 @@ import UniformTypeIdentifiers
                         model.options.height = StickyStripLayout.clampedCardHeight(NSEvent.mouseLocation.y - initialHeight!)
                     }.onEnded { _ in initialHeight = nil })
         }
+        .padding(PreviewChrome.shadowInset)
     }
 
     private var toolbar: some View {
@@ -150,7 +154,7 @@ import UniformTypeIdentifiers
                 }
                 .padding(3)
             }
-            .scrollIndicators(.hidden).scrollClipDisabled()
+            .scrollIndicators(.hidden)
             .defaultScrollAnchor(model.fromEnd ? .trailing : .leading)
             .onChange(of: model.pageAnchor) { _, first in
                 // Keep the leading card in place when a page is prepended or discarded.
