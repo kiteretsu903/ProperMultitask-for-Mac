@@ -20,7 +20,8 @@ final class PreviewWindowList {
 
 struct PreviewCardGeometry: Equatable {
     static let capsuleHeight: CGFloat = 28
-    static let capsuleRadius: CGFloat = capsuleHeight / 2
+    static let innerShape = SwitcherShape(contour:SwitcherLayout.previewContour)
+    static let plateShape = SwitcherShape(contour:SwitcherLayout.previewContour.inset(by:-PreviewLayout.imageInset))
     static let capsuleInset: CGFloat = 12
     static let dotSize: CGFloat = 14
     static let dotPitch: CGFloat = 21
@@ -51,16 +52,6 @@ struct PreviewCardGeometry: Equatable {
     func leftActions(showsNewWindow: Bool) -> CGRect {
         let width: CGFloat = showsNewWindow ? 70 : 49
         return CGRect(x:image.minX+Self.capsuleInset,y:image.maxY-Self.capsuleInset-Self.capsuleHeight,width:width,height:Self.capsuleHeight)
-    }
-
-    static func capsuleContains(_ point: CGPoint, in rect: CGRect) -> Bool {
-        guard rect.contains(point), !rect.isEmpty else { return false }
-        let radius = min(rect.width, rect.height) / 2
-        let clampedX = min(max(point.x, rect.minX + radius), rect.maxX - radius)
-        let clampedY = min(max(point.y, rect.minY + radius), rect.maxY - radius)
-        let dx = point.x - clampedX
-        let dy = point.y - clampedY
-        return dx * dx + dy * dy <= radius * radius
     }
 }
 
@@ -127,7 +118,7 @@ struct PreviewCardGeometry: Equatable {
               let capsule = leftActionsScreenRect,
               let viewport = container?.viewportScreenRect,
               viewport.contains(screenPoint) else { return false }
-        return PreviewCardGeometry.capsuleContains(screenPoint, in: capsule)
+        return capsule.contains(screenPoint) && PreviewCardGeometry.innerShape.path(in:capsule).cgPath.contains(screenPoint)
     }
     func screenFrameContains(screenPoint: CGPoint) -> Bool {
         guard active, let frame = screenFrame, let viewport = container?.viewportScreenRect else { return false }
@@ -317,15 +308,14 @@ struct PreviewCardGeometry: Equatable {
     }
 }
 
-@MainActor struct PreviewPlate: View {
+@MainActor struct PreviewPlate<S: InsettableShape>: View {
     let style: TaskbarStyle
-    let radius: CGFloat
+    let shape: S
     var interactive = false
     var brightenedLightSurface = true
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var opaque
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius:radius,style:.continuous)
         Group {
             if style.usesLiquidGlass, #available(macOS 26,*) {
                 Color.clear.glassEffect(interactive ? .regular.interactive() : .regular,in:shape)
@@ -476,14 +466,14 @@ private struct TrafficLightGlyph: View {
                 .frame(width:card.geometry.quitAction.width,height:card.geometry.quitAction.height)
             Group {
                 if card.style.usesLiquidGlass, #available(macOS 26,*) {
-                    label.glassEffect(.regular.interactive().tint(Color(nsColor:card.style.tintColor)),in:Capsule())
+                    label.glassEffect(.regular.interactive().tint(Color(nsColor:card.style.tintColor)),in:PreviewCardGeometry.innerShape)
                         .environment(\.appearsActive,true)
                 } else {
-                    label.background(PreviewPlate(style:card.style,radius:PreviewCardGeometry.capsuleRadius,interactive:true))
+                    label.background(PreviewPlate(style:card.style,shape:PreviewCardGeometry.innerShape,interactive:true))
                 }
             }
-                .overlay(Capsule().fill(Color(nsColor:.systemRed).opacity(hovered ? (card.style.dark ? 0.18 : 0.12) : 0)))
-                .contentShape(Capsule())
+                .overlay(PreviewCardGeometry.innerShape.fill(Color(nsColor:.systemRed).opacity(hovered ? (card.style.dark ? 0.18 : 0.12) : 0)))
+                .contentShape(PreviewCardGeometry.innerShape)
                 .allowedDynamicRange(.standard)
                 .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:hovered)
         }
@@ -504,9 +494,6 @@ private struct TrafficLightGlyph: View {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = PreviewLayout.imageCornerRadius
-        layer?.cornerCurve = .continuous
-        layer?.masksToBounds = true
         imageLayer.contentsGravity = .resizeAspect
         imageLayer.minificationFilter = .trilinear
         imageLayer.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
@@ -567,7 +554,7 @@ private struct TrafficLightGlyph: View {
     var body: some View {
         let geometry = card.geometry
         ZStack(alignment:.bottomLeading) {
-            RoundedRectangle(cornerRadius:PreviewLayout.imageCornerRadius,style:.continuous).fill(Color.black.opacity(0.06))
+            Color.black.opacity(0.06)
             if let image = card.thumbnail {
                 PreviewThumbnailImageView(image:image)
                     .allowsHitTesting(false)
@@ -586,7 +573,7 @@ private struct TrafficLightGlyph: View {
                     .padding(12)
             }
         }.frame(width:geometry.image.width,height:geometry.image.height)
-            .clipShape(RoundedRectangle(cornerRadius:PreviewLayout.imageCornerRadius,style:.continuous))
+            .clipShape(PreviewCardGeometry.innerShape)
             .allowedDynamicRange(.standard)
     }
 }
@@ -661,16 +648,14 @@ private struct TrafficLightGlyph: View {
                 .lineLimit(1).truncationMode(.middle).padding(.horizontal,12)
                 .frame(width:geometry.title.width,height:geometry.title.height)
                 .allowedDynamicRange(.standard)
-                .background {
-                    if card.style.usesLiquidGlass { PreviewPlate(style:card.style,radius:PreviewLayout.imageCornerRadius) }
-                }
                 .contentShape(Rectangle()).help(card.displayName)
                 .position(position(geometry.title))
             if card.actionsPresented {
                 HStack(spacing:0) {
                     ForEach(visibleTrafficLights,id:\.self) { TrafficLightActionControl(card:card,kind:$0) }
                 }.padding(.horizontal,3.5).frame(width:leftRect.width,height:leftRect.height)
-                    .background(PreviewPlate(style:card.style,radius:PreviewCardGeometry.capsuleRadius,interactive:true))
+                    .background(PreviewPlate(style:card.style,shape:PreviewCardGeometry.innerShape,interactive:true))
+                    .contentShape(PreviewCardGeometry.innerShape)
                     .transition(reduceMotion ? .identity : .opacity)
                     .position(position(leftRect))
                 QuitActionControl(card:card)
@@ -716,7 +701,13 @@ private struct TrafficLightGlyph: View {
 @MainActor private struct PreviewPlateScene: View {
     @ObservedObject var state: PreviewSceneState
     var body: some View {
-        PreviewPlate(style:state.style,radius:state.cards.first?.list == nil ? CGFloat(PreviewLayout.plateCornerRadius) : 22)
+        Group {
+            if state.cards.first?.list == nil {
+                PreviewPlate(style:state.style,shape:PreviewCardGeometry.plateShape)
+            } else {
+                PreviewPlate(style:state.style,shape:RoundedRectangle(cornerRadius:22))
+            }
+        }
             .shadow(color:.black.opacity(state.style.dark ? 0.22 : 0.16),radius:12,y:3)
             .padding(PreviewChrome.shadowInset)
             .frame(maxWidth:.infinity,maxHeight:.infinity)

@@ -104,7 +104,7 @@ struct SwitcherSizeSample: View {
             }
             .padding(.horizontal, contour.padding).frame(height: contour.span)
             FinderSample(height: height).content
-                .clipShape(SwitcherShape(contour: contour.inset(by: inset)))
+                .clipShape(PreviewCardGeometry.innerShape)
                 .shadow(color: .black.opacity(style.usesLiquidGlass ? (style.dark ? 0.2 : 0.13) : 0), radius: 3, y: 1)
                 .padding([.horizontal, .bottom], inset)
         }
@@ -115,11 +115,10 @@ struct SwitcherSizeSample: View {
         }
         .padding(SwitcherLayout.selectionInset)
         .background {
-            let opacity = style.usesLiquidGlass ? (style.dark ? 0.23 : 0.70) : (style.dark ? 0.28 : 0.76)
-            SwitcherHighlight(contour: SwitcherLayout.selectionContour, style: style, fill: .white.opacity(opacity))
+            SwitcherHighlight(contour: SwitcherLayout.selectionContour, style: style)
         }
         .padding(SwitcherLayout.margin)
-        .background(PreviewPlate(style: style, radius: radius + SwitcherLayout.margin))
+        .background(PreviewPlate(style: style, shape: RoundedRectangle(cornerRadius: radius + SwitcherLayout.margin)))
         .shadow(color: .black.opacity(0.16), radius: 12, y: 3)
         .environment(\.colorScheme, style.dark ? .dark : .light)
         .padding(.vertical, 14).frame(maxWidth: .infinity)
@@ -140,14 +139,11 @@ struct HoverSample: View {
             VStack(spacing: PreviewLayout.cardInset) {
                 Text(L10n.tr("Documents")).font(.system(size: 12, weight: .medium))
                     .frame(maxWidth: .infinity).frame(height: 32)
-                    .background {
-                        if style.usesLiquidGlass { PreviewPlate(style: style, radius: PreviewLayout.imageCornerRadius) }
-                    }
                 FinderSample(height: height).content
-                    .clipShape(RoundedRectangle(cornerRadius: PreviewLayout.imageCornerRadius))
+                    .clipShape(PreviewCardGeometry.innerShape)
             }
             .fixedSize().padding(PreviewLayout.imageInset)
-            .background(PreviewPlate(style: style, radius: PreviewLayout.plateCornerRadius))
+            .background(PreviewPlate(style: style, shape: PreviewCardGeometry.plateShape))
             .shadow(color: .black.opacity(0.14), radius: 7, y: 2)
             .environment(\.colorScheme, style.dark ? .dark : .light)
             .opacity(visible ? 1 : 0)
@@ -729,7 +725,7 @@ struct StickySample: View {
     private static let note = StickyNote()
     var body: some View {
         let palette = StickyColorPalette.palette(for: .yellow, dark: dark)
-        let shape = RoundedRectangle(cornerRadius: 12)
+        let shape = RoundedRectangle(cornerRadius: StickyStripLayout.cardCornerRadius)
         VStack(spacing: StickyStripLayout.titleSpacing) {
             StickyNoteHeaderBar(note: Self.note, derivedTitle: L10n.tr("Weekend trip"), todoProgress: nil,
                                 dark: dark, defaultFontSize: size.fontSize, hovered: false, isFloatingWindow: false,

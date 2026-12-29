@@ -1036,7 +1036,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
             let visible = isHovered || contentContainer.superview === self
             let fill = reduceTransparency ? NSColor.textBackgroundColor : NSColor.labelColor.withAlphaComponent(0.075)
             pillLayer.isHidden = false
-            pillLayer.cornerRadius = 7
+            pillLayer.cornerRadius = Self.collapsedSize / 2
             pillLayer.borderWidth = visible ? (increasedContrast ? 1 : reduceTransparency ? 0.5 : 0) : 0
             effectiveAppearance.performAsCurrentDrawingAppearance {
                 pillLayer.backgroundColor = visible ? fill.cgColor : nil
@@ -1318,7 +1318,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
 
     var body: some View {
         let inset = PreviewChrome.shadowInset
-        PreviewPlate(style: model.style, radius: StickyStripLayout.cardCornerRadius + StickyStripLayout.chromeInset, brightenedLightSurface: false)
+        PreviewPlate(style: model.style, shape: RoundedRectangle(cornerRadius: StickyStripLayout.cardCornerRadius + StickyStripLayout.chromeInset), brightenedLightSurface: false)
             .shadow(color: .black.opacity(model.style.dark ? 0.24 : 0.16), radius: 12, y: 3)
             .padding(inset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1730,7 +1730,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         .padding(.vertical, 6)
         .background {
             if model.style.usesLiquidGlass {
-                PreviewPlate(style: model.style, radius: 16, brightenedLightSurface: false)
+                PreviewPlate(style: model.style, shape: shape, brightenedLightSurface: false)
             } else {
                 shape.fill(Color(nsColor: .controlBackgroundColor))
             }

@@ -19,10 +19,10 @@ struct SwitcherShape: InsettableShape {
 struct SwitcherHighlight: View {
     let contour: ConcentricCapsule
     let style: TaskbarStyle
-    let fill: Color
 
     var body: some View {
         let shape = SwitcherShape(contour:contour)
+        let fill = style.dark ? Color.white.opacity(style.usesLiquidGlass ? 0.23 : 0.28) : Color.black.opacity(0.18)
         if style.usesLiquidGlass, #available(macOS 26, *) {
             let glass = style.dark ? Glass.regular : .clear
             shape.fill(fill)
@@ -202,7 +202,7 @@ private final class SwitcherThumbnail: NSView {
         panel.contentView = content
         let radius = SwitcherLayout.selectionContour.effectiveRadius+SwitcherLayout.margin
         let style = self.style
-        let glass = NSHostingView(rootView:PreviewPlate(style:style,radius:radius)
+        let glass = NSHostingView(rootView:PreviewPlate(style:style,shape:RoundedRectangle(cornerRadius:radius))
             .overlay {
                 if !style.usesLiquidGlass {
                     RoundedRectangle(cornerRadius:radius,style:.continuous)
@@ -296,7 +296,7 @@ private final class SwitcherThumbnail: NSView {
                                      height:surface.bounds.height-contour.span-inset)
                     if style.usesLiquidGlass {
                         let layer = surface.layer!
-                        layer.shadowPath = contour.inset(by:inset).path(in:box)
+                        layer.shadowPath = SwitcherLayout.previewContour.path(in:box)
                         layer.shadowOpacity = dark ? 0.20 : 0.13
                         layer.shadowRadius = 3
                         layer.shadowOffset = CGSize(width:0,height:-1)
@@ -311,7 +311,7 @@ private final class SwitcherThumbnail: NSView {
                     let thumbnail = SwitcherThumbnail(frame:box,size:item.size,style:style,
                                                       cached:item.canPreview ? snapshots.cachedThumbnail(id) : nil,statuses:item.statuses)
                     let mask = CAShapeLayer()
-                    mask.path = contour.inset(by:inset).path(in:thumbnail.bounds)
+                    mask.path = SwitcherLayout.previewContour.path(in:thumbnail.bounds)
                     thumbnail.layer!.mask = mask
                     thumbnail.setAccessibilityLabel(item.title)
                     surface.addSubview(thumbnail)
@@ -452,8 +452,7 @@ private final class SwitcherThumbnail: NSView {
         let contour: ConcentricCapsule
         if case .application = items[index].id { contour = SwitcherLayout.capsuleContour }
         else { contour = SwitcherLayout.selectionContour }
-        let fill = dark ? Color.white.opacity(style.usesLiquidGlass ? 0.23 : 0.28) : Color.black.opacity(0.18)
-        let host = NSHostingView(rootView:SwitcherHighlight(contour:contour,style:style,fill:fill))
+        let host = NSHostingView(rootView:SwitcherHighlight(contour:contour,style:style))
         host.sizingOptions = []
         host.frame = highlight.bounds
         host.autoresizingMask = [.width,.height]

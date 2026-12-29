@@ -26,7 +26,6 @@ struct RunningAppsLayout: Equatable {
     static let gridHorizontalSpacing: CGFloat = 4
     static let sectionSpacing: CGFloat = 10
     static let actionPillHeight: CGFloat = 22
-    static let actionPillRadius: CGFloat = actionPillHeight / 2
     static let emptyStateHeight: CGFloat = 56
     static let minPlateHeight: CGFloat = 110
     static let maxPlateHeightFraction: CGFloat = 0.72
@@ -404,7 +403,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                             if style.usesLiquidGlass {
                                 PreviewPlate(
                                     style: style,
-                                    radius: RunningAppsLayout.actionPillRadius,
+                                    shape: pillShape,
                                     interactive: true
                                 )
                                 .overlay(
@@ -499,7 +498,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
         let inset = PreviewChrome.shadowInset
         PreviewPlate(
             style: model.style,
-            radius: RunningAppsLayout.plateCornerRadius,
+            shape: RoundedRectangle(cornerRadius: RunningAppsLayout.plateCornerRadius),
             brightenedLightSurface: false
         )
         .shadow(color: .black.opacity(model.style.dark ? 0.24 : 0.16), radius: 12, y: 3)
@@ -584,7 +583,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                     if model.style.usesLiquidGlass {
                         PreviewPlate(
                             style: model.style,
-                            radius: 10,
+                            shape: pillShape,
                             brightenedLightSurface: false
                         )
                     } else {
@@ -768,7 +767,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             if model.style.usesLiquidGlass {
                 PreviewPlate(
                     style: model.style,
-                    radius: RunningAppsLayout.cardCornerRadius,
+                    shape: cardShape,
                     brightenedLightSurface: false
                 )
             } else {
@@ -846,7 +845,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                     if model.style.usesLiquidGlass {
                         PreviewPlate(
                             style: model.style,
-                            radius: RunningAppsLayout.actionPillRadius,
+                            shape: pillShape,
                             interactive: true
                         )
                         .overlay(
