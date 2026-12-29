@@ -25,12 +25,10 @@ struct PreviewCardGeometry: Equatable {
     static let capsuleInset: CGFloat = 12
     static let dotSize: CGFloat = 14
     static let dotPitch: CGFloat = 21
-    static let quitWidth: CGFloat = 48
 
     let size: CGSize
     let image: CGRect
     let title: CGRect
-    let quitAction: CGRect
 
     var rowClose: CGRect { CGRect(x:size.width-34,y:4,width:28,height:28) }
 
@@ -39,15 +37,12 @@ struct PreviewCardGeometry: Equatable {
         guard let imageHeight else {
             image = CGRect(origin:.zero,size:size)
             title = .zero
-            quitAction = .zero
             return
         }
         let inset = CGFloat(PreviewLayout.cardInset)
         image = CGRect(x:inset,y:inset,width:size.width-2*inset,height:imageHeight)
         let padding = PreviewLayout.titlePadding
         title = CGRect(x:padding,y:image.maxY+padding,width:size.width-2*padding,height:PreviewLayout.titleIconSize)
-        let capsuleY = image.maxY-Self.capsuleInset-Self.capsuleHeight
-        quitAction = CGRect(x:image.maxX-Self.capsuleInset-Self.quitWidth,y:capsuleY,width:Self.quitWidth,height:Self.capsuleHeight)
     }
 
     func leftActions(showsNewWindow: Bool) -> CGRect {
@@ -102,8 +97,15 @@ struct PreviewCardGeometry: Equatable {
     var leftActionsScreenRect: CGRect? {
         list == nil ? screenRect(for: geometry.leftActions(showsNewWindow: newWindowAvailable)) : nil
     }
+    static let quitFont = NSFont.systemFont(ofSize:11.5,weight:.medium)
+    var quitAction: CGRect {
+        let title = geometry.title
+        let labelWidth = (actionLabel(.quitApp) as NSString).size(withAttributes:[.font:Self.quitFont]).width
+        let width = min(ceil(labelWidth)+18, floor(title.width*0.6))
+        return CGRect(x:title.maxX-width,y:title.midY-11,width:width,height:22)
+    }
     var quitActionScreenRect: CGRect? {
-        screenRect(for: geometry.quitAction)
+        screenRect(for: quitAction)
     }
     private func screenRect(for cardRect: CGRect) -> CGRect? {
         guard let image = imageScreenRect else { return nil }
@@ -148,7 +150,7 @@ struct PreviewCardGeometry: Equatable {
         guard actionsPresented else { return false }
         if list != nil { return geometry.rowClose.contains(imageLocal) }
         let cardPoint = CGPoint(x:imageLocal.x+geometry.image.minX,y:imageLocal.y+geometry.image.minY)
-        return geometry.leftActions(showsNewWindow: newWindowAvailable).contains(cardPoint) || geometry.quitAction.contains(cardPoint)
+        return geometry.leftActions(showsNewWindow: newWindowAvailable).contains(cardPoint)
     }
     func actionLabel(_ kind: PreviewAction) -> String {
         switch kind {
@@ -452,6 +454,7 @@ private struct TrafficLightGlyph: View {
 }
 
 @MainActor private struct QuitActionControl: View {
+    let size: CGSize
     @ObservedObject var card: PreviewCard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
@@ -460,11 +463,12 @@ private struct TrafficLightGlyph: View {
 
     var body: some View {
         Button { card.performAction(.quitApp) } label: {
-            let label = Text(L10n.tr("Quit"))
-                .font(.system(size:11.5,weight:.medium))
-                .lineLimit(1)
+            let label = Text(card.actionLabel(.quitApp))
+                .font(Font(PreviewCard.quitFont))
+                .lineLimit(1).truncationMode(.middle)
+                .padding(.horizontal,8)
                 .foregroundStyle(hovered ? Color(nsColor:.systemRed) : .primary)
-                .frame(width:card.geometry.quitAction.width,height:card.geometry.quitAction.height)
+                .frame(width:size.width,height:size.height)
             Group {
                 if card.style.usesLiquidGlass, #available(macOS 26,*) {
                     label.glassEffect(.regular.interactive().tint(Color(nsColor:card.style.tintColor)),in:PreviewCardGeometry.innerShape)
@@ -652,6 +656,9 @@ private struct TrafficLightGlyph: View {
     private func position(_ rect: CGRect) -> CGPoint { CGPoint(x:rect.midX,y:card.geometry.size.height-rect.midY) }
     var body: some View {
         let geometry = card.geometry
+        let quitRect = card.actionsPresented ? card.quitAction : nil
+        let titleWidth = geometry.title.width - (quitRect.map { $0.width + SwitcherLayout.labelGap } ?? 0)
+        let titleRect = CGRect(origin:geometry.title.origin,size:CGSize(width:titleWidth,height:geometry.title.height))
         let leftRect = geometry.leftActions(showsNewWindow:card.newWindowAvailable)
         let visibleTrafficLights: [PreviewAction] = card.newWindowAvailable ? PreviewAction.trafficLightActions : [.closeWindow,.minimizeWindow]
         ZStack(alignment:.topLeading) {
@@ -664,10 +671,10 @@ private struct TrafficLightGlyph: View {
                 .accessibilityAction { card.activate() }
                 .position(position(geometry.image))
             PreviewWindowTitle(icon:card.icon ?? TaskbarIconCache.fallbackApplicationIcon,title:card.displayName,style:card.style)
-                .frame(width:geometry.title.width,height:geometry.title.height,alignment:.leading)
+                .frame(width:titleRect.width,height:titleRect.height,alignment:.leading)
                 .contentShape(Rectangle()).help(card.displayName)
-                .position(position(geometry.title))
-            if card.actionsPresented {
+                .position(position(titleRect))
+            if let quitRect {
                 HStack(spacing:0) {
                     ForEach(visibleTrafficLights,id:\.self) { TrafficLightActionControl(card:card,kind:$0) }
                 }.padding(.horizontal,3.5).frame(width:leftRect.width,height:leftRect.height)
@@ -675,9 +682,9 @@ private struct TrafficLightGlyph: View {
                     .contentShape(PreviewCardGeometry.innerShape)
                     .transition(reduceMotion ? .identity : .opacity)
                     .position(position(leftRect))
-                QuitActionControl(card:card)
+                QuitActionControl(size:quitRect.size,card:card)
                     .transition(reduceMotion ? .identity : .opacity)
-                    .position(position(geometry.quitAction))
+                    .position(position(quitRect))
             }
         }.frame(width:geometry.size.width,height:geometry.size.height)
             .animation(reduceMotion ? nil : .easeOut(duration:0.13),value:card.actionsPresented)

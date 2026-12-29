@@ -118,6 +118,15 @@ import XCTest
         let card2 = try XCTUnwrap(preview.cards.first { $0.identity == w2.identity })
         let card3 = try XCTUnwrap(preview.cards.first { $0.identity == w3.identity })
 
+        panel.layoutIfNeeded()
+        card1.setCardHovered(true)
+        let thumbnail = try XCTUnwrap(card1.imageScreenRect)
+        let quit = try XCTUnwrap(card1.quitActionScreenRect)
+        XCTAssertGreaterThan(quit.minY, thumbnail.maxY)
+        XCTAssertTrue(card1.actionButtonContains(screenPoint: CGPoint(x: quit.midX, y: quit.midY)))
+        XCTAssertTrue(card1.selectionContains(CGPoint(x: thumbnail.maxX - 30, y: thumbnail.maxY - 25)))
+        card1.setCardHovered(false)
+
         // Close keeps multi-window open, preserves card on save dialog, and reflows on confirmed close.
         card2.performAction(.closeWindow)
         XCTAssertEqual(performed.last?.1, .closeWindow)
