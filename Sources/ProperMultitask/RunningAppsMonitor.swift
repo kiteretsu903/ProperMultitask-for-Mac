@@ -381,6 +381,13 @@ final class RunningAppsMonitor {
             iconCache.removeAll(keepingCapacity: true)
         }
 
+        // A refresh can see the helper before the termination notification starts cleanup.
+        var hiddenBackgroundStops = postExitStops
+        for (pid, start) in quittingProcesses {
+            if let stop = pendingBackgroundStops.entriesByPID[pid], stop.processStartTime == start {
+                hiddenBackgroundStops[pid] = stop
+            }
+        }
         return RunningAppsGrouping.build(
             liveApps: liveApps,
             windowsByPID: windowsByPID,
@@ -390,7 +397,7 @@ final class RunningAppsMonitor {
             excludedQuitAllBundleIDs: excludedQuitAllBundleIDs,
             quittingProcesses: quittingProcesses,
             stoppingBackgroundIDs: stoppingBackgroundIDs,
-            postExitStops: postExitStops
+            postExitStops: hiddenBackgroundStops
         )
     }
 
@@ -524,8 +531,7 @@ final class RunningAppsMonitor {
     func quitApp(_ entry: RunningAppEntry, force: Bool, stopBackgroundAfterExit: Bool) {
         guard !entry.isFinder, entry.canQuit,
               let app = verifiedRunningApp(for: entry) else { return }
-        if quitRunningApplication(app, force: force, stopBackgroundAfterExit: stopBackgroundAfterExit),
-           stopBackgroundAfterExit {
+        if quitRunningApplication(app, force: force, stopBackgroundAfterExit: stopBackgroundAfterExit) {
             hideQuittingApps([entry])
         }
     }
@@ -632,8 +638,7 @@ final class RunningAppsMonitor {
         var accepted: [RunningAppEntry] = []
         for target in targets where target.section == .noOpenWindows && !target.isFinder && target.canQuit && !target.isSkippedOnQuitAll {
             guard let app = verifiedRunningApp(for: target) else { continue }
-            if quitRunningApplication(app, force: false, stopBackgroundAfterExit: stopBackgroundAfterExit),
-               stopBackgroundAfterExit {
+            if quitRunningApplication(app, force: false, stopBackgroundAfterExit: stopBackgroundAfterExit) {
                 accepted.append(target)
             }
         }

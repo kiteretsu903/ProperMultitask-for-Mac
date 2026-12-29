@@ -500,7 +500,8 @@ public enum RunningAppsGrouping {
                 liveBundlePaths.insert(normalizedPath)
             }
 
-            if let start = quittingProcesses[app.pid], start == app.processStartTime { continue }
+            // After force quit, the kernel can drop the launch time before Workspace drops the row.
+            if let start = quittingProcesses[app.pid], app.processStartTime == nil || start == app.processStartTime { continue }
             let isFinder = isFinderBundleID(app.bundleID)
             let summary = hasWindowAccess ? (windowsByPID[app.pid] ?? AppWindowSummary(totalCount: 0)) : AppWindowSummary(totalCount: 0)
             let isConfirmedWindowless = hasWindowAccess && verifiedWindowPIDs.contains(app.pid) && summary.totalCount == 0 && !isFinder

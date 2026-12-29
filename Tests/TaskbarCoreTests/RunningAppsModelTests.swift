@@ -73,17 +73,20 @@ final class RunningAppsModelTests: XCTestCase {
         let manual = bg(2, 24, "example.sync", "Sync", coalition: [32])
         let stop = PendingBackgroundStop(pid: 21, processStartTime: 10, bundleID: app.bundleID, bundlePath: app.bundlePath, force: false, expiresAt: 25)
 
-        func snapshot(_ apps: [LiveRunningApp], removing: Bool) -> RunningAppsSnapshot {
+        func snapshot(_ apps: [LiveRunningApp], removing: Bool, cleanup: Bool = false) -> RunningAppsSnapshot {
             RunningAppsGrouping.build(
                 liveApps: apps, windowsByPID: [:], verifiedWindowPIDs: [22],
                 backgroundApps: [helper, manual], hasWindowAccess: true, excludedQuitAllBundleIDs: [],
                 quittingProcesses: removing ? [21: 10, 22: 11] : [:],
                 stoppingBackgroundIDs: removing ? ["asn:2"] : [],
-                postExitStops: removing && apps.isEmpty ? [21: stop] : [:]
+                postExitStops: cleanup ? [21: stop] : [:]
             )
         }
         XCTAssertEqual(snapshot([app, other], removing: true).badgeCount, 0)
-        XCTAssertTrue(snapshot([], removing: true).background.isEmpty)
+        XCTAssertEqual(snapshot([live(21, app.bundleID, "App", path: app.bundlePath)], removing: true).badgeCount, 0)
+        XCTAssertEqual(snapshot([app, other], removing: false).quitAllTargets.map(\.pid), [22])
+        XCTAssertEqual(snapshot([], removing: true).background.map(\.name), ["Helper"])
+        XCTAssertTrue(snapshot([], removing: true, cleanup: true).background.isEmpty)
         XCTAssertEqual(snapshot([], removing: false).background.map(\.name), ["Helper", "Sync"])
         XCTAssertEqual(snapshot([live(21, app.bundleID, "App", path: app.bundlePath, start: 12)], removing: true).running.map(\.pid), [21])
 

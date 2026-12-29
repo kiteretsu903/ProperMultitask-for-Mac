@@ -225,8 +225,14 @@ import TaskbarCore
         }
     }
 
-    func recordInteractiveAction(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
-        postActionGraceUntil = max(postActionGraceUntil, now + Self.postActionGraceDuration)
+    func recordInteractiveAction(keepRowPositions: Bool = false) {
+        // Keep the next Quit button under the pointer even if the taskbar recenters or a helper appears.
+        if !keepRowPositions {
+            sceneModel?.heldPlate = nil
+        } else if let sceneModel, sceneModel.heldPlate == nil, let frame = visibleFrame {
+            sceneModel.heldPlate = (frame, sceneModel.needsVerticalScroll)
+        }
+        postActionGraceUntil = ProcessInfo.processInfo.systemUptime + Self.postActionGraceDuration
         stopHoverDismiss()
     }
 
@@ -271,6 +277,7 @@ import TaskbarCore
         noticeDismissWork = nil
         isAnimatingOut = false
         postActionGraceUntil = 0
+        sceneModel?.heldPlate = nil
         anchorRect = anchor
         currentScreen = screen
         currentStyle = style
@@ -797,13 +804,16 @@ import TaskbarCore
         lastHideDelay = hideDelay
         lastTrackingMenu = trackingMenu
         updateOptionKeyState(NSEvent.modifierFlags.contains(.option))
-        if mode == .locked {
-            if (event == .leftMouseDown || event == .rightMouseDown),
-               !overButton, !trackingMenu, !containsPoint(point) {
-                hide(animated: true)
-            }
+        if mode == .locked, event == .leftMouseDown || event == .rightMouseDown,
+           !overButton, !trackingMenu, !containsPoint(point) {
+            hide(animated: true)
             return
         }
+        if sceneModel?.heldPlate != nil, !trackingMenu, !containsPoint(point) {
+            sceneModel?.heldPlate = nil
+            repositionPanel()
+        }
+        guard mode == .hover else { return }
 
         if overButton || containsHoverPoint(point) || trackingMenu {
             stopHoverDismiss()
@@ -867,12 +877,12 @@ import TaskbarCore
         }
         model.onQuitApp = { [weak self] entry, force in
             guard let self else { return }
-            self.recordInteractiveAction()
+            self.recordInteractiveAction(keepRowPositions: true)
             self.onQuitApp?(entry, force)
         }
         model.onStopBackgroundApp = { [weak self] entry, force in
             guard let self else { return }
-            self.recordInteractiveAction()
+            self.recordInteractiveAction(keepRowPositions: true)
             self.onStopBackgroundApp?(entry, force)
         }
         model.onQuitAllWindowless = { [weak self] targets in
@@ -897,16 +907,18 @@ import TaskbarCore
         snapshot: RunningAppsSnapshot
     ) -> (frame: NSRect, layout: RunningAppsLayout) {
         let availableHeight = RunningAppsLayout.availableHeightCap(forVisibleHeight: screen.visibleFrame.height)
+        let heldFrame = sceneModel?.heldPlate?.frame
         let layout = RunningAppsLayout.compute(
             snapshot: snapshot,
             availableHeight: availableHeight,
+            heldPlateSize: heldFrame?.size,
             hasNotice: sceneModel?.backgroundStopNotice != nil
         )
         let plateWidth = layout.plateWidth
         let plateHeight = layout.plateHeight
 
-        let plateX = min(max(anchor.midX - plateWidth / 2, screen.frame.minX + 8), screen.frame.maxX - plateWidth - 8).rounded()
-        let plateY = min(anchor.maxY + HoverPopoverMotion.anchorGap, screen.frame.maxY - plateHeight - 8).rounded()
+        let plateX = min(max(heldFrame?.minX ?? (anchor.midX - plateWidth / 2), screen.frame.minX + 8), screen.frame.maxX - plateWidth - 8).rounded()
+        let plateY = min(heldFrame?.minY ?? (anchor.maxY + HoverPopoverMotion.anchorGap), screen.frame.maxY - plateHeight - 8).rounded()
         let plateFrame = NSRect(x: plateX, y: plateY, width: plateWidth, height: plateHeight)
 
         let windowFrame = NSRect(

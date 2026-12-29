@@ -46,11 +46,13 @@ struct RunningAppsLayout: Equatable {
     static func compute(
         snapshot: RunningAppsSnapshot,
         availableHeight: CGFloat,
-        hasNotice: Bool = false
+        heldPlateSize: NSSize?,
+        hasNotice: Bool
     ) -> Self {
         let sections = visibleSectionRowCounts(for: snapshot)
         let totalVisibleEntries = sections.reduce(0, +)
-        let columns = totalVisibleEntries > twoColumnThreshold ? 2 : 1
+        let twoColumns = heldPlateSize.map { $0.width == twoColumnPlateWidth } ?? (totalVisibleEntries > twoColumnThreshold)
+        let columns = twoColumns ? 2 : 1
         let plateWidth = columns == 2 ? twoColumnPlateWidth : singleColumnPlateWidth
 
         let bodyHeight: CGFloat
@@ -70,13 +72,13 @@ struct RunningAppsLayout: Equatable {
         let noticeBlockHeight = hasNotice ? (noticeTopSpacing + noticeHeight) : 0
         let desiredPlateHeight = ceil(topChromeInset + headerHeight + noticeBlockHeight + bodyHeight)
         let maxPlateHeight = max(minPlateHeight, floor(availableHeight))
-        let clampedPlateHeight = min(desiredPlateHeight, maxPlateHeight)
+        let clampedPlateHeight = min(heldPlateSize?.height ?? desiredPlateHeight, maxPlateHeight)
         return Self(
             plateWidth: plateWidth,
             plateHeight: clampedPlateHeight,
             contentHeight: bodyHeight,
             columns: columns,
-            needsVerticalScroll: desiredPlateHeight > maxPlateHeight + 0.5
+            needsVerticalScroll: desiredPlateHeight > clampedPlateHeight + 0.5
         )
     }
 
@@ -105,6 +107,7 @@ struct BackgroundStopNotice: Equatable, Sendable {
     var style: TaskbarStyle
     var columns: Int
     var needsVerticalScroll: Bool
+    var heldPlate: (frame: NSRect, reservesScrollerSpace: Bool)?
     var optionKeyPressed = false
     var confirmingQuitAll = false
     private(set) var armedQuitAllTargets: [RunningAppEntry] = []
@@ -713,7 +716,7 @@ private struct RunningAppsScrollView<Content: View>: View {
         let showWindowless = s.hasWindowAccess && !s.noOpenWindows.isEmpty
         let showRunning = !s.running.isEmpty
         let showBackground = !s.background.isEmpty
-        let trailingInset = model.needsVerticalScroll
+        let trailingInset = (model.heldPlate?.reservesScrollerSpace ?? model.needsVerticalScroll)
             ? RunningAppsLayout.contentTrailingScrollInset
             : RunningAppsLayout.contentTrailingInset
 

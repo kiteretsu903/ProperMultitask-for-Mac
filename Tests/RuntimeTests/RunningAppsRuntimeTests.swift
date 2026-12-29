@@ -212,6 +212,47 @@ import XCTest
         XCTAssertTrue(popover.panel?.contentView is RunningAppsChrome)
     }
 
+    func testRepeatedQuitKeepsGridInPlaceUntilPointerLeaves() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let anchor = NSRect(x: screen.frame.midX, y: screen.frame.minY + 40, width: 48, height: 32)
+        var rows = (0..<8).map { entry("app-\($0)", pid: Int32(5000 + $0), bundleID: "test.app\($0)",
+                                      name: "App \($0)", section: .running, windows: 1) }
+        var background: [RunningAppEntry] = []
+        let popover = RunningAppsController()
+        defer { popover.hide(animated: false) }
+        func snapshot() -> RunningAppsSnapshot {
+            RunningAppsSnapshot(noOpenWindows: [], running: rows, background: background, hasWindowAccess: true)
+        }
+        popover.snapshotProvider = snapshot
+        popover.open(at: anchor, on: screen, style: TaskbarStyle(), mode: .hover)
+        let panel = try XCTUnwrap(popover.panel)
+        let model = try XCTUnwrap(popover.sceneModel)
+        let initial = panel.frame
+        let shiftedAnchor = anchor.offsetBy(dx: 60, dy: 0)
+        let display = try XCTUnwrap(popover.displayID)
+        model.onQuitApp?(rows.removeFirst(), false)
+        popover.updateSnapshot(snapshot())
+        popover.updateAnchor(shiftedAnchor, on: display)
+        XCTAssertEqual(panel.frame, initial)
+
+        background = sampleSnapshot().background
+        popover.updateSnapshot(snapshot())
+        XCTAssertEqual(panel.frame, initial)
+        XCTAssertTrue(model.needsVerticalScroll)
+        XCTAssertEqual(model.snapshot.background, background)
+
+        for _ in 0..<2 {
+            model.onQuitApp?(rows.removeFirst(), false)
+            popover.updateSnapshot(snapshot())
+            XCTAssertEqual(panel.frame, initial)
+            XCTAssertEqual(model.snapshot.running, rows)
+        }
+        popover.pointerEvent(.mouseMoved, at: shiftedAnchor.origin, overButton: true, trackingMenu: false, hideDelay: 0.1)
+        XCTAssertLessThan(panel.frame.width, initial.width)
+        XCTAssertEqual(panel.frame.midX, shiftedAnchor.midX, accuracy: 1)
+    }
+
     func testContextMenuResolvesTheCurrentRowAfterScrolling() throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)

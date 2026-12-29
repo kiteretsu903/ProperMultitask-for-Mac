@@ -4214,11 +4214,11 @@ import TaskbarCore
             }
             menu.divider()
             menu.command(L10n.tr("Stop Running in Background"), symbol: "stop.circle") { [weak self] in
-                self?.runningApps.recordInteractiveAction()
+                self?.runningApps.recordInteractiveAction(keepRowPositions: true)
                 self?.runningAppsMonitor.stopBackgroundApp(entry, force: false)
             }
             menu.command(L10n.tr("Force Stop"), symbol: "exclamationmark.octagon") { [weak self] in
-                self?.runningApps.recordInteractiveAction()
+                self?.runningApps.recordInteractiveAction(keepRowPositions: true)
                 self?.runningAppsMonitor.stopBackgroundApp(entry, force: true)
             }
             menu.command(L10n.tr("Background Activity Settings…"), symbol: "gearshape") { [weak self] in
@@ -4248,7 +4248,7 @@ import TaskbarCore
         if entry.canQuit {
             menu.command(L10n.tr("Quit"), symbol: "xmark.circle") { [weak self] in
                 guard let self else { return }
-                self.runningApps.recordInteractiveAction()
+                self.runningApps.recordInteractiveAction(keepRowPositions: true)
                 self.runningAppsMonitor.quitApp(
                     entry,
                     force: false,
@@ -4257,7 +4257,7 @@ import TaskbarCore
             }
             menu.command(L10n.tr("Force Quit"), symbol: "exclamationmark.octagon") { [weak self] in
                 guard let self else { return }
-                self.runningApps.recordInteractiveAction()
+                self.runningApps.recordInteractiveAction(keepRowPositions: true)
                 self.runningAppsMonitor.quitApp(
                     entry,
                     force: true,
