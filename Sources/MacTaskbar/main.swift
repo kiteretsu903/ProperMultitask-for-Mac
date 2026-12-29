@@ -19,7 +19,7 @@ if let parent = launchOptions.watchdogParentPID {
 }
 let instanceLock: TaskbarInstanceLock
 do { instanceLock = try TaskbarInstanceLock(directory: directory) }
-catch { print("ProperTaskbar could not take ownership of this state directory: \(error.localizedDescription)"); exit(1) }
+catch { print("ProperMultitask could not take ownership of this state directory: \(error.localizedDescription)"); exit(1) }
 
 @MainActor final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     static let statusBarVisibility = StatusMenuBarVisibility()
@@ -103,7 +103,7 @@ struct TaskbarApplication: App {
         MenuBarExtra(isInserted: Binding(get: { statusBar.isInserted }, set: { statusBar.setInserted($0) })) {
             StatusMenuBarContent(model: ApplicationDelegate.statusBarModel)
         } label: {
-            Label("ProperTaskbar",systemImage:"rectangle.bottomthird.inset.filled")
+            Label("ProperMultitask",systemImage:"rectangle.bottomthird.inset.filled")
                 .accessibilityIdentifier("taskbar-status-menu")
         }.menuBarExtraStyle(.menu)
             .commands { TextEditingCommands() }

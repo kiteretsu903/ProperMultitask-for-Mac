@@ -15,7 +15,7 @@ enum LaunchArguments {
     }
 
     static let helpText = """
-    ProperTaskbar options:
+    ProperMultitask options:
       --state-dir PATH             Use a custom state directory
       --status-file                Write local status.json including window titles to the state directory
       --refresh-trace PATH         Write opt-in refresh diagnostics trace to PATH

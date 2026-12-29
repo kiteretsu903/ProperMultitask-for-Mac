@@ -199,7 +199,7 @@ def check_prerelease_compat(root: Path, errors: list[str]) -> None:
             cleaned = apple_bundle_id_pat.sub('""', code_part)
             m = pat.search(cleaned)
             if m:
-                errors.append(f"[no-prerelease-compat] `{m.group(1)}` in {rel}:{lineno}; ProperTaskbar is unreleased, so replace formats outright without version/migration layers.")
+                errors.append(f"[no-prerelease-compat] `{m.group(1)}` in {rel}:{lineno}; ProperMultitask is unreleased, so replace formats outright without version/migration layers.")
 
 
 def check_animation_and_appkit(root: Path, errors: list[str]) -> None:

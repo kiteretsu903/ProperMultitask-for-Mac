@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-    name: "ProperTaskbar",
+    name: "ProperMultitask",
     defaultLocalization: "en",
     platforms: [.macOS(.v14)],
-    products: [.executable(name: "ProperTaskbar", targets: ["MacTaskbar"]),
+    products: [.executable(name: "ProperMultitask", targets: ["MacTaskbar"]),
                .executable(name: "TaskbarTrash", targets: ["TaskbarTrash"])],
     dependencies: [.package(path: "Vendor/GenieWarpMesh")],
     targets: [

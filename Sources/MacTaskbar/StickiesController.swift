@@ -1530,7 +1530,7 @@ import TaskbarCore
                 self.statusMessage = L10n.fmt("Import failed: %@", error.localizedDescription)
                 self.onDataChanged?()
                 self.presentErrorAlert(title: L10n.tr("Could Not Import Stickies"),
-                                       message: L10n.fmt("The selected file is not a valid ProperTaskbar stickies export. %@", error.localizedDescription),
+                                       message: L10n.fmt("The selected file is not a valid ProperMultitask stickies export. %@", error.localizedDescription),
                                        on: parentWindow)
                 return
             }
@@ -1623,7 +1623,7 @@ import TaskbarCore
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
-        return "ProperTaskbar-Stickies-\(formatter.string(from: Date())).json"
+        return "ProperMultitask-Stickies-\(formatter.string(from: Date())).json"
     }
 
     // MARK: - Helpers & Motion

@@ -14,17 +14,17 @@ def application_info(name, executable, bundle_id, accessory):
                 NSHighResolutionCapable=True, LSUIElement=accessory,
                 NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac=True,
                 NSScreenCaptureUsageDescription='Capture window snapshots for taskbar previews.')
-    if executable == 'ProperTaskbar':
+    if executable == 'ProperMultitask':
         info['CFBundleDevelopmentRegion'] = 'en'
         info['CFBundleLocalizations'] = ['en', 'zh-Hans']
         info['UTExportedTypeDeclarations'] = [dict(
             UTTypeIdentifier='app.mactaskbar.category-apps', UTTypeConformsTo=['public.data'],
-            UTTypeDescription='ProperTaskbar category app selection')]
+            UTTypeDescription='ProperMultitask category app selection')]
     return info
 
 
 def compile_icon(resources, minimum_version):
-    icon = Path('Resources/ProperTaskbar.icon')
+    icon = Path('Resources/ProperMultitask.icon')
     with tempfile.TemporaryDirectory() as temp:
         metadata = Path(temp) / 'Info.plist'
         subprocess.run([
@@ -46,8 +46,8 @@ def verify_build_metadata(executable):
 
 
 def bundle_app():
-    info = application_info('ProperTaskbar', 'ProperTaskbar', 'app.mactaskbar.local', True)
-    path = Path('dist') / 'ProperTaskbar.app' / 'Contents' / 'Info.plist'
+    info = application_info('ProperMultitask', 'ProperMultitask', 'app.mactaskbar.local', True)
+    path = Path('dist') / 'ProperMultitask.app' / 'Contents' / 'Info.plist'
     resources = path.parent / 'Resources'
     if resources.exists():
         shutil.rmtree(resources)

@@ -5,7 +5,7 @@ import TaskbarCore
 
 struct SourceCodeLink: View {
     var body: some View {
-        Link(destination: URL(string: "https://github.com/kiteretsu903/ProperTaskbar-for-Mac")!) {
+        Link(destination: URL(string: "https://github.com/kiteretsu903/ProperMultitask-for-Mac")!) {
             Label(L10n.tr("Source code on GitHub"), systemImage: "arrow.up.right.square")
         }
     }
@@ -33,7 +33,7 @@ private struct PrivacyReview: View {
             ArrangementSample().frame(height: 178)
             VStack(alignment: .leading, spacing: 11) {
                 Text(L10n.tr("Window Management")).font(.system(size: 23, weight: .bold))
-                Text(L10n.tr("ProperTaskbar needs permission to switch and arrange windows across your Mac."))
+                Text(L10n.tr("ProperMultitask needs permission to switch and arrange windows across your Mac."))
                 Text(L10n.tr("macOS describes everything this permission allows, including access to personal data."))
                 Text(L10n.tr("We don’t need your photos, messages, or browsing history. We’ll never collect them.")).fontWeight(.semibold)
                 Text(L10n.tr("We don’t track you, collect analytics, or log keystrokes. We never save or upload screen recordings. Your data stays on your Mac."))
@@ -65,7 +65,7 @@ enum SetupPermission {
 struct PreviewPickerGuidance: View {
     var body: some View {
         Text(L10n.tr("If macOS asks to bypass the window picker, click Allow.")).bold()
-        Text(L10n.tr("This lets ProperTaskbar show window previews automatically."))
+        Text(L10n.tr("This lets ProperMultitask show window previews automatically."))
         Text(L10n.tr("We never capture audio or save screen recordings.")).bold()
     }
 }
@@ -116,12 +116,12 @@ private struct GuideCard: View {
 
         var instruction: String {
             switch self {
-            case .toggle: L10n.tr("Turn on ProperTaskbar.")
+            case .toggle: L10n.tr("Turn on ProperMultitask.")
             case .plus: L10n.tr("Click the + button.")
-            case .recent: L10n.tr("Select ProperTaskbar under Recently Requested.")
-            case .applications: L10n.tr("Select ProperTaskbar in Applications.")
+            case .recent: L10n.tr("Select ProperMultitask under Recently Requested.")
+            case .applications: L10n.tr("Select ProperMultitask in Applications.")
             case .scope: L10n.tr("Choose Override System Protections to manage windows across all your apps.")
-            case .later: L10n.tr("If asked, click Later to keep ProperTaskbar open.")
+            case .later: L10n.tr("If asked, click Later to keep ProperMultitask open.")
             case .allow: L10n.tr("If macOS asks to bypass the window picker, click Allow.")
             }
         }
@@ -180,7 +180,7 @@ private struct GuideCard: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 24, height: 24)
-                Text("ProperTaskbar").font(.headline)
+                Text("ProperMultitask").font(.headline)
                 Spacer()
                 Button { guide.end() } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).accessibilityLabel(L10n.tr("Close"))
@@ -216,7 +216,7 @@ private struct GuideCard: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 8) {
                     Text(L10n.tr("Why macOS mentions personal data")).font(.callout.weight(.semibold))
-                    Text(L10n.tr("macOS describes everything this permission allows. ProperTaskbar uses it to manage windows and show Dock badges."))
+                    Text(L10n.tr("macOS describes everything this permission allows. ProperMultitask uses it to manage windows and show Dock badges."))
                     Text(L10n.tr("We don’t need your photos, messages, or browsing history. We’ll never collect them.")).fontWeight(.semibold)
                 }.lineSpacing(2).fixedSize(horizontal: false, vertical: true)
             }
@@ -317,7 +317,7 @@ private struct GuideCard: View {
         case .later, .allow:
             VStack(spacing: 7) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 36, height: 36)
-                Text("ProperTaskbar").font(.headline)
+                Text("ProperMultitask").font(.headline)
                 if step == .later && !modern {
                     HStack(spacing: 7) {
                         sampleButton(L10n.tr("Later"), targeted: selected, modern: false, wide: true)
@@ -340,7 +340,7 @@ private struct GuideCard: View {
     private var appLabel: some View {
         HStack(spacing: 6) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 20, height: 20)
-            Text("ProperTaskbar").font(.callout)
+            Text("ProperMultitask").font(.callout)
         }
     }
 
@@ -424,7 +424,7 @@ private struct GuideCard: View {
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled,.closable,.fullSizeContentView], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.delegate = self
-            window.title = "ProperTaskbar"
+            window.title = "ProperMultitask"
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             let content = NSHostingView(rootView: PrivacyReview(guide: self).frame(width: size.width))

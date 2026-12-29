@@ -4130,7 +4130,7 @@ import TaskbarCore
         }
         menu.command(L10n.tr("Settings…"),symbol:"gearshape") { [weak self] in self?.showSettings() }
         menu.divider()
-        menu.command(L10n.tr("Quit ProperTaskbar")) { NSApp.terminate(nil) }
+        menu.command(L10n.tr("Quit ProperMultitask")) { NSApp.terminate(nil) }
         return menu
     }
     func taskbarContextMenu() -> AppMenu? {
@@ -4139,7 +4139,7 @@ import TaskbarCore
         appendTaskbarControls(to: &menu)
         menu.command(L10n.tr("Taskbar Settings…"),symbol:"gearshape") { [weak self] in self?.showSettings(page: .taskbar) }
         menu.divider()
-        menu.command(L10n.tr("Quit ProperTaskbar")) { NSApp.terminate(nil) }
+        menu.command(L10n.tr("Quit ProperMultitask")) { NSApp.terminate(nil) }
         return menu
     }
     private func appsContextMenu() -> AppMenu {
@@ -4153,7 +4153,7 @@ import TaskbarCore
         appendTaskbarControls(to: &menu)
         menu.command(L10n.tr("Settings…"),symbol:"gearshape") { [weak self] in self?.showSettings(page: .general) }
         menu.divider()
-        menu.command(L10n.tr("Quit ProperTaskbar")) { NSApp.terminate(nil) }
+        menu.command(L10n.tr("Quit ProperMultitask")) { NSApp.terminate(nil) }
         return menu
     }
     private func liveVerifiedWindowPIDs() -> Set<Int32> {

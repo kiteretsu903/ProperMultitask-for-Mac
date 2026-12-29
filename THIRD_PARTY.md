@@ -1,6 +1,6 @@
 # Third-party code and licenses
 
-ProperTaskbar is distributed under `GPL-3.0-only`. The full GNU GPL v3 text is in [LICENSE](LICENSE).
+ProperMultitask is distributed under `GPL-3.0-only`. The full GNU GPL v3 text is in [LICENSE](LICENSE).
 
 | Component | Inspected revision | Reused/adapted work | License |
 | --- | --- | --- | --- |

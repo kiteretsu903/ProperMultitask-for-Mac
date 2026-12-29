@@ -59,7 +59,7 @@ extension View {
                           styleMask: [.titled,.closable,.fullSizeContentView], backing: .buffered, defer: false)
         super.init()
         window.isReleasedWhenClosed = false
-        window.title = "ProperTaskbar"
+        window.title = "ProperMultitask"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.collectionBehavior = .moveToActiveSpace
@@ -180,7 +180,7 @@ private struct SetupPages: View {
                                     .overlay(alignment: .bottom) {
                                         Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72).offset(y: 34)
                                     }.padding(.bottom, 37)
-                                Text(L10n.tr("Welcome to ProperTaskbar")).font(.largeTitle.bold())
+                                Text(L10n.tr("Welcome to ProperMultitask")).font(.largeTitle.bold())
                                 Text(L10n.tr("A proper desktop experience for your Mac.")).font(.title3).foregroundStyle(.secondary)
                             case .permissions:
                                 SetupArtwork(model: model, scene: .windows).frame(height: min(setup.showPickerHelp ? 166 : 233, proxy.size.height * 0.45))

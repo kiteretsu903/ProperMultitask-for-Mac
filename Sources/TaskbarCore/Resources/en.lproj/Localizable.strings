@@ -46,7 +46,7 @@
 "Add Running App…" = "Add Running App…";
 "Add per-app display override" = "Add per-app display override";
 "Adds a Stickies icon next to Apps on the taskbar. Hover to browse notes or click to edit inline with Markdown." = "Adds a Stickies icon next to Apps on the taskbar. Hover to browse notes or click to edit inline with Markdown.";
-"Administrator permission is required to move this app to the Trash.\n\nOr allow ProperTaskbar in System Settings → Privacy & Security → App Management." = "Administrator permission is required to move this app to the Trash.\n\nOr allow ProperTaskbar in System Settings → Privacy & Security → App Management.";
+"Administrator permission is required to move this app to the Trash.\n\nOr allow ProperMultitask in System Settings → Privacy & Security → App Management." = "Administrator permission is required to move this app to the Trash.\n\nOr allow ProperMultitask in System Settings → Privacy & Security → App Management.";
 "Administrator validation failed." = "Administrator validation failed.";
 "Administrator validation is required for the signed-in user." = "Administrator validation is required for the signed-in user.";
 "Advanced" = "Advanced";
@@ -96,7 +96,7 @@
 "Apply" = "Apply";
 "Applying…" = "Applying…";
 "Approval required in System Settings" = "Approval required in System Settings";
-"Approve ProperTaskbar in Login Items to start at login." = "Approve ProperTaskbar in Login Items to start at login.";
+"Approve ProperMultitask in Login Items to start at login." = "Approve ProperMultitask in Login Items to start at login.";
 "Apps" = "Apps";
 "Apps in selected category" = "Apps in selected category";
 "Apps in “%@” will move to Other." = "Apps in “%@” will move to Other.";
@@ -187,7 +187,7 @@
 "Clear search" = "Clear search";
 "Clear shortcut" = "Clear shortcut";
 "Click" = "Click";
-"Click + at the bottom and select ProperTaskbar under Recently Requested." = "Click + at the bottom and select ProperTaskbar under Recently Requested.";
+"Click + at the bottom and select ProperMultitask under Recently Requested." = "Click + at the bottom and select ProperMultitask under Recently Requested.";
 "Click the + button." = "Click the + button.";
 "Close" = "Close";
 "Close %@" = "Close %@";
@@ -215,7 +215,7 @@
 "Continue" = "Continue";
 "Continuous Bar" = "Continuous Bar";
 "Continuous bar" = "Continuous bar";
-"Control • ProperTaskbar manages windows in the background, reads Dock badges and responds to gestures." = "Control • ProperTaskbar manages windows in the background, reads Dock badges and responds to gestures.";
+"Control • ProperMultitask manages windows in the background, reads Dock badges and responds to gestures." = "Control • ProperMultitask manages windows in the background, reads Dock badges and responds to gestures.";
 "Could Not Import Stickies" = "Could Not Import Stickies";
 "Could not capture %@. Check Accessibility access." = "Could not capture %@. Check Accessibility access.";
 "Could not disable login startup: %@" = "Could not disable login startup: %@";
@@ -344,7 +344,7 @@
 "Finder" = "Finder";
 "Finder is never quit by Quit Windowless." = "Finder is never quit by Quit Windowless.";
 "Fingers" = "Fingers";
-"Finish removing this app in Finder.\n\nOr allow ProperTaskbar in System Settings → Privacy & Security → App Management." = "Finish removing this app in Finder.\n\nOr allow ProperTaskbar in System Settings → Privacy & Security → App Management.";
+"Finish removing this app in Finder.\n\nOr allow ProperMultitask in System Settings → Privacy & Security → App Management." = "Finish removing this app in Finder.\n\nOr allow ProperMultitask in System Settings → Privacy & Security → App Management.";
 "First Fourth" = "First Fourth";
 "First Third" = "First Third";
 "First Three Fourths" = "First Three Fourths";
@@ -422,7 +422,7 @@
 "How we use this permission" = "How we use this permission";
 "Icon Only" = "Icon Only";
 "Icons fill capsule height" = "Icons fill capsule height";
-"If asked, click Later to keep ProperTaskbar open." = "If asked, click Later to keep ProperTaskbar open.";
+"If asked, click Later to keep ProperMultitask open." = "If asked, click Later to keep ProperMultitask open.";
 "If macOS asks to bypass the window picker, click Allow." = "If macOS asks to bypass the window picker, click Allow.";
 "Ignore" = "Ignore";
 "Ignore %@" = "Ignore %@";
@@ -610,7 +610,7 @@
 "Open App Panel" = "Open App Panel";
 "Open Category" = "Open Category";
 "Open Folder" = "Open Folder";
-"Open ProperTaskbar from Applications or Spotlight to reopen Settings." = "Open ProperTaskbar from Applications or Spotlight to reopen Settings.";
+"Open ProperMultitask from Applications or Spotlight to reopen Settings." = "Open ProperMultitask from Applications or Spotlight to reopen Settings.";
 "Open Rectangle" = "Open Rectangle";
 "Open Running Apps" = "Open Running Apps";
 "Open Screen Recording Settings" = "Open Screen Recording Settings";
@@ -681,9 +681,9 @@
 "Privacy" = "Privacy";
 "Privacy & Security" = "Privacy & Security";
 "Productivity" = "Productivity";
-"ProperTaskbar needs permission to manage windows across all your apps. macOS may show warnings about access to personal data when you grant this permission." = "ProperTaskbar needs permission to manage windows across all your apps. macOS may show warnings about access to personal data when you grant this permission.";
-"ProperTaskbar needs permission to move this application to the Trash." = "ProperTaskbar needs permission to move this application to the Trash.";
-"ProperTaskbar needs permission to switch and arrange windows across your Mac." = "ProperTaskbar needs permission to switch and arrange windows across your Mac.";
+"ProperMultitask needs permission to manage windows across all your apps. macOS may show warnings about access to personal data when you grant this permission." = "ProperMultitask needs permission to manage windows across all your apps. macOS may show warnings about access to personal data when you grant this permission.";
+"ProperMultitask needs permission to move this application to the Trash." = "ProperMultitask needs permission to move this application to the Trash.";
+"ProperMultitask needs permission to switch and arrange windows across your Mac." = "ProperMultitask needs permission to switch and arrange windows across your Mac.";
 "Protected preview images" = "Protected preview images";
 "Provides live previews in the taskbar and Window Switcher. Thumbnails can be cached in memory." = "Provides live previews in the taskbar and Window Switcher. Thumbnails can be cached in memory.";
 "Purple" = "Purple";
@@ -692,7 +692,7 @@
 "Quit" = "Quit";
 "Quit %@" = "Quit %@";
 "Quit & Reopen" = "Quit & Reopen";
-"Quit ProperTaskbar" = "Quit ProperTaskbar";
+"Quit ProperMultitask" = "Quit ProperMultitask";
 "Quit Windowless" = "Quit Windowless";
 "Quit Windowless Apps (%lld)" = "Quit Windowless Apps (%lld)";
 "Quit Without Saving" = "Quit Without Saving";
@@ -809,8 +809,8 @@
 "Second Vertical Sixth" = "Second Vertical Sixth";
 "Security & Network" = "Security & Network";
 "See live previews in the taskbar and Window Switcher." = "See live previews in the taskbar and Window Switcher.";
-"Select ProperTaskbar in Applications." = "Select ProperTaskbar in Applications.";
-"Select ProperTaskbar under Recently Requested." = "Select ProperTaskbar under Recently Requested.";
+"Select ProperMultitask in Applications." = "Select ProperMultitask in Applications.";
+"Select ProperMultitask under Recently Requested." = "Select ProperMultitask under Recently Requested.";
 "Select a category" = "Select a category";
 "Selected" = "Selected";
 "Selected app was not found in the App Panel list." = "Selected app was not found in the App Panel list.";
@@ -834,7 +834,7 @@
 "Show Apps label" = "Show Apps label";
 "Show Display Style in right-click menu" = "Show Display Style in right-click menu";
 "Show Most used in List" = "Show Most used in List";
-"Show ProperTaskbar in the menu bar" = "Show ProperTaskbar in the menu bar";
+"Show ProperMultitask in the menu bar" = "Show ProperMultitask in the menu bar";
 "Show Running Apps button" = "Show Running Apps button";
 "Show Windows From" = "Show Windows From";
 "Show app name on merged items" = "Show app name on merged items";
@@ -919,7 +919,7 @@
 "Taskbar Style" = "Taskbar Style";
 "Taskbar is turned off." = "Taskbar is turned off.";
 "Taskbar settings" = "Taskbar settings";
-"The administrator removal tool is missing. Please reinstall ProperTaskbar." = "The administrator removal tool is missing. Please reinstall ProperTaskbar.";
+"The administrator removal tool is missing. Please reinstall ProperMultitask." = "The administrator removal tool is missing. Please reinstall ProperMultitask.";
 "The app could not perform this preview action." = "The app could not perform this preview action.";
 "The app could not quit." = "The app could not quit.";
 "The app is running again. Quit it and try removing it again." = "The app is running again. Quit it and try removing it again.";
@@ -943,7 +943,7 @@
 "The original system Launchpad shortcut needs restoration." = "The original system Launchpad shortcut needs restoration.";
 "The selected apps changed. Refresh the application list and try again." = "The selected apps changed. Refresh the application list and try again.";
 "The selected apps or destination category changed." = "The selected apps or destination category changed.";
-"The selected file is not a valid ProperTaskbar stickies export. %@" = "The selected file is not a valid ProperTaskbar stickies export. %@";
+"The selected file is not a valid ProperMultitask stickies export. %@" = "The selected file is not a valid ProperMultitask stickies export. %@";
 "The source folder changed." = "The source folder changed.";
 "The source no longer exists." = "The source no longer exists.";
 "The stickies file could not be read." = "The stickies file could not be read.";
@@ -957,7 +957,7 @@
 "This application cannot be removed from App Panel." = "This application cannot be removed from App Panel.";
 "This application will be moved to the Trash." = "This application will be moved to the Trash.";
 "This category already exists." = "This category already exists.";
-"This lets ProperTaskbar show window previews automatically." = "This lets ProperTaskbar show window previews automatically.";
+"This lets ProperMultitask show window previews automatically." = "This lets ProperMultitask show window previews automatically.";
 "Three fingers" = "Three fingers";
 "Three-finger swipe over any window to arrange it" = "Three-finger swipe over any window to arrange it";
 "Three-finger window swipe preview. %@" = "Three-finger window swipe preview. %@";
@@ -1004,8 +1004,8 @@
 "Trigger Rectangle's Layout Helper" = "Trigger Rectangle's Layout Helper";
 "Turn on Apple Intelligence in System Settings to use automatic categorization." = "Turn on Apple Intelligence in System Settings to use automatic categorization.";
 "Turn on Layout Helper in Rectangle Settings first." = "Turn on Layout Helper in Rectangle Settings first.";
-"Turn on ProperTaskbar." = "Turn on ProperTaskbar.";
-"Turn on ProperTaskbar. If it’s missing, click + to add it." = "Turn on ProperTaskbar. If it’s missing, click + to add it.";
+"Turn on ProperMultitask." = "Turn on ProperMultitask.";
+"Turn on ProperMultitask. If it’s missing, click + to add it." = "Turn on ProperMultitask. If it’s missing, click + to add it.";
 "Twelfths" = "Twelfths";
 "Twenty-seven-grid" = "Twenty-seven-grid";
 "Unavailable" = "Unavailable";
@@ -1045,7 +1045,7 @@
 "Weather" = "Weather";
 "Weekend trip" = "Weekend trip";
 "Weekend trip\n\n09:30  Coffee at the station\n10:15  Train to the coast\n\nPack a jacket and the camera." = "Weekend trip\n\n09:30  Coffee at the station\n10:15  Train to the coast\n\nPack a jacket and the camera.";
-"Welcome to ProperTaskbar" = "Welcome to ProperTaskbar";
+"Welcome to ProperMultitask" = "Welcome to ProperMultitask";
 "When Full" = "When Full";
 "Why macOS mentions personal data" = "Why macOS mentions personal data";
 "Width" = "Width";
@@ -1085,7 +1085,7 @@
 "macOS Window Tiling requires macOS 15 or later." = "macOS Window Tiling requires macOS 15 or later.";
 "macOS denied permission to remove “%@”" = "macOS denied permission to remove “%@”";
 "macOS describes everything this permission allows, including access to personal data." = "macOS describes everything this permission allows, including access to personal data.";
-"macOS describes everything this permission allows. ProperTaskbar uses it to manage windows and show Dock badges." = "macOS describes everything this permission allows. ProperTaskbar uses it to manage windows and show Dock badges.";
+"macOS describes everything this permission allows. ProperMultitask uses it to manage windows and show Dock badges." = "macOS describes everything this permission allows. ProperMultitask uses it to manage windows and show Dock badges.";
 "macOS did not return a Trash location." = "macOS did not return a Trash location.";
 "macOS is using both three- and four-finger gestures." = "macOS is using both three- and four-finger gestures.";
 "macOS is using four-finger gestures. Choose three fingers or change Trackpad settings." = "macOS is using four-finger gestures. Choose three fingers or change Trackpad settings.";

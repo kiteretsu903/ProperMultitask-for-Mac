@@ -758,9 +758,9 @@ struct ShelfCategoryManagerData {
                         }
                     }
                 }
-                toggle(L10n.tr("Show ProperTaskbar in the menu bar"), \Settings.showMenuBarIcon, id: "show-menu-bar-icon")
+                toggle(L10n.tr("Show ProperMultitask in the menu bar"), \Settings.showMenuBarIcon, id: "show-menu-bar-icon")
                 if !settings.showMenuBarIcon && !settings.taskbarEnabled && !settings.appPanelEnabled {
-                    note(L10n.tr("Open ProperTaskbar from Applications or Spotlight to reopen Settings."))
+                    note(L10n.tr("Open ProperMultitask from Applications or Spotlight to reopen Settings."))
                 }
             } header: {
                 sectionTitle(L10n.tr("Startup & Menu Bar"))
@@ -837,7 +837,7 @@ struct ShelfCategoryManagerData {
             }
 
             Section {
-                Button(L10n.tr("Quit ProperTaskbar")) { NSApp.terminate(nil) }
+                Button(L10n.tr("Quit ProperMultitask")) { NSApp.terminate(nil) }
             } header: {
                 sectionTitle(L10n.tr("Application"))
             }

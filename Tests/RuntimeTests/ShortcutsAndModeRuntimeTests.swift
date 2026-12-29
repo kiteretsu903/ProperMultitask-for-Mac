@@ -481,7 +481,7 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
 
             let menuTitles = controller.statusMenu().items.map(\.title)
             XCTAssertTrue(menuTitles.contains(L10n.tr("Settings…")), "mask=\(mask)")
-            XCTAssertTrue(menuTitles.contains(L10n.tr("Quit ProperTaskbar")), "mask=\(mask)")
+            XCTAssertTrue(menuTitles.contains(L10n.tr("Quit ProperMultitask")), "mask=\(mask)")
             XCTAssertEqual(menuTitles.contains(L10n.tr("Taskbar Style")), t, "mask=\(mask)")
             XCTAssertEqual(menuTitles.contains(L10n.tr("Open App Panel")), !t && a, "mask=\(mask)")
 

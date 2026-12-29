@@ -79,7 +79,7 @@ struct SetupAlertItem: Identifiable, Equatable {
                     symbol: "person.crop.circle.badge.exclamationmark",
                     title: L10n.tr("Login Items"),
                     severity: .optional,
-                    summary: L10n.tr("Approve ProperTaskbar in Login Items to start at login."),
+                    summary: L10n.tr("Approve ProperMultitask in Login Items to start at login."),
                     actionTitle: L10n.tr("Login Items")
                 )
             case .inputRecovery:
