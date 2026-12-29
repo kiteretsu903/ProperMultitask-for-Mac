@@ -2,6 +2,7 @@
 "%1$@ conflicts with Switch to items 1–9 (%2$@)." = "%1$@ conflicts with Switch to items 1–9 (%2$@).";
 "%1$@ conflicts with Window Switcher (%2$@)." = "%1$@ conflicts with Window Switcher (%2$@).";
 "%1$@ is already used by %2$@." = "%1$@ is already used by %2$@.";
+"%1$@ is unavailable because %2$@ cycles windows within the group on this keyboard layout." = "%1$@ is unavailable because %2$@ cycles windows within the group on this keyboard layout.";
 "%1$@ pt bottom gap, %2$@." = "%1$@ pt bottom gap, %2$@.";
 "%1$@ pt bottom gap, %2$@. Restart Rectangle to apply." = "%1$@ pt bottom gap, %2$@. Restart Rectangle to apply.";
 "%1$@, %2$lld windows" = "%1$@, %2$lld windows";

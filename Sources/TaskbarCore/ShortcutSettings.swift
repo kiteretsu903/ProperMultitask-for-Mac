@@ -36,7 +36,8 @@ public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
 
     public static let numberRowKeyCodes: [UInt32] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
     public static let modifierKeyCodes: Set<UInt32> = [54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
-    public static let switcherReservedKeyCodes: Set<UInt32> = [50, 53, 123, 124, 125, 126]
+    public static let switcherCycleKeyCode: UInt32 = 50
+    public static let switcherReservedKeyCodes: Set<UInt32> = [switcherCycleKeyCode, 53, 123, 124, 125, 126]
     public static let defaultAppPanelCustom = KeyCombo(keyCode: 118, modifiers: 0, keyName: "F4")
     public static let commandTabSwitcher = KeyCombo(keyCode: 48, modifiers: commandBit, keyName: "Tab")
     public static let optionTabSwitcher = KeyCombo(keyCode: 48, modifiers: optionBit, keyName: "Tab")
@@ -257,6 +258,14 @@ public struct KeyboardLayoutProfile: Equatable, Hashable, Sendable {
         let actions = switcherActionKeyCodes(for: combo)
         if combo.keyCode == actions.close { return .unavailableAction(.closeWindow) }
         if combo.keyCode == actions.quit { return .unavailableAction(.quitApp) }
+        return nil
+    }
+
+    // The fixed group-cycle key wins over W/Q independently of the recorded trigger.
+    public func switcherCycleConflict(for combo: KeyCombo) -> SwitcherLayoutActionConflict? {
+        let actions = switcherActionKeyCodes(for: combo)
+        if actions.close == KeyCombo.switcherCycleKeyCode { return .closeWindow }
+        if actions.quit == KeyCombo.switcherCycleKeyCode { return .quitApp }
         return nil
     }
 

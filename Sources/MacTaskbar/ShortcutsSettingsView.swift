@@ -1,4 +1,3 @@
-import Carbon.HIToolbox
 import SwiftUI
 import TaskbarCore
 
@@ -65,6 +64,9 @@ import TaskbarCore
             applicationSection
             resetSection
             builtInSection
+        }
+        .onChange(of: model.keyboardLayout) { _, _ in
+            pendingConflict = nil
         }
         .onChange(of: shortcutSettings) { _, _ in
             pendingConflict = nil
@@ -636,6 +638,16 @@ import TaskbarCore
                     .accessibilityIdentifier("shortcut-window-switcher-layout-warning")
             }
 
+            if let conflict = model.windowSwitcherCycleConflict, model.windowSwitcherLayoutConflict != .reservedBySystem {
+                let key = KeyCombo.modifierSymbols(for: activeShortcut.modifiers) + (conflict == .closeWindow ? "W" : "Q")
+                let action = conflict == .closeWindow ? L10n.tr("Close window") : L10n.tr("Quit app")
+                Text(L10n.fmt("%1$@ is unavailable because %2$@ cycles windows within the group on this keyboard layout.", action, key))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("shortcut-window-switcher-cycle-warning")
+            }
+
             if settings.windowSwitcherEnabled && model.controller.windowSwitcher.failed {
                 Text(L10n.fmt("Could not capture %@. Check Accessibility access.", model.keyboardLayout.switcherTitle(for: activeShortcut)))
                     .font(.caption)
@@ -643,6 +655,11 @@ import TaskbarCore
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("shortcut-window-switcher-error")
             }
+        }
+        .onChange(of: model.keyboardLayout) { _, _ in
+            guard pendingConflict != nil else { return }
+            pendingConflict = nil
+            recordingCustom = false
         }
         .onChange(of: shortcutSettings) { _, _ in
             pendingConflict = nil
@@ -802,8 +819,9 @@ import TaskbarCore
         let heldMask = activeShortcut.modifiers & KeyCombo.requiredModifierMask
         let heldMods = KeyCombo.modifierSymbols(for: heldMask)
         let groupMods = KeyCombo.modifierSymbols(for: activeShortcut.switcherGroupModifiers)
-        let withinKey = layout.displayKeyName(forKeyCode: UInt32(kVK_ANSI_Grave), modifiers: heldMask, fallback: "`")
+        let withinKey = layout.displayKeyName(forKeyCode: KeyCombo.switcherCycleKeyCode, modifiers: heldMask, fallback: "`")
         let layoutConflict = model.windowSwitcherLayoutConflict
+        let cycleConflict = model.windowSwitcherCycleConflict
         Group {
             if !settings.windowSwitcherEnabled {
                 ModuleDisabledBanner(
@@ -850,11 +868,11 @@ import TaskbarCore
                             builtInRow(L10n.tr("Navigate grid"), "\(heldMods)← ↑ ↓ →")
                             builtInRow(
                                 L10n.tr("Close window"),
-                                layoutConflict == .unavailableAction(.closeWindow) ? L10n.tr("Unavailable") : "\(heldMods)W"
+                                (cycleConflict == .closeWindow || layoutConflict == .unavailableAction(.closeWindow)) ? L10n.tr("Unavailable") : "\(heldMods)W"
                             )
                             builtInRow(
                                 L10n.tr("Quit app"),
-                                layoutConflict == .unavailableAction(.quitApp) ? L10n.tr("Unavailable") : "\(heldMods)Q"
+                                (cycleConflict == .quitApp || layoutConflict == .unavailableAction(.quitApp)) ? L10n.tr("Unavailable") : "\(heldMods)Q"
                             )
                             builtInRow(L10n.tr("Close panel"), "⎋")
                         }

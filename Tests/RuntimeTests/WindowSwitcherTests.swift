@@ -246,9 +246,13 @@ final class WindowSwitcherTests: XCTestCase {
         XCTAssertEqual(frenchActions.close, UInt32(kVK_ANSI_Z))
         XCTAssertEqual(frenchActions.quit, UInt32(kVK_ANSI_A))
         var keys = SwitcherKeys(shortcut: optA, closeKeyCode: Int(frenchActions.close), quitKeyCode: Int(frenchActions.quit))
-        func send(_ type: CGEventType, _ code: Int, _ flags: CGEventFlags) -> (consume: Bool, command: SwitcherCommand?) {
+        func send(_ type: CGEventType, _ code: Int, _ flags: CGEventFlags, letter: Character? = nil) -> (consume: Bool, command: SwitcherCommand?) {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: type == .keyDown)!
             event.flags = flags
+            if let letter {
+                var unit = String(letter).utf16.first!
+                event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
+            }
             return keys.handle(type, event: event)
         }
         XCTAssertEqual(send(.keyDown, kVK_ANSI_A, .maskAlternate).command, .step(1))
@@ -295,6 +299,29 @@ final class WindowSwitcherTests: XCTestCase {
         XCTAssertNil(model.windowSwitcherLayoutConflict)
         XCTAssertFalse(model.sidebarWarning(for: .switcher))
         XCTAssertEqual(model.keyboardLayout.switcherTitle(for: controller.settings.shortcutSettings.switcherShortcut), "⌥A")
+
+        // On Turkish F – Legacy, W shares the physical key for cycling within a group.
+        let turkish = try XCTUnwrap(KeyboardLayout.profile(forInputSourceID: "com.apple.keylayout.Turkish"))
+        for shortcut in [KeyCombo.commandTabSwitcher, .optionTabSwitcher] {
+            XCTAssertEqual(turkish.windowSwitcherValidation(for: shortcut), .valid)
+            XCTAssertTrue(sc.setSwitcherShortcut(shortcut))
+            controller.settings.shortcutSettings = sc
+            controller.updateKeyboardLayout(turkish)
+            XCTAssertNil(model.windowSwitcherLayoutConflict)
+            XCTAssertEqual(model.windowSwitcherCycleConflict, .closeWindow)
+            XCTAssertTrue(model.sidebarWarning(for: .switcher))
+            XCTAssertTrue(model.sidebarWarning(for: .shortcuts))
+            let actions = turkish.switcherActionKeyCodes(for: shortcut)
+            keys = SwitcherKeys(shortcut: shortcut, closeKeyCode: Int(actions.close), quitKeyCode: Int(actions.quit))
+            let flags = CGEventFlags(rawValue: shortcut.modifiers)
+            XCTAssertEqual(send(.keyDown, kVK_Tab, flags).command, .step(1))
+            XCTAssertEqual(send(.keyDown, Int(actions.close), flags, letter: "w").command, .within(1))
+            XCTAssertEqual(send(.keyDown, Int(actions.quit), flags, letter: "q").command, .quit)
+            controller.updateKeyboardLayout(us)
+            XCTAssertNil(model.windowSwitcherCycleConflict)
+            XCTAssertFalse(model.sidebarWarning(for: .switcher))
+            XCTAssertEqual(Settings(suite: suite).shortcutSettings.switcherShortcut, shortcut)
+        }
 
         // US Cmd+Y becoming German Cmd+Z reports reservedBySystem and clears when disabled or switched back.
         let cmdY = KeyCombo(keyCode: 16, modifiers: KeyCombo.commandBit, keyName: "Y")

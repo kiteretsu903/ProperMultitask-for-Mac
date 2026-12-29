@@ -2,6 +2,7 @@
 "%1$@ conflicts with Switch to items 1–9 (%2$@)." = "%1$@ 与“切换到第 1–9 项”（%2$@）冲突。";
 "%1$@ conflicts with Window Switcher (%2$@)." = "%1$@ 与“窗口切换器”（%2$@）冲突。";
 "%1$@ is already used by %2$@." = "%1$@ 已被“%2$@”使用。";
+"%1$@ is unavailable because %2$@ cycles windows within the group on this keyboard layout." = "当前键盘布局下，%2$@用于在组内循环，因此“%1$@”不可用。";
 "%1$@ pt bottom gap, %2$@." = "底部边距 %1$@ pt，%2$@。";
 "%1$@ pt bottom gap, %2$@. Restart Rectangle to apply." = "底部边距 %1$@ pt，%2$@。请重启 Rectangle 以生效。";
 "%1$@, %2$lld windows" = "%1$@，%2$lld 个窗口";

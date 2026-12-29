@@ -49,6 +49,11 @@ struct ShelfCategoryManagerData {
         return keyboardLayout.switcherLayoutConflict(for: settings.shortcutSettings.switcherShortcut)
     }
 
+    var windowSwitcherCycleConflict: SwitcherLayoutActionConflict? {
+        guard settings.windowSwitcherEnabled else { return nil }
+        return keyboardLayout.switcherCycleConflict(for: settings.shortcutSettings.switcherShortcut)
+    }
+
     func binding<Value>(_ key: ReferenceWritableKeyPath<Settings, Value>) -> Binding<Value> {
         Binding(get: { self.settings[keyPath: key] }, set: { self.settings[keyPath: key] = $0 })
     }
@@ -249,12 +254,12 @@ struct ShelfCategoryManagerData {
         case .launchpad:
             return (settings.appPanelEnabled && shelfGestureShowsWarning) || shelfSaveError != nil
         case .switcher:
-            return settings.windowSwitcherEnabled && (controller.windowSwitcher.failed || windowSwitcherLayoutConflict != nil)
+            return settings.windowSwitcherEnabled && (controller.windowSwitcher.failed || windowSwitcherLayoutConflict != nil || windowSwitcherCycleConflict != nil)
         case .gestures:
             return settings.windowGesturesEnabled && windowGestureShowsWarning
         case .shortcuts:
             return shortcutNeedsRecovery || controller.globalShortcut.awaitingPermission ||
-                controller.globalShortcut.hasLayoutConflict || windowSwitcherLayoutConflict != nil
+                controller.globalShortcut.hasLayoutConflict || windowSwitcherLayoutConflict != nil || windowSwitcherCycleConflict != nil
         default:
             return false
         }

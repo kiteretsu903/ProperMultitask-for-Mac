@@ -99,8 +99,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
     private let permission: () -> Bool
     private let registerHotKey: ((UInt32, KeyCombo, UnsafeMutableRawPointer?) -> (OSStatus, (() -> Void)?))?
     private var carbonEventHandler: EventHandlerRef?
-    private var unregisterHotKeys: [() -> Void] = []
-    private var triggerByID: [UInt32: GlobalShortcutTrigger] = [:]
+    private var registrations: [UInt32: (trigger: GlobalShortcutTrigger, unregister: () -> Void)] = [:]
     private var pressedHotKeyIDs = Set<UInt32>()
 
     private(set) var keyboardLayout: KeyboardLayoutProfile = KeyboardLayout.current()
@@ -170,7 +169,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
 
     private var hasActiveLeaseConsumer: Bool {
         guard configured, let leasedHotKeyID else { return false }
-        return triggerByID[leasedHotKeyID] != nil
+        return registrations[leasedHotKeyID] != nil
     }
 
     var appPanelState: ShortcutRegistrationState {
@@ -295,32 +294,37 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
     }
 
     func updateKeyboardLayout(_ layout: KeyboardLayoutProfile) {
-        let previous = keyboardLayout
         keyboardLayout = layout
         guard configured, !paused, !recording else { changed?(); return }
-        // Changing the displayed letter alone must not release registered physical shortcuts.
-        let actions = requestedSettings.activeSingleBindings(
+        // A layout change never changes slot bindings or the modifier monitors.
+        for (action, combo) in requestedSettings.activeSingleBindings(
             stickiesEnabled: requestedStickiesEnabled, runningAppsEnabled: requestedRunningAppsEnabled
-        ).filter { Self.allowsAction($0.0, taskbarEnabled: requestedTaskbarEnabled, appPanelEnabled: requestedAppPanelEnabled) }
-        if !actions.contains(where: { previous.isReservedBySystem($0.1) != layout.isReservedBySystem($0.1) }) {
-            for (action, combo) in actions {
-                if state(for: action).isRegistered {
-                    actionStates[action] = .ready(L10n.fmt("Ready (%@)", layout.title(for: combo)))
-                } else if state(for: action).isLayoutConflict {
-                    actionStates[action] = .layoutConflict(L10n.fmt("%@ is reserved by macOS on the current keyboard layout.", layout.title(for: combo)))
+        ) where Self.allowsAction(action, taskbarEnabled: requestedTaskbarEnabled, appPanelEnabled: requestedAppPanelEnabled) {
+            let id = action.hotKeyID
+            if layout.isReservedBySystem(combo) {
+                registrations.removeValue(forKey: id)?.unregister()
+                pressedHotKeyIDs.remove(id)
+                if leasedHotKeyID == id {
+                    if let current = lease.control.read(), current.enabled, current.matches(combo) {
+                        externallySupersededLaunchpadCombo = combo
+                    }
+                    leasedHotKeyID = nil
+                    activeOwnedLeaseCombo = nil
+                    leaseReleaseError = !lease.release()
                 }
+                actionStates[action] = .layoutConflict(
+                    L10n.fmt("%@ is reserved by macOS on the current keyboard layout.", layout.title(for: combo))
+                )
+            } else if state(for: action).isLayoutConflict {
+                let system = lease.control.read()
+                if let error = register(id: id, trigger: .action(action), combo: combo, system: system) {
+                    actionStates[action] = .failed(error)
+                }
+            } else if state(for: action).isRegistered {
+                actionStates[action] = .ready(L10n.fmt("Ready (%@)", layout.title(for: combo)))
             }
-            changed?()
-            return
         }
-        configured = false
-        configure(
-            settings: requestedSettings,
-            taskbarEnabled: requestedTaskbarEnabled,
-            appPanelEnabled: requestedAppPanelEnabled,
-            stickiesEnabled: requestedStickiesEnabled,
-            runningAppsEnabled: requestedRunningAppsEnabled
-        )
+        changed?()
     }
 
     func configure(
@@ -408,36 +412,10 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
             activeOwnedLeaseCombo = nil
         }
 
-        var leaseAcquisitionError: String?
-        if !keepOwnedLease {
-            if lease.release() {
-                leaseReleaseError = false
-            } else {
-                leaseReleaseError = true
-            }
-        }
-
-        if let match = matchingSystem, !keepOwnedLease {
-            let preserveExternal = externallySupersededLaunchpadCombo?.sameBinding(match.combo) == true
-            if preserveExternal {
-                // External edits to the system Launchpad hotkey stay intact until
-                // the user re-assigns the binding or explicitly retries.
-            } else if lease.pending {
-                leaseAcquisitionError = L10n.tr("Launchpad shortcut needs restoration.")
-            } else {
-                if allowSystemOverride, currentSystemHotKey?.enabled == true {
-                    onWillAcquireSystemHotKeyLease?()
-                }
-                do {
-                    try lease.acquire(match.combo, allowed: allowSystemOverride)
-                    leaseReleaseError = false
-                    leasedHotKeyID = match.id
-                } catch {
-                    leaseAcquisitionError = error.localizedDescription
-                }
-            }
-        } else if let match = matchingSystem, keepOwnedLease {
-            leasedHotKeyID = match.id
+        if keepOwnedLease {
+            leasedHotKeyID = matchingSystem?.id
+        } else {
+            leaseReleaseError = !lease.release()
         }
 
         configured = true
@@ -461,48 +439,12 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         }
 
         var failedSlots: [Int] = []
-        let context = Unmanaged.passUnretained(self).toOpaque()
-
         for entry in candidates {
-            if let match = matchingSystem, entry.id == match.id, let leaseAcquisitionError {
+            if let error = register(id: entry.id, trigger: entry.trigger, combo: entry.combo, system: currentSystemHotKey) {
                 switch entry.trigger {
-                case .action(let action):
-                    actionStates[action] = .failed(leaseAcquisitionError)
-                case .taskbarSlot(let slot):
-                    failedSlots.append(slot)
+                case .action(let action): actionStates[action] = .failed(error)
+                case .taskbarSlot(let slot): failedSlots.append(slot)
                 }
-                continue
-            }
-
-            let (status, unregisterClosure) = registerSingleHotKey(id: entry.id, combo: entry.combo, context: context)
-            guard status == noErr, let unregisterClosure else {
-                if entry.id == leasedHotKeyID {
-                    leasedHotKeyID = nil
-                    activeOwnedLeaseCombo = nil
-                    if !lease.release() {
-                        leaseReleaseError = true
-                    }
-                }
-                let message = Self.errorDescription(for: status)
-                switch entry.trigger {
-                case .action(let action):
-                    actionStates[action] = .failed(message)
-                case .taskbarSlot(let slot):
-                    failedSlots.append(slot)
-                }
-                continue
-            }
-
-            if entry.id == leasedHotKeyID {
-                activeOwnedLeaseCombo = entry.combo
-            }
-            unregisterHotKeys.append(unregisterClosure)
-            triggerByID[entry.id] = entry.trigger
-            switch entry.trigger {
-            case .action(let action):
-                actionStates[action] = .ready(L10n.fmt("Ready (%@)", keyboardLayout.title(for: entry.combo)))
-            case .taskbarSlot(let slot):
-                registeredSlotNumbers.insert(slot)
             }
         }
 
@@ -626,7 +568,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
 
     @discardableResult
     func receiveHotKey(id: UInt32, kind: UInt32) -> Bool {
-        guard configured, !paused, !recording, let trigger = triggerByID[id] else { return false }
+        guard configured, !paused, !recording, let trigger = registrations[id]?.trigger else { return false }
         if kind == UInt32(kEventHotKeyReleased) {
             pressedHotKeyIDs.remove(id)
             return true
@@ -862,6 +804,41 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         secondaryLocalMonitor = nil
     }
 
+    private func register(
+        id: UInt32, trigger: GlobalShortcutTrigger, combo: KeyCombo, system: ShelfSystemHotKeyState?
+    ) -> String? {
+        if let system, system.matches(combo), leasedHotKeyID != id,
+           externallySupersededLaunchpadCombo?.sameBinding(combo) != true {
+            if lease.pending { return L10n.tr("Launchpad shortcut needs restoration.") }
+            if allowSystemOverride && system.enabled { onWillAcquireSystemHotKeyLease?() }
+            do {
+                try lease.acquire(combo, allowed: allowSystemOverride)
+                leaseReleaseError = false
+                leasedHotKeyID = id
+            } catch {
+                return error.localizedDescription
+            }
+        }
+        let (status, release) = registerSingleHotKey(id: id, combo: combo, context: Unmanaged.passUnretained(self).toOpaque())
+        guard status == noErr, let release else {
+            if leasedHotKeyID == id {
+                leasedHotKeyID = nil
+                activeOwnedLeaseCombo = nil
+                leaseReleaseError = !lease.release()
+            }
+            return Self.errorDescription(for: status)
+        }
+        if leasedHotKeyID == id { activeOwnedLeaseCombo = combo }
+        registrations[id] = (trigger, release)
+        switch trigger {
+        case .action(let action):
+            actionStates[action] = .ready(L10n.fmt("Ready (%@)", keyboardLayout.title(for: combo)))
+        case .taskbarSlot(let slot):
+            registeredSlotNumbers.insert(slot)
+        }
+        return nil
+    }
+
     private func registerSingleHotKey(
         id: UInt32,
         combo: KeyCombo,
@@ -913,8 +890,8 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         slotOverlayMonitorPendingPermission = false
         slotOverlayMonitorFailed = false
         leasedHotKeyID = nil
-        for release in unregisterHotKeys { release() }
-        unregisterHotKeys.removeAll()
+        for entry in registrations.values { entry.unregister() }
+        registrations.removeAll()
         if let carbonEventHandler {
             RemoveEventHandler(carbonEventHandler)
             self.carbonEventHandler = nil
@@ -924,7 +901,6 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         globalMonitor = nil
         localMonitor = nil
         removeSecondaryCancelMonitors()
-        triggerByID.removeAll()
         pressedHotKeyIDs.removeAll()
         registeredSlotNumbers.removeAll()
         setDoubleTapState(.idle)

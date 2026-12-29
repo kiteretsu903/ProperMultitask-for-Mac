@@ -99,7 +99,7 @@ struct SwitcherKeys {
                 command = .arrow(dx: 0, dy: -1)
             } else if key == kVK_DownArrow && modifiers == heldModifiers {
                 command = .arrow(dx: 0, dy: 1)
-            } else if key == kVK_ANSI_Grave && modifiers.subtracting(.maskShift) == heldModifiers {
+            } else if key == Int(KeyCombo.switcherCycleKeyCode) && modifiers.subtracting(.maskShift) == heldModifiers {
                 command = .within(direction)
             } else {
                 active = false

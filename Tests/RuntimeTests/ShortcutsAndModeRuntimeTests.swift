@@ -139,7 +139,7 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         XCTAssertFalse(failing.needsPermissionRetry)
     }
 
-    func testDoubleTapRightCommandStateMachine() {
+    func testDoubleTapRightCommandStateMachine() throws {
         let dir = tempDir("dtap-rt-")
         defer { try? FileManager.default.removeItem(at: dir) }
         let fixture = StubHotKeyControl(enabled: true)
@@ -185,6 +185,23 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         tap(54, at: 20.14)
         tap(54, at: 30.0); tap(54, at: 30.55)
         XCTAssertTrue(triggers.isEmpty)
+
+        let us = try XCTUnwrap(KeyboardLayout.profile(forInputSourceID: "com.apple.keylayout.US"))
+        let german = try XCTUnwrap(KeyboardLayout.profile(forInputSourceID: "com.apple.keylayout.German"))
+        var settings = ShortcutSettings.defaults
+        let cmdY = KeyCombo(keyCode: 16, modifiers: KeyCombo.commandBit, keyName: "Y")
+        settings.assign(cmdY, to: .openSettings)
+        fixture.state = .init(keyCode: cmdY.keyCode, modifiers: cmdY.modifiers, enabled: true)
+        global.updateKeyboardLayout(us)
+        global.configure(settings: settings, stickiesEnabled: true)
+        XCTAssertFalse(fixture.state.enabled)
+        tap(54, at: 40)
+        global.updateKeyboardLayout(german)
+        tap(54, at: 40.12)
+        XCTAssertEqual(triggers, [.action(.toggleAppPanel)])
+        XCTAssertTrue(fixture.state.enabled)
+        global.updateKeyboardLayout(us)
+        XCTAssertFalse(fixture.state.enabled)
     }
 
     func testIndependentModuleShortcutFilteringCombinationsAndReconciliation() async throws {
@@ -286,6 +303,12 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         XCTAssertEqual(registrationCount, initialRegistrations)
         XCTAssertEqual(layoutManager.state(for: .openSettings), .ready(L10n.fmt("Ready (%@)", "⌥Q")))
 
+        let settingsID = ShortcutAction.openSettings.hotKeyID
+        XCTAssertTrue(layoutManager.receiveHotKey(id: settingsID, kind: UInt32(kEventHotKeyPressed)))
+        layoutManager.handleSlotHoldInput(type: .flagsChanged, modifierFlags: .option)
+        try await Task.sleep(for: .milliseconds(240))
+        XCTAssertTrue(layoutManager.slotOverlayVisible)
+
         // Switching to German QWERTZ makes keyCode 16 + Cmd = Cmd+Z (reserved): must NOT register/hijack,
         // must report layoutConflict (not registration failure), and must keep settings intact.
         layoutManager.updateKeyboardLayout(german)
@@ -294,6 +317,15 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         XCTAssertTrue(layoutManager.state(for: .toggleAppPanel).isLayoutConflict)
         XCTAssertFalse(layoutManager.hasRegistrationFailure)
         XCTAssertEqual(layoutManager.requestedSettings.bindings[.toggleAppPanel], cmdY)
+
+        XCTAssertEqual(registrationCount, initialRegistrations)
+        XCTAssertFalse(layoutManager.receiveHotKey(id: settingsID, kind: UInt32(kEventHotKeyPressed)))
+        XCTAssertTrue(layoutManager.receiveHotKey(id: settingsID, kind: UInt32(kEventHotKeyReleased)))
+        XCTAssertTrue(layoutManager.slotOverlayVisible)
+        layoutManager.updateKeyboardLayout(us)
+        XCTAssertEqual(registrationCount, initialRegistrations + 1)
+        XCTAssertTrue(layoutManager.slotOverlayVisible)
+        layoutManager.updateKeyboardLayout(german)
 
         // Disabling App Panel while on German suppresses the layoutConflict for that disabled module.
         layoutManager.configure(settings: layoutSettings, taskbarEnabled: true, appPanelEnabled: false, stickiesEnabled: true)
