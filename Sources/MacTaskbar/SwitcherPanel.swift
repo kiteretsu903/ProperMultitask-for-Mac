@@ -3,6 +3,40 @@ import SwiftUI
 import AVFoundation
 import TaskbarCore
 
+struct SwitcherShape: InsettableShape {
+    let contour: ConcentricCapsule
+    var insetAmount: CGFloat = 0
+
+    func inset(by amount: CGFloat) -> Self {
+        Self(contour:contour,insetAmount:insetAmount+amount)
+    }
+
+    func path(in rect: CGRect) -> Path {
+        Path(contour.inset(by:insetAmount).path(in:rect.insetBy(dx:insetAmount,dy:insetAmount)))
+    }
+}
+
+struct SwitcherHighlight: View {
+    let contour: ConcentricCapsule
+    let style: TaskbarStyle
+    let fill: Color
+
+    var body: some View {
+        let shape = SwitcherShape(contour:contour)
+        if style.usesLiquidGlass, #available(macOS 26, *) {
+            let glass = style.dark ? Glass.regular : .clear
+            shape.fill(fill)
+                .overlay {
+                    Color.clear.glassEffect(glass.tint(.white.opacity(style.dark ? 0.18 : 0.48)), in:shape)
+                        .mask(shape.strokeBorder(lineWidth:2))
+                }
+        } else {
+            shape.fill(fill)
+                .overlay(shape.strokeBorder(.white.opacity(style.dark ? 0.18 : 0.38),lineWidth:0.5))
+        }
+    }
+}
+
 private final class SwitcherDocument: NSView {
     override var isFlipped: Bool { true }
 }
@@ -60,6 +94,7 @@ private final class SwitcherThumbnail: NSView {
                 for badge in rows[row] {
                     let capsule = NSView(frame:CGRect(x:x,y:y,width:badge.frame.width,height:height))
                     capsule.wantsLayer = true
+                    capsule.layer!.cornerCurve = .continuous
                     capsule.layer!.cornerRadius = height/2
                     capsule.layer!.backgroundColor = NSColor.black.withAlphaComponent(style.usesLiquidGlass ? 0.65 : 0.72).cgColor
                     badge.frame.origin = CGPoint(x:0,y:(height-badge.frame.height)/2)
@@ -130,7 +165,6 @@ private final class SwitcherThumbnail: NSView {
     }
     private let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     private var highlight = NSView()
-    private var highlightShape: CAShapeLayer?
     private var selection: Int?
     private var titles: [Int:NSTextField] = [:]
     private var images: [Int:SwitcherThumbnail] = [:]
@@ -397,25 +431,12 @@ private final class SwitcherThumbnail: NSView {
         let plate = layout.plate(for:index)
         let target = plate.height <= layout.viewport.height ? plate : frame
         document.scrollToVisible(target.insetBy(dx:0,dy:-shadowMargin))
-        let contour: ConcentricCapsule
-        if case .application = items[index].id { contour = SwitcherLayout.capsuleContour }
-        else { contour = SwitcherLayout.selectionContour }
-        let bounds = CGRect(origin:.zero,size:frame.size)
-        let path: CGPath
-        if style.usesLiquidGlass {
-            let ring = CGMutablePath()
-            ring.addPath(contour.path(in:bounds))
-            ring.addPath(contour.inset(by:2).path(in:bounds.insetBy(dx:2,dy:2)))
-            path = ring
-        } else {
-            path = contour.inset(by:0.25).path(in:bounds.insetBy(dx:0.25,dy:0.25))
-        }
         if sameGroup {
             let layer = highlight.layer!
             let start = layer.presentation() ?? layer
             let position = start.position, size = start.frame.size
             highlight.frame = frame
-            highlightShape?.path = path
+            highlight.layoutSubtreeIfNeeded()
             if animated {
                 // Lay out the glass at its destination once, then animate its container.
                 let scale = CATransform3DMakeScale(size.width/frame.width,size.height/frame.height,1)
@@ -428,31 +449,15 @@ private final class SwitcherThumbnail: NSView {
         highlight = NSView(frame:frame)
         highlight.wantsLayer = true
         let layer = highlight.layer!
-        if style.usesLiquidGlass, #available(macOS 26, *) {
-            layer.cornerCurve = .continuous
-            layer.cornerRadius = contour.effectiveRadius
-            layer.backgroundColor = NSColor(white:dark ? 1 : 0,alpha:dark ? 0.23 : 0.18).cgColor
-            let glass = NSGlassEffectView(frame:highlight.bounds)
-            glass.style = dark ? .regular : .clear
-            glass.cornerRadius = contour.effectiveRadius
-            glass.tintColor = NSColor.white.withAlphaComponent(dark ? 0.18 : 0.48)
-            glass.autoresizingMask = [.width,.height]
-            let mask = CAShapeLayer()
-            mask.path = path
-            mask.fillRule = .evenOdd
-            highlightShape = mask
-            glass.wantsLayer = true
-            glass.layer!.mask = mask
-            highlight.addSubview(glass)
-        } else {
-            let shape = CAShapeLayer()
-            highlightShape = shape
-            shape.path = path
-            shape.fillColor = NSColor(white:dark ? 1 : 0,alpha:dark ? 0.28 : 0.18).cgColor
-            shape.strokeColor = NSColor.white.withAlphaComponent(dark ? 0.18 : 0.38).cgColor
-            shape.lineWidth = 0.5
-            layer.addSublayer(shape)
-        }
+        let contour: ConcentricCapsule
+        if case .application = items[index].id { contour = SwitcherLayout.capsuleContour }
+        else { contour = SwitcherLayout.selectionContour }
+        let fill = dark ? Color.white.opacity(style.usesLiquidGlass ? 0.23 : 0.28) : Color.black.opacity(0.18)
+        let host = NSHostingView(rootView:SwitcherHighlight(contour:contour,style:style,fill:fill))
+        host.sizingOptions = []
+        host.frame = highlight.bounds
+        host.autoresizingMask = [.width,.height]
+        highlight.addSubview(host)
         document.addSubview(highlight,positioned:.below,relativeTo:nil)
         if animated {
             CATransaction.begin()

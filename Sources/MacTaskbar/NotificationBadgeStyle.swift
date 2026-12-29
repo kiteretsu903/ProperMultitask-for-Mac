@@ -57,7 +57,7 @@ enum NotificationBadgeStyle {
 
     static func shelfGridBadgePath(for text: String, tileSize: CGSize, artworkFrame: CGRect) -> (frame: CGRect, path: CGPath) {
         let frame = shelfGridBadgeFrame(for: text, tileSize: tileSize, artworkFrame: artworkFrame)
-        let path = CGPath(roundedRect: frame, cornerWidth: frame.height / 2, cornerHeight: frame.height / 2, transform: nil)
+        let path = Capsule().path(in: frame).cgPath
         return (frame, path)
     }
 

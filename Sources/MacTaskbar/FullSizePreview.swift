@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import TaskbarCore
 
 /// Fade the native window and its shadow together; interruption keeps the live alpha.
@@ -138,8 +139,8 @@ import TaskbarCore
             mask.fillRule = .evenOdd
             let cutout = CGMutablePath()
             cutout.addRect(scrim.bounds)
-            let radius = min(12,hole.width/2,hole.height/2)
-            cutout.addRoundedRect(in:hole,cornerWidth:radius,cornerHeight:radius)
+            let radius = min(PreviewLayout.imageCornerRadius,hole.width/2,hole.height/2)
+            cutout.addPath(RoundedRectangle(cornerRadius:radius).path(in:hole).cgPath)
             mask.path = cutout
             layer.mask = mask
         }

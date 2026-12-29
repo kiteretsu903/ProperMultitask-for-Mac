@@ -299,7 +299,8 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
 
     var body: some View {
         let palette = StickyColorPalette.palette(for: note.color, dark: dark)
-        let capsuleShape = Capsule(style: .continuous)
+        let radius = isFloatingWindow ? StickyStripLayout.cardCornerRadius : StickyStripLayout.titleBarHeight / 2
+        let titleShape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let currentFontSize = note.resolvedFontSize(defaultSize: defaultFontSize)
         let canShrink = Double(currentFontSize) > StickyNote.fontSizeRange.lowerBound + 0.05
         let canGrow = Double(currentFontSize) < StickyNote.fontSizeRange.upperBound - 0.05
@@ -307,10 +308,10 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         let trashRed = dark ? Color(nsColor: .systemRed) : Color(red: 0.82, green: 0.14, blue: 0.16)
 
         ZStack {
-            capsuleShape
+            titleShape
                 .fill(Color(nsColor: palette.titleCapsule))
                 .overlay {
-                    capsuleShape.strokeBorder(Color(nsColor: palette.border), lineWidth: 0.5)
+                    titleShape.strokeBorder(Color(nsColor: palette.border), lineWidth: 0.5)
                 }
 
             HStack(spacing: 5) {
@@ -459,7 +460,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
             .allowsHitTesting(hovered)
         }
         .frame(height: StickyStripLayout.titleBarHeight)
-        .contentShape(capsuleShape)
+        .contentShape(titleShape)
     }
 }
 

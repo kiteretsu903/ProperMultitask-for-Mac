@@ -35,6 +35,9 @@ struct FinderSample: View {
     enum Layout { case standard, documents, pictures }
     var layout: Layout = .standard
     var body: some View {
+        content.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+    var content: some View {
         VStack(spacing: 0) {
             HStack(spacing: height * 0.024) {
                 ForEach([Color.red, .yellow, .green], id: \.self) { color in
@@ -82,7 +85,6 @@ struct FinderSample: View {
         }
         .frame(width: (height * (layout == .standard ? 1.25 : 1.72)).rounded(), height: height)
         .background(Color(nsColor: .windowBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 }
 
@@ -94,7 +96,6 @@ struct SwitcherSizeSample: View {
         let contour = SwitcherLayout.cardContour
         let inset = SwitcherLayout.previewInset
         let radius = SwitcherLayout.selectionContour.effectiveRadius
-        let shape = RoundedRectangle(cornerRadius: radius)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: SwitcherLayout.labelGap) {
                 Image(nsImage: SampleArt.finder).resizable()
@@ -102,29 +103,20 @@ struct SwitcherSizeSample: View {
                 Text(L10n.tr("Documents")).font(.system(size: 13, weight: .semibold)).lineLimit(1)
             }
             .padding(.horizontal, contour.padding).frame(height: contour.span)
-            FinderSample(height: height)
-                .clipShape(RoundedRectangle(cornerRadius: contour.inset(by: inset).effectiveRadius))
+            FinderSample(height: height).content
+                .clipShape(SwitcherShape(contour: contour.inset(by: inset)))
                 .shadow(color: .black.opacity(style.usesLiquidGlass ? (style.dark ? 0.2 : 0.13) : 0), radius: 3, y: 1)
                 .padding([.horizontal, .bottom], inset)
         }
         .background {
             if !style.usesLiquidGlass {
-                RoundedRectangle(cornerRadius: contour.effectiveRadius).fill(.white.opacity(style.dark ? 0.11 : 0.42))
+                SwitcherShape(contour: contour).fill(.white.opacity(style.dark ? 0.11 : 0.42))
             }
         }
         .padding(SwitcherLayout.selectionInset)
         .background {
-            if style.usesLiquidGlass, #available(macOS 26, *) {
-                let glass = style.dark ? Glass.regular : .clear
-                shape.fill(.white.opacity(style.dark ? 0.23 : 0.70))
-                    .overlay {
-                        Color.clear.glassEffect(glass.tint(.white.opacity(style.dark ? 0.18 : 0.48)), in: shape)
-                            .mask(shape.strokeBorder(lineWidth: 2))
-                    }
-            } else {
-                shape.fill(.white.opacity(style.dark ? 0.28 : 0.76))
-                    .overlay(shape.strokeBorder(.white.opacity(style.dark ? 0.18 : 0.38), lineWidth: 0.5))
-            }
+            let opacity = style.usesLiquidGlass ? (style.dark ? 0.23 : 0.70) : (style.dark ? 0.28 : 0.76)
+            SwitcherHighlight(contour: SwitcherLayout.selectionContour, style: style, fill: .white.opacity(opacity))
         }
         .padding(SwitcherLayout.margin)
         .background(PreviewPlate(style: style, radius: radius + SwitcherLayout.margin))
@@ -149,9 +141,9 @@ struct HoverSample: View {
                 Text(L10n.tr("Documents")).font(.system(size: 12, weight: .medium))
                     .frame(maxWidth: .infinity).frame(height: 32)
                     .background {
-                        if style.usesLiquidGlass { PreviewPlate(style: style, radius: 16) }
+                        if style.usesLiquidGlass { PreviewPlate(style: style, radius: PreviewLayout.imageCornerRadius) }
                     }
-                FinderSample(height: height)
+                FinderSample(height: height).content
                     .clipShape(RoundedRectangle(cornerRadius: PreviewLayout.imageCornerRadius))
             }
             .fixedSize().padding(PreviewLayout.imageInset)

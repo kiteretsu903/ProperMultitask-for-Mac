@@ -662,7 +662,7 @@ private struct TrafficLightGlyph: View {
                 .frame(width:geometry.title.width,height:geometry.title.height)
                 .allowedDynamicRange(.standard)
                 .background {
-                    if card.style.usesLiquidGlass { PreviewPlate(style:card.style,radius:16) }
+                    if card.style.usesLiquidGlass { PreviewPlate(style:card.style,radius:PreviewLayout.imageCornerRadius) }
                 }
                 .contentShape(Rectangle()).help(card.displayName)
                 .position(position(geometry.title))
