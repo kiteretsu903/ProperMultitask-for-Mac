@@ -199,7 +199,8 @@ import XCTest
         let source = HoverPopoverPose(plateFrame: anchor.offsetBy(dx: -180, dy: 60), alpha: 1)
         let popover = RunningAppsController()
         defer { popover.hide(animated: false) }
-        popover.open(at: anchor, on: screen, style: TaskbarStyle(), mode: .hover, handoffFrom: source)
+        popover.onWillPresent = { _, _ in source }
+        popover.open(at: anchor, on: screen, style: TaskbarStyle(), mode: .hover)
         let display = try XCTUnwrap(popover.displayID)
         let before = try XCTUnwrap(popover.visiblePlatePose(on: display))
         popover.updateSnapshot(sampleSnapshot())

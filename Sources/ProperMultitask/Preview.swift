@@ -681,12 +681,13 @@ enum PreviewAction: CaseIterable, Hashable {
         guard let panel else { return 0 }
         return motions[panel.windowNumber]?.visibleAlpha ?? panel.alphaValue
     }
-    private var visibleFrame: NSRect? {
+    private var visibleFrame: NSRect? { plateFrame(forHandoff: false) }
+    private func plateFrame(forHandoff: Bool) -> NSRect? {
         guard let panel else { return nil }
         let number = panel.windowNumber
         if let motion = motions[number], let dest = motionDestinations[number] {
             return HoverPopoverPose.livePlateFrame(
-                visualWindowFrame: motion.visibleFrame,
+                visualWindowFrame: forHandoff ? motion.handoffFrame : motion.visibleFrame,
                 restingWindowFrame: dest,
                 shadowInset: PreviewChrome.shadowInset
             )
@@ -694,7 +695,7 @@ enum PreviewAction: CaseIterable, Hashable {
         return panel.frame.insetBy(dx: PreviewChrome.shadowInset, dy: PreviewChrome.shadowInset)
     }
     func visiblePlatePose(on displayID: UInt32) -> HoverPopoverPose? {
-        if let panel, self.displayID == displayID, panel.isVisible, let plate = visibleFrame {
+        if let panel, self.displayID == displayID, panel.isVisible, let plate = plateFrame(forHandoff: true) {
             let alpha = presentationAlpha
             guard !plate.isEmpty, alpha > 0.001 else { return nil }
             return HoverPopoverPose(plateFrame: plate, alpha: alpha)
@@ -708,7 +709,7 @@ enum PreviewAction: CaseIterable, Hashable {
             let alpha: CGFloat
             if let motion = motions[number], let dest = motionDestinations[number] {
                 plate = HoverPopoverPose.livePlateFrame(
-                    visualWindowFrame: motion.visibleFrame,
+                    visualWindowFrame: motion.handoffFrame,
                     restingWindowFrame: dest,
                     shadowInset: PreviewChrome.shadowInset
                 )
@@ -730,6 +731,8 @@ enum PreviewAction: CaseIterable, Hashable {
         ).contains(point)
     }
     func containsHoverPoint(_ point: NSPoint) -> Bool {
+        // Click-opened groups keep their anchor even when no hover is pending.
+        if preparingAnchorRect.contains(point) || anchorRect.contains(point) { return true }
         if let frame = visibleFrame, panel?.isVisible == true,
            HoverPopoverMotion.containsHoverPoint(point, plateFrame: frame, anchorRect: anchorRect) {
             return true

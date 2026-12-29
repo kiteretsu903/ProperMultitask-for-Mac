@@ -1,5 +1,6 @@
 import AppKit
 import QuartzCore
+import struct SwiftUI.Spring
 
 @MainActor private final class PanelMotionHost: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -104,6 +105,10 @@ enum PanelMotionCurve {
             fade.duration = fadeDuration; fade.timingFunction = CAMediaTimingFunction(name:.easeOut)
             fade.fillMode = .forwards; fade.isRemovedOnCompletion = false
             ShelfMotionRate.configure(fade)
+            let start = layer.convertTime(CACurrentMediaTime(), from: nil)
+            move.beginTime = start
+            scale.beginTime = start
+            fade.beginTime = start
             layer.add(move,forKey:"panel-motion-position")
             layer.add(scale,forKey:"panel-motion-transform")
             layer.add(fade,forKey:"panel-motion-opacity")
@@ -125,6 +130,18 @@ enum PanelMotionCurve {
         return NSRect(x:envelope.minX+layer.position.x,y:envelope.minY+layer.position.y,
                       width:destination.width*layer.transform.m11,height:destination.height*layer.transform.m22)
     }
+    /// A new window takes over on the next display update. The presentation
+    /// layer still reports the last composited frame, which can be far behind
+    /// on a wide resize. Continue the outgoing spring on its own layer clock.
+    var handoffFrame: NSRect {
+        guard !finished, let layer = content.layer, let screen = panel?.screen,
+              let move = layer.animation(forKey: "panel-motion-position") as? CASpringAnimation else {
+            return visibleFrame
+        }
+        let spring = Spring(mass: move.mass, stiffness: move.stiffness, damping: move.damping)
+        let time = layer.convertTime(CACurrentMediaTime() + screen.minimumRefreshInterval, from: nil) - move.beginTime
+        return spring.value(fromValue: source, toValue: destination, initialVelocity: .zero, time: time)
+    }
     var visibleAlpha: CGFloat {
         finished ? (panel?.alphaValue ?? destinationAlpha) :
             (content.layer?.presentation().map { CGFloat($0.opacity) } ?? sourceAlpha)
@@ -139,6 +156,18 @@ enum PanelMotionCurve {
             Self.animationKeys.forEach { layer.removeAnimation(forKey:$0) }
         }
         return (frame,alpha)
+    }
+    /// Keep the live transform on the stationary host for the outgoing fade.
+    /// Restoring the window here would reflow the content at an intermediate size.
+    func freeze() {
+        let pose = interrupt()
+        guard let layer = content.layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.position = NSPoint(x: pose.frame.minX - envelope.minX, y: pose.frame.minY - envelope.minY)
+        layer.transform = CATransform3DMakeScale(pose.frame.width / destination.width, pose.frame.height / destination.height, 1)
+        layer.opacity = Float(pose.alpha)
+        CATransaction.commit()
     }
     func settle() {
         restore(frame: destination, alpha: destinationAlpha)

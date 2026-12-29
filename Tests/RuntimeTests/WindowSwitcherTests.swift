@@ -473,7 +473,7 @@ final class WindowSwitcherTests: XCTestCase {
             NSHostingView(rootView: SwitcherSizeSample(height: height, style: style)).fittingSize.height
         }
         func hover(_ height: CGFloat) -> CGFloat {
-            NSHostingView(rootView: HoverSample(height: height, style: style, showDelay: 100, hideDelay: 100)).fittingSize.height
+            NSHostingView(rootView: HoverSample(height: height, style: style, delay: 100)).fittingSize.height
         }
         XCTAssertEqual(switcher(270) - switcher(170), 100, accuracy: 0.5)
         XCTAssertEqual(hover(320) - hover(120), 200, accuracy: 0.5)
@@ -483,14 +483,15 @@ final class WindowSwitcherTests: XCTestCase {
         let suite = "app.propermultitask.delay." + UUID().uuidString
         let settings = Settings(suite:suite)
         defer { settings.defaults.removePersistentDomain(forName:suite) }
-        settings.previewShowDelay = 320
+        XCTAssertEqual(settings.hoverDelay, 100)
+        settings.hoverDelay = 320
         settings.switcherPreviewHeight = 171
         XCTAssertEqual(settings.switcherShowDelay,180)
         for delay in [0.0,120,400] {
             settings.switcherShowDelay = delay
             let restored = Settings(suite:suite)
             XCTAssertEqual(restored.switcherShowDelay,delay)
-            XCTAssertEqual(restored.previewShowDelay,320)
+            XCTAssertEqual(restored.hoverDelay,320)
             XCTAssertEqual(restored.switcherPreviewHeight,171)
         }
     }

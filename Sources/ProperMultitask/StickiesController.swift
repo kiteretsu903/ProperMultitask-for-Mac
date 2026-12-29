@@ -90,7 +90,7 @@ import TaskbarCore
     var isLockedOpen: Bool { mode == .locked }
     var noteCount: Int { document.notes.count }
 
-    var onWillPresent: (() -> Void)?
+    var onWillPresent: ((UInt32?, PresentationMode) -> HoverPopoverPose?)?
     var onPresentationChanged: (() -> Void)?
     var onDataChanged: (() -> Void)?
     var onOpenSettings: (() -> Void)?
@@ -117,9 +117,6 @@ import TaskbarCore
     private var currentScreen: NSScreen?
     private var lastUsedColor: StickyColor = .yellow
 
-    private var hoverSchedule: DispatchWorkItem?
-    private var hoverTargetDisplayID: UInt32?
-    private var hoverRevision = 0
     private var hoverDismissWork: DispatchWorkItem?
 
     private var saveDebounce: DispatchWorkItem?
@@ -167,7 +164,6 @@ import TaskbarCore
             _ = handoffMotion?.interrupt()
             handoffMotion = nil
             handoffMotionDestination = nil
-            hoverSchedule?.cancel()
             hoverDismissWork?.cancel()
             presentationCompletionWork?.cancel()
             idleReleaseWork?.cancel()
@@ -326,59 +322,9 @@ import TaskbarCore
 
     // MARK: - Presentation
 
-    func scheduleHover(anchor: NSRect, screen: NSScreen, style: TaskbarStyle,
-                       cardSize: StickyCardSize, customCardHeight: CGFloat? = nil, showDelay: TimeInterval,
-                       handoffFrom: HoverPopoverPose? = nil) {
-        let targetDisplayID = Self.screenDisplayID(screen)
-        if mode == .locked && displayID == targetDisplayID { return }
-        if mode == .hover && displayID == targetDisplayID {
-            anchorRect = anchor
-            currentScreen = screen
-            stopHoverDismiss()
-            return
-        }
-        if hoverSchedule != nil && hoverTargetDisplayID == targetDisplayID && handoffFrom == nil {
-            anchorRect = anchor
-            currentScreen = screen
-            return
-        }
-        cancelHoverSchedule()
-        hoverRevision &+= 1
-        hoverTargetDisplayID = targetDisplayID
-        let revision = hoverRevision
-        if let handoffFrom {
-            hoverTargetDisplayID = nil
-            guard mode != .locked, NSEvent.pressedMouseButtons == 0 else { return }
-            open(at: anchor, on: screen, style: style, cardSize: cardSize,
-                 customCardHeight: customCardHeight, mode: .hover, handoffFrom: handoffFrom)
-            return
-        }
-        let delay = isVisible ? 0 : max(0, showDelay)
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.hoverRevision == revision else { return }
-            self.hoverSchedule = nil
-            self.hoverTargetDisplayID = nil
-            guard self.mode != .locked else { return }
-            let point = NSEvent.mouseLocation
-            guard anchor.contains(point), NSEvent.pressedMouseButtons == 0 else { return }
-            self.open(at: anchor, on: screen, style: style, cardSize: cardSize,
-                      customCardHeight: customCardHeight, mode: .hover)
-        }
-        hoverSchedule = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-    }
-
-    func cancelHoverSchedule() {
-        hoverRevision &+= 1
-        hoverTargetDisplayID = nil
-        hoverSchedule?.cancel()
-        hoverSchedule = nil
-        presentationGeneration &+= 1
-    }
-
     func toggle(at anchor: NSRect, on screen: NSScreen, style: TaskbarStyle,
                 cardSize: StickyCardSize, customCardHeight: CGFloat? = nil) {
-        cancelHoverSchedule()
+        presentationGeneration &+= 1
         let targetDisplayID = Self.screenDisplayID(screen)
         if mode == .locked && displayID == targetDisplayID {
             hide(animated: true)
@@ -396,7 +342,7 @@ import TaskbarCore
 
     func openLockedAndCreate(at anchor: NSRect, on screen: NSScreen, style: TaskbarStyle,
                              cardSize: StickyCardSize, customCardHeight: CGFloat? = nil) {
-        cancelHoverSchedule()
+        presentationGeneration &+= 1
         let targetDisplayID = Self.screenDisplayID(screen)
         if isVisible && displayID == targetDisplayID {
             if mode == .hover { promoteToLockedOpen() }
@@ -407,39 +353,31 @@ import TaskbarCore
              customCardHeight: customCardHeight, mode: .locked, createAfterLoad: true)
     }
 
-    private func open(at anchor: NSRect, on screen: NSScreen, style: TaskbarStyle,
-                      cardSize: StickyCardSize, customCardHeight: CGFloat?,
-                      mode targetMode: PresentationMode, createAfterLoad: Bool = false,
-                      handoffFrom: HoverPopoverPose? = nil) {
+    func open(at anchor: NSRect, on screen: NSScreen, style: TaskbarStyle,
+              cardSize: StickyCardSize, customCardHeight: CGFloat?,
+              mode targetMode: PresentationMode, createAfterLoad: Bool = false) {
         presentationGeneration &+= 1
         let openGen = presentationGeneration
-        onWillPresent?()
         if !initialLoadDone {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 await self.ensureLoaded()
                 guard self.presentationGeneration == openGen else { return }
                 if targetMode == .hover {
-                    guard NSEvent.pressedMouseButtons == 0 else { return }
-                    if handoffFrom == nil {
-                        guard anchor.contains(NSEvent.mouseLocation) else { return }
-                    }
+                    guard NSEvent.pressedMouseButtons == 0, anchor.contains(NSEvent.mouseLocation) else { return }
                 }
                 self.presentNow(at: anchor, on: screen, style: style, cardSize: cardSize,
-                                customCardHeight: customCardHeight, mode: targetMode, createNew: createAfterLoad,
-                                handoffFrom: handoffFrom)
+                                customCardHeight: customCardHeight, mode: targetMode, createNew: createAfterLoad)
             }
             return
         }
         presentNow(at: anchor, on: screen, style: style, cardSize: cardSize,
-                   customCardHeight: customCardHeight, mode: targetMode, createNew: createAfterLoad,
-                   handoffFrom: handoffFrom)
+                   customCardHeight: customCardHeight, mode: targetMode, createNew: createAfterLoad)
     }
 
     private func presentNow(at anchor: NSRect, on screen: NSScreen, style: TaskbarStyle,
                             cardSize: StickyCardSize, customCardHeight: CGFloat?,
-                            mode targetMode: PresentationMode, createNew: Bool,
-                            handoffFrom: HoverPopoverPose? = nil) {
+                            mode targetMode: PresentationMode, createNew: Bool) {
         let destinationID = Self.screenDisplayID(screen)
         let previousDisplayID = displayID
         let wasVisible = isVisible
@@ -534,6 +472,7 @@ import TaskbarCore
             p.contentView = contentChrome
         }
 
+        let handoffFrom = onWillPresent?(destinationID, targetMode)
         panel = p
         displayID = destinationID
         lastVisibleDisplayID = destinationID
@@ -680,7 +619,7 @@ import TaskbarCore
     }
 
     func dismissForHandoff() {
-        cancelHoverSchedule()
+        presentationGeneration &+= 1
         stopHoverDismiss()
         let hadVisibleState = isVisible || isAnimatingOut || panel?.isVisible == true
         flushDebouncedSaveAsync()
@@ -698,7 +637,7 @@ import TaskbarCore
     }
 
     func hide(animated: Bool = true) {
-        cancelHoverSchedule()
+        presentationGeneration &+= 1
         stopHoverDismiss()
         guard isVisible || isAnimatingOut || panel?.isVisible == true else { return }
         if isAnimatingOut && animated && panel?.isVisible == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -911,7 +850,7 @@ import TaskbarCore
         if let motion = handoffMotion, let dest = handoffMotionDestination {
             guard isVisible && self.displayID == displayID else { return nil }
             let plate = HoverPopoverPose.livePlateFrame(
-                visualWindowFrame: motion.visibleFrame,
+                visualWindowFrame: motion.handoffFrame,
                 restingWindowFrame: dest,
                 plateInsets: Self.plateInsets
             )
@@ -1005,7 +944,7 @@ import TaskbarCore
             self.hide(animated: true)
         }
         hoverDismissWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.01, hideDelay), execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + hideDelay, execute: work)
     }
 
     private func stopHoverDismiss() {

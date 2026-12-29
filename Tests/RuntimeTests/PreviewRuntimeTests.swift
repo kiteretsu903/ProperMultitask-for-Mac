@@ -620,6 +620,7 @@ import XCTest
                      isStillValid: { true }, canCreateWindow: { _ in false }, choose: { _ in }, perform: { _, _ in })
         await settle()
         XCTAssertTrue(preview.isPreparing); XCTAssertNil(preview.panel)
+        XCTAssertTrue(preview.containsHoverPoint(NSPoint(x: anchor.midX, y: anchor.midY)))
         preview.cancelPreparation(); XCTAssertFalse(preview.isPreparing)
         source.finish(item.identity, NSImage(size: item.frame.size)); await settle()
         XCTAssertNil(preview.panel)
@@ -646,7 +647,7 @@ import XCTest
         for w in [w1, w2] { _ = await cached.capture(w.identity) }
 
         let c = TaskbarController(stateDirectory: dir, settingsSuite: suite, readActiveSpaces: { [:] }, snapshotService: cached)
-        c.settings.previewHideDelay = 60; c.stopInventoryRefresh()
+        c.settings.hoverDelay = 60; c.stopInventoryRefresh()
         let mouse = NSEvent.mouseLocation
         let buttonX = mouse.x < display.screen.frame.midX ? display.screen.frame.maxX - 240 : display.screen.frame.minX + 120
         let host = NSWindow(contentRect: NSRect(x: buttonX, y: display.screen.frame.minY + 40, width: 120, height: 32),
@@ -763,7 +764,6 @@ import XCTest
             var copy = w; copy.frame = NSRect(x: 100, y: 100, width: 1600, height: 1000); return copy
         }
         let snapshots = SnapshotService(captureImage: { _, _ in wideImage }, permission: { true }, stageManagerEnabled: { false })
-        for w in pair { _ = await snapshots.capture(w.identity) }
 
         let preview = PreviewController()
         defer { preview.hide(animated: false) }
@@ -772,6 +772,7 @@ import XCTest
                      style: TaskbarStyle(layout: .floating), previewHeight: 200,
                      isStillValid: { true }, canCreateWindow: { _ in false }, choose: { _ in }, perform: { _, _ in })
         try await waitSettled(preview)
+        XCTAssertTrue(preview.containsHoverPoint(NSPoint(x: anchor.midX, y: anchor.midY)))
 
         let panel = try XCTUnwrap(preview.panel)
         let chrome = try XCTUnwrap(panel.contentView as? PreviewChrome)

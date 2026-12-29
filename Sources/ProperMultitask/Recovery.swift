@@ -294,13 +294,10 @@ final class Settings {
         get { defaults.bool(forKey: "autoHideTaskbar") }
         set { defaults.set(newValue,forKey: "autoHideTaskbar"); changed?() }
     }
-    var previewShowDelay: Double {
-        get { bounded("previewShowDelay",in: 0...1500,fallback: 100) }
-        set { defaults.set(newValue,forKey: "previewShowDelay"); changed?() }
-    }
-    var previewHideDelay: Double {
-        get { bounded("previewHideDelay",in: 0...1500,fallback: 100) }
-        set { defaults.set(newValue,forKey: "previewHideDelay"); changed?() }
+    static let hoverDelayRange = 0.0...500.0
+    var hoverDelay: Double {
+        get { bounded("hoverDelay",in: Self.hoverDelayRange,fallback: 100) }
+        set { defaults.set(newValue,forKey: "hoverDelay"); changed?() }
     }
     var edgeToEdgeAppIcons: Bool {
         get { defaults.bool(forKey: "edgeToEdgeAppIcons") }

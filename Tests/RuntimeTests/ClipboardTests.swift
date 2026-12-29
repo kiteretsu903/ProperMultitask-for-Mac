@@ -541,7 +541,7 @@ extension ClipboardTests {
         model.show(at: anchor, screen: screen, id: 1, hover: true)
         XCTAssertFalse(panel.isVisible)
         model.hide(animated: false)
-        model.show(at: anchor, screen: screen, id: 1, hover: true, handoffFrom: pose)
+        model.show(at: anchor, screen: screen, id: 1, hover: true) { pose }
         model.lock()
         XCTAssertEqual(try XCTUnwrap(model.visiblePlatePose).plateFrame.minY, anchor.maxY + HoverPopoverMotion.anchorGap, accuracy: 1)
         XCTAssertTrue(model.locked)

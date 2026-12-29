@@ -411,7 +411,10 @@
 "Hide" = "隐藏";
 "Hide %@ from App Panel" = "从应用面板中隐藏 %@";
 "Hide apps from App Panel" = "从应用面板中隐藏应用";
-"Hide delay" = "隐藏延迟";
+"Hover delay" = "悬停延迟";
+"Hover Behavior" = "悬停行为";
+"Controls how long window previews, Running Apps, Stickies, and Clipboard wait before opening, switching, or hiding." = "设置窗口预览、运行中的应用、便签和剪贴板在显示、切换或隐藏前的等待时间。";
+"Hover to try the delay." = "悬停试试延迟。";
 "Hide details" = "隐藏详细信息";
 "Hide from App Panel" = "从应用面板中隐藏";
 "High" = "高";
@@ -421,7 +424,6 @@
 "Hover over a taskbar button to preview its window." = "将指针悬停在任务栏按钮上即可预览窗口。";
 "Hover" = "悬停";
 "Hover Previews" = "悬停预览";
-"Hover to try the show and hide delays." = "悬停试试显示和隐藏延迟。";
 "How we use this permission" = "我们如何使用此权限";
 "Icon Only" = "仅显示图标";
 "Icons fill capsule height" = "图标填满胶囊高度";

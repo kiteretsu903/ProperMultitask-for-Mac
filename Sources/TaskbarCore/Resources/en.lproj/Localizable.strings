@@ -411,7 +411,10 @@
 "Hide" = "Hide";
 "Hide %@ from App Panel" = "Hide %@ from App Panel";
 "Hide apps from App Panel" = "Hide apps from App Panel";
-"Hide delay" = "Hide delay";
+"Hover delay" = "Hover delay";
+"Hover Behavior" = "Hover Behavior";
+"Controls how long window previews, Running Apps, Stickies, and Clipboard wait before opening, switching, or hiding." = "Controls how long window previews, Running Apps, Stickies, and Clipboard wait before opening, switching, or hiding.";
+"Hover to try the delay." = "Hover to try the delay.";
 "Hide details" = "Hide details";
 "Hide from App Panel" = "Hide from App Panel";
 "High" = "High";
@@ -421,7 +424,6 @@
 "Hover over a taskbar button to preview its window." = "Hover over a taskbar button to preview its window.";
 "Hover" = "Hover";
 "Hover Previews" = "Hover Previews";
-"Hover to try the show and hide delays." = "Hover to try the show and hide delays.";
 "How we use this permission" = "How we use this permission";
 "Icon Only" = "Icon Only";
 "Icons fill capsule height" = "Icons fill capsule height";

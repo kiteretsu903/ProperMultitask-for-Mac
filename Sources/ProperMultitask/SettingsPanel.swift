@@ -301,7 +301,7 @@ struct ShelfCategoryManagerData {
             "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)|\(s.pointerLight)",
             "\(s.outerMargin)|\(s.capsuleGap)|\(s.showAppsLabel)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
-            "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewFullBackdrop)|\(s.previewImageCaching)|\(s.previewSmoothTransition)|\(s.previewStageManagerProtection)|\(controller.snapshots.protectedPreviewBytes)",
+            "\(s.previews)|\(s.previewHeight)|\(s.hoverDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewFullBackdrop)|\(s.previewImageCaching)|\(s.previewSmoothTransition)|\(s.previewStageManagerProtection)|\(controller.snapshots.protectedPreviewBytes)",
             "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)|\(s.shelfNotificationBadges)|\(s.shelfShowMostUsed)|\(shelfSaveError ?? "")",
             "\(controller.shelf.categoryUIRevision)",
             "\(s.taskbarNotificationBadges)",
@@ -959,6 +959,13 @@ struct ShelfCategoryManagerData {
                 }
 
                 Section {
+                    slider(L10n.tr("Hover delay"), model.binding(\Settings.hoverDelay), range: Settings.hoverDelayRange, step: 10, unit: "ms", id: "hover-delay")
+                    note(L10n.tr("Controls how long window previews, Running Apps, Stickies, and Clipboard wait before opening, switching, or hiding."))
+                } header: {
+                    sectionTitle(L10n.tr("Hover Behavior"))
+                }
+
+                Section {
                     PinnedAppsSettings(model: model)
                 } header: {
                     sectionTitle(L10n.tr("Pinned Apps"))
@@ -1089,12 +1096,8 @@ struct ShelfCategoryManagerData {
                     toggle(L10n.tr("Show previews on hover"), \Settings.previews, id: "preview-enabled")
                     slider(L10n.tr("Preview height"), model.binding(\Settings.previewHeight), range: PreviewLayout.heightRange, step: 10, id: "preview-height")
                     if settings.previews {
-                        HoverSample(height: settings.previewHeight, style: settings.style,
-                                    showDelay: settings.previewShowDelay, hideDelay: settings.previewHideDelay)
+                        HoverSample(height: settings.previewHeight, style: settings.style, delay: settings.hoverDelay)
                     }
-                    slider(L10n.tr("Show delay"), model.binding(\Settings.previewShowDelay), range: 0...1500, step: 10, unit: "ms", id: "preview-show-delay")
-                        .disabled(!settings.previews)
-                    slider(L10n.tr("Hide delay"), model.binding(\Settings.previewHideDelay), range: 0...1500, step: 10, unit: "ms", id: "preview-hide-delay")
                     if settings.taskbarEnabled && !model.screenRecordingGranted {
                         VStack(alignment: .leading, spacing: 6) {
                             note(L10n.tr("Window previews need Screen Recording permission."))

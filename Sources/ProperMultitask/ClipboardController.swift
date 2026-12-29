@@ -77,7 +77,6 @@ import TaskbarCore
     private var focus: AXUIElement?
     var canPaste: Bool { focus != nil }
     private var dismissWork: DispatchWorkItem?
-    var hoverWork: DispatchWorkItem?
     weak var cardStrip: NSView?
     private var lastPointer = NSPoint.zero
     var cardStride: CGFloat { options.width + 2 * PreviewLayout.selectionInset }
@@ -392,11 +391,11 @@ import TaskbarCore
         }
     }
 
-    func show(at rect: CGRect, screen: NSScreen, id: UInt32, hover: Bool, handoffFrom source: HoverPopoverPose? = nil) {
+    func show(at rect: CGRect, screen: NSScreen, id: UInt32, hover: Bool, consumeHandoff: () -> HoverPopoverPose? = { nil }) {
         guard !monitor.suspended else { return }
         dismissWork?.cancel()
         dismissWork = nil
-        let interrupted = self.screen == screen && source == nil ? presentationPose : nil
+        let interrupted = self.screen == screen ? presentationPose : nil
         if panel != nil { finishHide() }
         monitor.check()
         anchor = rect
@@ -431,6 +430,8 @@ import TaskbarCore
         p.contentView = view
         panel = p
         resize()
+        view.layoutSubtreeIfNeeded()
+        let source = consumeHandoff()
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             if let source {
                 let frame = p.frame
@@ -463,12 +464,15 @@ import TaskbarCore
         return (live.opacity, live.transform.m42)
     }
 
-    var visiblePlatePose: HoverPopoverPose? {
+    var visiblePlatePose: HoverPopoverPose? { platePose(forHandoff: false) }
+
+    func platePose(forHandoff: Bool) -> HoverPopoverPose? {
         guard let panel, visible else { return nil }
         let inset = PreviewChrome.shadowInset
         if let handoff {
             let plate = HoverPopoverPose.livePlateFrame(
-                visualWindowFrame: handoff.visibleFrame, restingWindowFrame: handoff.destination, shadowInset: inset)
+                visualWindowFrame: forHandoff ? handoff.handoffFrame : handoff.visibleFrame,
+                restingWindowFrame: handoff.destination, shadowInset: inset)
             return HoverPopoverPose(plateFrame: plate, alpha: handoff.visibleAlpha)
         }
         guard let pose = presentationPose else { return nil }
@@ -505,7 +509,6 @@ import TaskbarCore
         onPresentationChanged?()
     }
     func hide(animated: Bool = true) {
-        hoverWork?.cancel()
         guard let p = panel, visible || !animated else { return }
         dismissWork?.cancel()
         dismissWork = nil
@@ -515,7 +518,7 @@ import TaskbarCore
         focus = nil
         locked = false
         if animated, let handoff {
-            handoff.cancel()
+            handoff.freeze()
             self.handoff = nil
         }
         p.allowKeyFocus = false
@@ -568,7 +571,7 @@ import TaskbarCore
                 }
             }
         }
-        if anchor.contains(point) || inside
+        if anchor.contains(point) || inside || (!click && host.holdsHoverSource(on: displayID))
             || (!click && HoverPopoverMotion.hoverBridgeRect(plateFrame: plate, anchorRect: anchor).contains(point))
         {
             dismissWork?.cancel()
@@ -578,7 +581,7 @@ import TaskbarCore
         } else if !locked && dismissWork == nil {
             let item = DispatchWorkItem { [weak self] in self?.hide() }
             dismissWork = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + host.settings.previewHideDelay / 1000, execute: item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + host.settings.hoverDelay / 1000, execute: item)
         }
     }
     func startSearch() {

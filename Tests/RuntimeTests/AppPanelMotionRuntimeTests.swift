@@ -223,7 +223,8 @@ final class AppPanelMotionRuntimeTests: XCTestCase {
         XCTAssertEqual(previewPose.plateFrame.minY, previewAnchor.maxY + HoverPopoverMotion.anchorGap, accuracy: 1)
 
         preview.dismissForHandoff(); XCTAssertNil(preview.panel)
-        stickies.scheduleHover(anchor: stickiesAnchor, screen: screen, style: style, cardSize: .standard, showDelay: 0.5, handoffFrom: previewPose)
+        stickies.onWillPresent = { _, _ in previewPose }
+        stickies.open(at: stickiesAnchor, on: screen, style: style, cardSize: .standard, customCardHeight: nil, mode: .hover)
         XCTAssertTrue(stickies.isVisible && stickies.mode == .hover)
         stickies.promoteToLockedOpen()
         let stickiesPose = try XCTUnwrap(stickies.visiblePlatePose(on: screenID))

@@ -129,8 +129,7 @@ struct SwitcherSizeSample: View {
 struct HoverSample: View {
     let height: CGFloat
     let style: TaskbarStyle
-    let showDelay: Double
-    let hideDelay: Double
+    let delay: Double
     @State private var hovering: Bool?
     @State private var visible = true
 
@@ -155,7 +154,7 @@ struct HoverSample: View {
                 .opacity(visible ? 1 : 0)
                 .overlay {
                     if !visible {
-                        Text(L10n.tr("Hover to try the show and hide delays."))
+                        Text(L10n.tr("Hover to try the delay."))
                             .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }
                 }
@@ -164,14 +163,14 @@ struct HoverSample: View {
                 .onHover { inside in
                     if inside || hovering == true { hovering = inside }
                 }
-                .help(L10n.tr("Hover to try the show and hide delays."))
+                .help(L10n.tr("Hover to try the delay."))
         }
         .padding(.top, 8).frame(maxWidth: .infinity)
         .onChange(of: height) { visible = true; hovering = nil }
         .task(id: hovering) {
             guard let hovering else { return }
             do {
-                try await Task.sleep(for: .milliseconds(hovering ? showDelay : hideDelay))
+                try await Task.sleep(for: .milliseconds(delay))
                 visible = hovering
             } catch { return }
         }

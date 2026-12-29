@@ -114,17 +114,17 @@ import TaskbarCore
     private(set) var inventoryRevision: UInt64 = 0
     private var inventoryStopped = false
     var debounce: DispatchWorkItem?
-    var hover: DispatchWorkItem?
+    private var hover: DispatchWorkItem?
     private var previewHoverRevision = 0
-    private weak var previewHoverButton: TaskButton?
+    private weak var hoverButton: TaskButton?
     private weak var previewAnchorButton: TaskButton?
     private var previewHoverWindows: [WindowIdentity] = []
     private var suppressedPreviewCapsule: (displayID: UInt32,key: String)?
-    private var suppressedUtilityHover: (displayID: UInt32, kind: HoverPopoverKind)?
+    private weak var suppressedUtilityHover: TaskButton?
     var previewDismissTimer: Timer?
     var previewOutsideSince: TimeInterval?
     private var previewWarmup: Task<Void,Never>?
-    var hoverDisplayID: UInt32?
+    private var hoverDisplayID: UInt32?
     var fullscreenDetector = FullscreenDetector()
     var fullscreenFollowup: DispatchWorkItem?
     var admissionFollowup: DispatchWorkItem?
@@ -293,7 +293,7 @@ import TaskbarCore
             if presence.occupiesTaskbar {
                 self.clipboard.hide(animated: false)
                 self.globalShortcut.cancelSlotOverlay()
-                self.cancelPreviewHover(); self.preview.hide(); self.stickies.hide(animated: false); self.runningApps.hide(animated: false)
+                self.cancelPendingHover(); self.preview.hide(); self.stickies.hide(animated: false); self.runningApps.hide(animated: false)
             }
             if self.settings.taskbarEnabled {
                 self.updateFullscreenReveal(renderChanges: false); self.render()
@@ -302,13 +302,8 @@ import TaskbarCore
             }
             self.scheduleBadgeTimerIfNeeded()
         }
-        stickies.onWillPresent = { [weak self] in
-            self?.clipboard.hide(animated: false)
-            self?.globalShortcut.cancelSlotOverlay()
-            self?.cancelPreviewHover()
-            self?.preview.hide()
-            self?.runningApps.hide(animated: false)
-            if self?.shelf.occupied == true { self?.shelf.dismiss(.escape) }
+        stickies.onWillPresent = { [weak self] id, mode in
+            self?.preparePopover(.stickies, on: id, hover: mode == .hover)
         }
         stickies.onPresentationChanged = { [weak self] in
             guard let self else { return }
@@ -350,13 +345,8 @@ import TaskbarCore
             return self.runningAppsMonitor.icon(for: entry, appIcons: self.appIcons)
         }
         runningApps.onRefreshBackgroundApps = { [weak self] in self?.runningAppsMonitor.refreshBackgroundApps() }
-        runningApps.onWillPresent = { [weak self] in
-            self?.clipboard.hide(animated: false)
-            self?.globalShortcut.cancelSlotOverlay()
-            self?.cancelPreviewHover()
-            self?.preview.hide()
-            self?.stickies.hide(animated: false)
-            if self?.shelf.occupied == true { self?.shelf.dismiss(.escape) }
+        runningApps.onWillPresent = { [weak self] id, mode in
+            self?.preparePopover(.runningApps, on: id, hover: mode == .hover)
         }
         runningApps.onPresentationChanged = { [weak self] in
             guard let self else { return }
@@ -506,7 +496,7 @@ import TaskbarCore
                 for id in Array(self.fullscreenReveal.keys) { self.fullscreenReveal[id]?.resetDwell() }
                 self.updateFullscreenReveal(renderChanges: false)
                 if modeChanged || themeChanged || overlayChanged {
-                    self.cancelPreviewHover()
+                    self.cancelPendingHover()
                     self.applyTaskbarAppearance()
                 } else { self.preview.hide() }
                 self.render()
@@ -838,7 +828,7 @@ import TaskbarCore
         hasRenderedInitialScan = false
     }
     private func disableTaskbarSurface() {
-        cancelPreviewHover()
+        cancelPendingHover()
         preview.hide(animated: false)
         runningApps.hide(animated: false)
         runningAppsMonitor.setActive(false)
@@ -1053,7 +1043,7 @@ import TaskbarCore
         clipboard.hide(animated: false)
         stickies.hide(animated:false)
         runningApps.hide(animated:false)
-        cancelPreviewHover()
+        cancelPendingHover()
         preview.hide(animated:false)
         syncMouseMonitors()
     }
@@ -1106,7 +1096,7 @@ import TaskbarCore
     }
     private func handleRunningAppsShortcut() {
         guard settings.taskbarEnabled, settings.runningAppsEnabled else { return }
-        cancelPreviewHover(); preview.hide(animated: false)
+        cancelPendingHover(); preview.hide(animated: false)
         stickies.hide(animated: false)
         if shelf.occupied { shelf.dismiss(.escape) }
         if runningApps.isVisible {
@@ -1118,20 +1108,29 @@ import TaskbarCore
     }
     private func showClipboard(_ bar: BarPanel, hover: Bool) {
         guard settings.taskbarEnabled, let screen = displays.first(where: { $0.geometry.id == bar.displayID })?.screen else { return }
-        let handoff = hover ? activeHoverPopoverPose(on: bar.displayID, excluding: .clipboard) : nil
+        let rect = bar.clipboardButton.isHidden ? bar.frame : screenRect(bar.clipboardButton)
+        clipboard.show(at: rect, screen: screen, id: bar.displayID, hover: hover) {
+            self.preparePopover(.clipboard, on: bar.displayID, hover: hover)
+        }
+    }
+
+    // Sample the outgoing panel after the incoming content is prepared. Its layer
+    // can travel substantially during window creation, layout and AX focus lookup.
+    private func preparePopover(_ kind: HoverPopoverKind, on id: UInt32?, hover: Bool) -> HoverPopoverPose? {
+        let handoff = hover ? id.flatMap { activeHoverPopoverPose(on: $0, excluding: kind) } : nil
         handoff?.dismiss()
-        cancelPreviewHover()
-        preview.hide(animated:false)
-        runningApps.hide(animated:false)
-        stickies.hide(animated:false)
+        cancelPendingHover()
+        preview.hide(animated: false)
+        if kind != .runningApps { runningApps.hide(animated: false) }
+        if kind != .stickies { stickies.hide(animated: false) }
+        if kind != .clipboard { clipboard.hide(animated: false) }
         if shelf.occupied { shelf.dismiss(.escape) }
         globalShortcut.cancelSlotOverlay()
-        let rect = bar.clipboardButton.isHidden ? bar.frame : screenRect(bar.clipboardButton)
-        clipboard.show(at:rect,screen:screen,id:bar.displayID,hover:hover,handoffFrom:handoff?.pose)
+        return handoff?.pose
     }
     private func handleStickyShortcut(_ action: ShortcutAction) {
         guard settings.taskbarEnabled, settings.stickiesEnabled else { return }
-        cancelPreviewHover(); preview.hide(animated: false)
+        cancelPendingHover(); preview.hide(animated: false)
         runningApps.hide(animated: false)
         if shelf.occupied { shelf.dismiss(.escape) }
         if action == .newFloatingSticky {
@@ -1194,7 +1193,7 @@ import TaskbarCore
         if shelf.occupied { shelf.dismiss(.escape) }
         stickies.hide(animated: false)
         runningApps.hide(animated: false)
-        cancelPreviewHover(); preview.hide(animated: false)
+        cancelPendingHover(); preview.hide(animated: false)
         guard let display = targetDisplayForTaskbarShortcut() else { return }
         let ordered = orderedTaskbarWindows(on: display)
         let entries = ordered.map { navigationEntry(for: $0) }
@@ -1224,7 +1223,7 @@ import TaskbarCore
         if shelf.occupied { shelf.dismiss(.escape) }
         stickies.hide(animated: false)
         runningApps.hide(animated: false)
-        cancelPreviewHover(); preview.hide(animated: false)
+        cancelPendingHover(); preview.hide(animated: false)
         let display = slotBadgeDisplayID.flatMap { id in displays.first { $0.geometry.id == id } }
             ?? targetDisplayForTaskbarShortcut()
         guard let display, let panel = panels[display.geometry.id] else { return }
@@ -1402,7 +1401,7 @@ import TaskbarCore
         let start = ProcessInfo.processInfo.systemUptime
         spaceRevision &+= 1
         workArea.cancel()
-        cancelPreviewHover(); preview.hide(); clipboard.hide(animated: false); stickies.hide(animated: false); runningApps.hide(animated: false)
+        cancelPendingHover(); preview.hide(); clipboard.hide(animated: false); stickies.hide(animated: false); runningApps.hide(animated: false)
         let latest = readActiveSpaces()
         let queried = ProcessInfo.processInfo.systemUptime
         // An unavailable display query must not turn a retained inventory into
@@ -2357,10 +2356,10 @@ import TaskbarCore
             self?.updateMousePassthrough(); self?.writeStatus(); self?.scheduleDesktopPreparation()
             self?.updateTaskbarPointerLight(at: NSEvent.mouseLocation)
             if let self, self.settings.autoHideTaskbar || !self.fullscreenHiddenDisplays.isEmpty {
-                self.reconcilePreviewHover()
+                self.reconcileHover()
             }
         }
-        p.shelfButton.enter = { [weak self] in self?.reconcilePreviewHover() }
+        p.shelfButton.enter = { [weak self] in self?.reconcileHover() }
         p.shelfButton.context = { [weak self] in self?.appsContextMenu() ?? AppMenu() }
         p.shelfButton.clicked = { [weak self,weak p] in
             guard let self, let p, self.settings.appPanelEnabled,
@@ -2369,99 +2368,40 @@ import TaskbarCore
             self.runningApps.hide(animated: false)
             self.shelf.toggle(at: self.screenRect(p.shelfButton),on: current.screen,style: self.settings.style)
         }
-        p.runningAppsButton.enter = { [weak self, weak p] in
-            guard let self, let p, self.settings.runningAppsEnabled, !self.shelf.occupied, !self.windowSwitcher.active,
-                  !self.clipboard.locked, !self.stickies.isLockedOpen, !self.runningApps.isLockedOpen,
-                  !self.trackingMenu, self.reorderDisplayID == nil,
-                  NSEvent.pressedMouseButtons == 0,
-                  let current = self.displays.first(where: { $0.geometry.id == p.displayID && $0.uuid == p.displayUUID }) else { return }
-            guard self.settings.runningAppsOpenTrigger == .hover else {
-                self.dismissAllHoverPopovers()
-                return
-            }
-            guard !self.isUtilityHoverSuppressed(.runningApps, displayID: current.geometry.id, at: NSEvent.mouseLocation) else { return }
-            let anchor = self.screenRect(p.runningAppsButton)
-            if let handoff = self.activeHoverPopoverPose(on: current.geometry.id, excluding: .runningApps) {
-                self.cancelPreviewHover()
-                handoff.dismiss()
-                self.runningApps.scheduleHover(
-                    anchor: anchor,
-                    screen: current.screen,
-                    style: self.settings.style,
-                    showDelay: 0,
-                    handoffFrom: handoff.pose
-                )
-            } else {
-                self.cancelPreviewHover()
-                self.preview.hide()
-                if self.stickies.mode == .hover { self.stickies.hide() }
-                self.runningApps.scheduleHover(
-                    anchor: anchor,
-                    screen: current.screen,
-                    style: self.settings.style,
-                    showDelay: self.settings.previewShowDelay / 1000
-                )
-            }
-        }
-        p.runningAppsButton.leave = { [weak self] in
-            let point = NSEvent.mouseLocation
-            self?.updateUtilityHoverSuppression(at: point)
-            self?.runningApps.cancelHoverSchedule()
-            self?.runningApps.pointerEvent(
-                nil,
-                at: point,
-                overButton: false,
-                trackingMenu: self?.trackingMenu ?? false,
-                hideDelay: (self?.settings.previewHideDelay ?? 100) / 1000
-            )
+        for button in [p.runningAppsButton, p.stickiesButton, p.clipboardButton] {
+            button.enter = { [weak self] in self?.pointerDidMove() }
+            button.leave = button.enter
         }
         p.runningAppsButton.context = { [weak self, weak p] in
             guard let self, let p,
                   let current = self.displays.first(where: { $0.geometry.id == p.displayID && $0.uuid == p.displayUUID }) else { return AppMenu() }
-            self.cancelPreviewHover()
+            self.cancelPendingHover()
             self.preview.hide(animated: false)
             return self.runningAppsButtonContextMenu(anchor: self.screenRect(p.runningAppsButton), on: current.screen)
         }
         p.runningAppsButton.clicked = { [weak self, weak p] in
             guard let self, let p, self.settings.runningAppsEnabled,
                   let current = self.displays.first(where: { $0.geometry.id == p.displayID && $0.uuid == p.displayUUID }) else { return }
-            self.cancelPreviewHover()
+            self.cancelPendingHover()
             self.preview.hide(animated: false)
             self.stickies.hide(animated: false)
             if self.shelf.occupied { self.shelf.dismiss(.escape) }
             if self.runningApps.isLockedOpen && self.runningApps.displayID == current.geometry.id {
-                self.suppressUtilityHoverUntilPointerLeaves(.runningApps, displayID: current.geometry.id)
+                self.suppressedUtilityHover = p.runningAppsButton
             }
             self.runningApps.toggle(at: self.screenRect(p.runningAppsButton), on: current.screen, style: self.settings.style)
         }
         p.clipboardButton.clicked = { [weak self,weak p] in
             guard let self, let p else { return }
-            if self.clipboard.locked { self.clipboard.hide() }
-            else if self.clipboard.visible { self.clipboard.lock() }
+            if self.clipboard.locked {
+                self.suppressedUtilityHover = p.clipboardButton
+                self.clipboard.hide()
+            } else if self.clipboard.visible { self.clipboard.lock() }
             else { self.showClipboard(p,hover:false) }
-        }
-        p.clipboardButton.enter = { [weak self,weak p] in
-            guard let self, let p, self.clipboard.options.hover, !self.clipboard.visible else { return }
-            self.clipboard.hoverWork?.cancel()
-            let item = DispatchWorkItem { [weak self,weak p] in
-                guard let self, let p, !self.trackingMenu, !self.shelf.occupied, !self.windowSwitcher.active,
-                      !self.clipboard.visible, !self.clipboard.locked, !self.stickies.isLockedOpen, !self.runningApps.isLockedOpen,
-                      self.screenRect(p.clipboardButton).contains(NSEvent.mouseLocation) else { return }
-                self.showClipboard(p,hover:true)
-            }
-            self.clipboard.hoverWork = item
-            if self.activeHoverPopoverPose(on: p.displayID, excluding: .clipboard) != nil {
-                item.perform()
-            } else {
-                DispatchQueue.main.asyncAfter(deadline:.now()+self.settings.previewShowDelay/1000,execute:item)
-            }
-        }
-        p.clipboardButton.leave = { [weak self] in
-            self?.clipboard.hoverWork?.cancel()
-            self?.clipboard.pointer(NSEvent.mouseLocation,event:nil)
         }
         p.clipboardButton.context = { [weak self,weak p] in
             guard let self, let p else { return AppMenu() }
+            self.cancelPendingHover()
             self.clipboard.hide()
             var menu = self.clipboard.menu()
             menu.command(L10n.tr("Open Clipboard")) { [weak self,weak p] in
@@ -2469,56 +2409,10 @@ import TaskbarCore
             }
             return menu
         }
-        p.stickiesButton.enter = { [weak self, weak p] in
-            guard let self, let p, self.settings.stickiesEnabled, !self.shelf.occupied, !self.windowSwitcher.active,
-                  !self.clipboard.locked, !self.stickies.isLockedOpen, !self.runningApps.isLockedOpen,
-                  !self.trackingMenu, self.reorderDisplayID == nil,
-                  NSEvent.pressedMouseButtons == 0,
-                  let current = self.displays.first(where: { $0.geometry.id == p.displayID && $0.uuid == p.displayUUID }) else { return }
-            guard self.settings.stickiesOpenTrigger == .hover else {
-                self.dismissAllHoverPopovers()
-                return
-            }
-            guard !self.isUtilityHoverSuppressed(.stickies, displayID: current.geometry.id, at: NSEvent.mouseLocation) else { return }
-            let anchor = self.screenRect(p.stickiesButton)
-            if let handoff = self.activeHoverPopoverPose(on: current.geometry.id, excluding: .stickies) {
-                self.cancelPreviewHover()
-                handoff.dismiss()
-                self.stickies.scheduleHover(
-                    anchor: anchor,
-                    screen: current.screen,
-                    style: self.settings.style,
-                    cardSize: self.settings.stickiesCardSize,
-                    customCardHeight: self.settings.stickiesCardHeight.map { CGFloat($0) },
-                    showDelay: 0,
-                    handoffFrom: handoff.pose
-                )
-            } else {
-                self.cancelPreviewHover()
-                self.preview.hide()
-                if self.runningApps.mode == .hover { self.runningApps.hide() }
-                self.stickies.scheduleHover(
-                    anchor: anchor,
-                    screen: current.screen,
-                    style: self.settings.style,
-                    cardSize: self.settings.stickiesCardSize,
-                    customCardHeight: self.settings.stickiesCardHeight.map { CGFloat($0) },
-                    showDelay: self.settings.previewShowDelay / 1000
-                )
-            }
-        }
-        p.stickiesButton.leave = { [weak self] in
-            let point = NSEvent.mouseLocation
-            self?.updateUtilityHoverSuppression(at: point)
-            self?.stickies.cancelHoverSchedule()
-            self?.stickies.pointerEvent(nil, at: point, overButton: false,
-                                        trackingMenu: self?.trackingMenu ?? false,
-                                        hideDelay: (self?.settings.previewHideDelay ?? 100) / 1000)
-        }
         p.stickiesButton.context = { [weak self, weak p] in
             guard let self, let p,
                   let current = self.displays.first(where: { $0.geometry.id == p.displayID && $0.uuid == p.displayUUID }) else { return AppMenu() }
-            self.cancelPreviewHover()
+            self.cancelPendingHover()
             self.preview.hide(animated: false)
             self.runningApps.hide(animated: false)
             return self.stickiesContextMenu(anchor: self.screenRect(p.stickiesButton), on: current.screen)
@@ -2526,11 +2420,11 @@ import TaskbarCore
         p.stickiesButton.clicked = { [weak self, weak p] in
             guard let self, let p, self.settings.stickiesEnabled,
                   let current = self.displays.first(where: { $0.geometry.id == p.displayID && $0.uuid == p.displayUUID }) else { return }
-            self.cancelPreviewHover()
+            self.cancelPendingHover()
             self.preview.hide(animated: false)
             self.runningApps.hide(animated: false)
             if self.stickies.isLockedOpen && self.stickies.displayID == current.geometry.id {
-                self.suppressUtilityHoverUntilPointerLeaves(.stickies, displayID: current.geometry.id)
+                self.suppressedUtilityHover = p.stickiesButton
             }
             self.stickies.toggle(at: self.screenRect(p.stickiesButton), on: current.screen,
                                  style: self.settings.style, cardSize: self.settings.stickiesCardSize,
@@ -2657,7 +2551,7 @@ import TaskbarCore
         }
         updateMousePassthrough()
         if preview.panel != nil || preview.isPreparing {
-            reconcilePreviewHover()
+            reconcileHover()
             schedulePreviewDismiss()
         }
         scheduleBadgeTimerIfNeeded()
@@ -2791,7 +2685,7 @@ import TaskbarCore
         panel.configureFrame(display: display,height: style.panelHeight)
         let allCurrent = taskbarWindows(on: display,space: space)
         if !preparing && shouldHideBar(on: display.geometry.id) {
-            if hoverDisplayID == display.geometry.id { cancelPreviewHover(); hoverDisplayID = nil }
+            if hoverDisplayID == display.geometry.id { cancelPendingHover() }
             preview.hide(on: display.geometry.id)
             if clipboard.displayID == display.geometry.id { clipboard.hide() }
             stickies.hide(on: display.geometry.id)
@@ -2860,7 +2754,7 @@ import TaskbarCore
             button.reorderStarted = { [weak self] in
                 guard let self else { return }
                 self.reorderDisplayID = display.geometry.id
-                self.cancelPreviewHover(); self.preview.hide()
+                self.cancelPendingHover(); self.preview.hide()
                 self.updateMousePassthrough()
             }
             button.reorderEnded = { [weak self] in
@@ -2938,7 +2832,7 @@ import TaskbarCore
                     self.leaveHoverPreview(button: b)
                 }
                 b.fileDragEntered = { [weak self] in
-                    self?.cancelPreviewHover(); self?.preview.hide()
+                    self?.cancelPendingHover(); self?.preview.hide()
                 }
                 b.fileDragActivate = { [weak self] in
                     guard let self, !self.shouldHideBar(on: display.geometry.id) else { return }
@@ -2965,8 +2859,8 @@ import TaskbarCore
             if let existing = reusable.removeValue(forKey: key) {
                 b = existing
             } else if isPinned, let stub = reusable.removeValue(forKey: "pinned-\(window.bundleID)") {
-                if previewHoverButton === stub || previewAnchorButton === stub {
-                    cancelPreviewHover()
+                if hoverButton === stub || previewAnchorButton === stub {
+                    cancelPendingHover()
                     previewAnchorButton = nil
                     preview.hide()
                 }
@@ -3013,7 +2907,7 @@ import TaskbarCore
                 self.leaveHoverPreview(button:b)
             }
             b.fileDragEntered = { [weak self] in
-                self?.cancelPreviewHover(); self?.preview.hide()
+                self?.cancelPendingHover(); self?.preview.hide()
             }
             b.fileDragActivate = (isPinned || members.count == 1) ? { [weak self] in
                 guard let self, !self.shouldHideBar(on: display.geometry.id),
@@ -3201,14 +3095,15 @@ import TaskbarCore
                 }
             }
         }
+        reconcileHover()
         if runningApps.isVisible {
             let checkButton = !runningApps.isLockedOpen || event == .leftMouseDown || event == .rightMouseDown
             let overRunningAppsButton = checkButton && settings.runningAppsEnabled && panels.values.contains { panel in
                 panel.isVisible && panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending &&
                     !panel.runningAppsButton.isHidden && screenRect(panel.runningAppsButton).contains(point)
             }
-            runningApps.pointerEvent(event, at: point, overButton: overRunningAppsButton,
-                                     trackingMenu: trackingMenu, hideDelay: settings.previewHideDelay / 1000)
+            runningApps.pointerEvent(event, at: point, overButton: overRunningAppsButton || holdsHoverSource(on: runningApps.displayID),
+                                     trackingMenu: trackingMenu, hideDelay: settings.hoverDelay / 1000)
         }
         if clipboard.visible && !trackingMenu { clipboard.pointer(point,event:event) }
         if stickies.isVisible {
@@ -3216,13 +3111,12 @@ import TaskbarCore
                 panel.isVisible && panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending &&
                     !panel.stickiesButton.isHidden && screenRect(panel.stickiesButton).contains(point)
             }
-            stickies.pointerEvent(event, at: point, overButton: overStickiesButton,
-                                  trackingMenu: trackingMenu, hideDelay: settings.previewHideDelay / 1000)
+            stickies.pointerEvent(event, at: point, overButton: overStickiesButton || holdsHoverSource(on: stickies.displayID),
+                                  trackingMenu: trackingMenu, hideDelay: settings.hoverDelay / 1000)
         }
         preview.pointerEvent(event,at:point)
         fileDragProbe.observe(event:event,pressed:NSEvent.pressedMouseButtons != 0,internalDrag:reorderDisplayID != nil)
         updatePreviewHoverSuppression(at: point)
-        updateUtilityHoverSuppression(at: point)
         if workArea.pointerChanged(down: NSEvent.pressedMouseButtons != 0,
                                    dragged: event == .leftMouseDragged || event == .rightMouseDragged) {
             scheduleRefresh()
@@ -3233,7 +3127,6 @@ import TaskbarCore
         runningApps.updateMousePassthrough(at: point)
         preview.reconcileFullSizeHover()
         updateMousePassthrough()
-        reconcilePreviewHover()
         schedulePreviewDismiss()
         updateTaskbarPointerLight(at: point)
         if shelf.occupied {
@@ -3363,12 +3256,12 @@ import TaskbarCore
             previewAnchorButton = nil
         }
         snapshots.setPreviewActive(
-            windowSwitcher.active || previewHoverButton != nil || preview.isPreparing || preview.panel != nil ||
+            windowSwitcher.active || !previewHoverWindows.isEmpty || preview.isPreparing || preview.panel != nil ||
             preview.fullSize.isPreparing || preview.fullSize.panel != nil
         )
     }
-    func cancelPreviewHover() {
-        previewHoverButton = nil; previewHoverWindows = []
+    private func cancelPendingHover() {
+        hoverButton = nil; hoverDisplayID = nil; previewHoverWindows = []
         hover?.cancel(); hover = nil
         previewWarmup?.cancel(); previewWarmup = nil
         preview.cancelPreparation()
@@ -3376,7 +3269,7 @@ import TaskbarCore
         syncPreviewCacheActivity()
     }
     func suppressPreviewUntilPointerLeaves(button: TaskButton,displayID: UInt32,animated: Bool = true) {
-        cancelPreviewHover()
+        cancelPendingHover()
         suppressedPreviewCapsule = (displayID,button.accessibilityIdentifier())
         preview.hide(animated:animated)
     }
@@ -3391,7 +3284,6 @@ import TaskbarCore
     }
     func isPreviewHoverSuppressed(button: TaskButton,displayID: UInt32,at point: NSPoint) -> Bool {
         updatePreviewHoverSuppression(at: point)
-        updateUtilityHoverSuppression(at: point)
         return suppressedPreviewCapsule?.displayID == displayID &&
             suppressedPreviewCapsule?.key == button.accessibilityIdentifier()
     }
@@ -3399,33 +3291,14 @@ import TaskbarCore
         let point = NSEvent.mouseLocation
         // AppKit can deliver A's exit after B's enter, or rebuild tracking areas
         // under a stationary pointer. Neither should cancel B's first frame.
-        if previewHoverButton === button &&
+        if hoverButton === button &&
             !screenRect(button).contains(point) &&
             !preview.containsPreparingBridgePoint(point) {
-            cancelPreviewHover()
+            cancelPendingHover()
         }
         updatePreviewHoverSuppression(at:point)
         schedulePreviewDismiss()
     }
-    private func suppressUtilityHoverUntilPointerLeaves(_ kind: HoverPopoverKind, displayID: UInt32) {
-        suppressedUtilityHover = (displayID, kind)
-    }
-    private func updateUtilityHoverSuppression(at point: NSPoint) {
-        guard let suppressed = suppressedUtilityHover else { return }
-        guard let panel = panels[suppressed.displayID] else {
-            suppressedUtilityHover = nil
-            return
-        }
-        let button = (suppressed.kind == .runningApps) ? panel.runningAppsButton : panel.stickiesButton
-        if button.isHidden || button.window == nil || !screenRect(button).contains(point) {
-            suppressedUtilityHover = nil
-        }
-    }
-    private func isUtilityHoverSuppressed(_ kind: HoverPopoverKind, displayID: UInt32, at point: NSPoint) -> Bool {
-        updateUtilityHoverSuppression(at: point)
-        return suppressedUtilityHover?.displayID == displayID && suppressedUtilityHover?.kind == kind
-    }
-
     private enum HoverPopoverKind {
         case clipboard
         case runningApps
@@ -3438,12 +3311,12 @@ import TaskbarCore
         excluding: HoverPopoverKind
     ) -> (pose: HoverPopoverPose, dismiss: () -> Void)? {
         if excluding != .clipboard, !clipboard.locked, clipboard.displayID == displayID,
-           let pose = clipboard.visiblePlatePose {
+           let pose = clipboard.platePose(forHandoff: true) {
             return (pose, { [weak self] in self?.clipboard.hide(animated: false) })
         }
         if excluding != .runningApps,
            runningApps.mode == .hover,
-           let pose = runningApps.visiblePlatePose(on: displayID) {
+           let pose = runningApps.visiblePlatePose(on: displayID, forHandoff: true) {
             return (pose, { [weak self] in self?.runningApps.dismissForHandoff() })
         }
         if excluding != .stickies,
@@ -3455,100 +3328,102 @@ import TaskbarCore
            preview.panel?.isVisible == true,
            let pose = preview.visiblePlatePose(on: displayID) {
             return (pose, { [weak self] in
-                self?.cancelPreviewHover()
+                self?.cancelPendingHover()
                 self?.preview.dismissForHandoff()
             })
         }
         return nil
     }
 
-    private func dismissAllHoverPopovers() {
-        if previewHoverButton != nil || hover != nil || previewWarmup != nil || preview.isPreparing || preview.panel != nil {
-            cancelPreviewHover()
-            preview.hide()
-        }
-        previewDismissTimer?.invalidate(); previewDismissTimer = nil; previewOutsideSince = nil
-        if !clipboard.locked { clipboard.hide() }
-        if stickies.mode == .hover { stickies.hide() }
-        if runningApps.mode == .hover { runningApps.hide() }
+    func holdsHoverSource(on displayID: UInt32?) -> Bool {
+        hoverButton != nil && hoverDisplayID == displayID
     }
 
-    @discardableResult func dismissPreviewOverAppPanel(at point: NSPoint) -> Bool {
-        // The launcher and click-only utility buttons are explicit destinations, not
-        // part of the corridor that lets the pointer travel from a capsule into its preview.
-        let overNonHoverDestination = panels.values.contains { panel in
-            panel.isVisible && panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending &&
-                (panel.containsLauncher(at: point) ||
-                 (!panel.runningAppsButton.isHidden && settings.runningAppsOpenTrigger == .click && screenRect(panel.runningAppsButton).contains(point)) ||
-                 (!panel.stickiesButton.isHidden && settings.stickiesOpenTrigger == .click && screenRect(panel.stickiesButton).contains(point)))
-        }
-        guard overNonHoverDestination else { return false }
-        dismissAllHoverPopovers()
-        return true
+    private var canHover: Bool {
+        settings.taskbarEnabled && !windowSwitcher.active && !shelf.occupied && !clipboard.locked &&
+            !stickies.isLockedOpen && !runningApps.isLockedOpen && !trackingMenu &&
+            reorderDisplayID == nil && NSEvent.pressedMouseButtons == 0
     }
-    func reconcilePreviewHover() {
+
+    private func scheduleHover(_ work: DispatchWorkItem) {
+        hover = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + settings.hoverDelay / 1000, execute: work)
+    }
+
+    private func utilityHoverTarget(in panel: BarPanel, at point: NSPoint) -> TaskButton? {
+        if settings.runningAppsEnabled, settings.runningAppsOpenTrigger == .hover, runningApps.displayID != panel.displayID,
+           !panel.runningAppsButton.isHidden, screenRect(panel.runningAppsButton).contains(point) {
+            return panel.runningAppsButton
+        }
+        if settings.stickiesEnabled, settings.stickiesOpenTrigger == .hover, stickies.displayID != panel.displayID,
+           !panel.stickiesButton.isHidden, screenRect(panel.stickiesButton).contains(point) {
+            return panel.stickiesButton
+        }
+        if clipboard.options.hover, clipboard.displayID != panel.displayID,
+           !panel.clipboardButton.isHidden, screenRect(panel.clipboardButton).contains(point) {
+            return panel.clipboardButton
+        }
+        return nil
+    }
+
+    private func scheduleUtilityHover(_ button: TaskButton, panel: BarPanel) {
+        guard hoverButton !== button, suppressedUtilityHover !== button else { return }
+        cancelPendingHover()
+        hoverButton = button
+        hoverDisplayID = panel.displayID
+        scheduleHover(DispatchWorkItem { [weak self, weak button, weak panel] in
+            guard let self, let button, self.hoverButton === button else { return }
+            self.cancelPendingHover()
+            guard let panel, self.canHover, panel.isVisible, panel.targetPresented,
+                  !panel.isSliding, !panel.desktopArrivalPending,
+                  self.utilityHoverTarget(in: panel, at: NSEvent.mouseLocation) === button,
+                  let display = self.displays.first(where: { $0.geometry.id == panel.displayID && $0.uuid == panel.displayUUID }) else { return }
+            let settings = self.settings
+            if button === panel.runningAppsButton {
+                self.runningApps.open(at: self.screenRect(button), on: display.screen, style: settings.style, mode: .hover)
+            } else if button === panel.stickiesButton {
+                self.stickies.open(at: self.screenRect(button), on: display.screen, style: settings.style,
+                                   cardSize: settings.stickiesCardSize, customCardHeight: settings.stickiesCardHeight.map { CGFloat($0) },
+                                   mode: .hover)
+            } else {
+                self.showClipboard(panel, hover: true)
+            }
+        })
+    }
+
+    private func reconcileHover() {
         let point = NSEvent.mouseLocation
-        guard !shelf.occupied, !clipboard.locked, !stickies.isLockedOpen, !runningApps.isLockedOpen,
-              !trackingMenu, reorderDisplayID == nil,
-              NSEvent.pressedMouseButtons == 0 else { return }
-        guard let panel = panels.values.first(where: {
+        if let button = suppressedUtilityHover, button.isHidden || !screenRect(button).contains(point) {
+            suppressedUtilityHover = nil
+        }
+        if let button = hoverButton, !screenRect(button).contains(point), !preview.containsPreparingBridgePoint(point) {
+            cancelPendingHover()
+        }
+        guard canHover, let panel = panels.values.first(where: {
             $0.isVisible && $0.targetPresented && !$0.isSliding && !$0.desktopArrivalPending &&
                 $0.frame.insetBy(dx: -4, dy: -4).contains(point)
-        }) else {
-            if previewHoverButton != nil && !preview.containsPreparingBridgePoint(point) { cancelPreviewHover() }
+        }) else { return }
+        if let button = utilityHoverTarget(in: panel, at: point) {
+            scheduleUtilityHover(button, panel: panel)
             return
         }
-        if settings.runningAppsEnabled, !panel.runningAppsButton.isHidden,
-           screenRect(panel.runningAppsButton).contains(point) {
-            if settings.runningAppsOpenTrigger == .hover {
-                if !runningApps.isVisible,
-                   !isUtilityHoverSuppressed(.runningApps, displayID: panel.displayID, at: point) {
-                    panel.runningAppsButton.enter?()
-                }
-            } else {
-                dismissAllHoverPopovers()
-            }
-            return
-        }
-        if settings.stickiesEnabled, !panel.stickiesButton.isHidden,
-           screenRect(panel.stickiesButton).contains(point) {
-            if settings.stickiesOpenTrigger == .hover {
-                if !stickies.isVisible,
-                   !isUtilityHoverSuppressed(.stickies, displayID: panel.displayID, at: point) {
-                    panel.stickiesButton.enter?()
-                }
-            } else {
-                dismissAllHoverPopovers()
-            }
-            return
-        }
-        if dismissPreviewOverAppPanel(at: point) { return }
         guard settings.previews else { return }
         // When transparent preview padding changes mouse passthrough, an enter
         // may be missed. The existing mouse monitor can recover the actual target.
         let button = panel.buttons.first { !$0.isHidden && screenRect($0).contains(point) }
-        if let button {
-            if previewHoverButton !== button { button.enter?() }
-        } else if previewHoverButton != nil && !preview.containsPreparingBridgePoint(point) { cancelPreviewHover() }
+        if let button, hoverButton !== button { button.enter?() }
     }
     func scheduleHoverPreview(_ windows: [TrackedWindow],button: TaskButton,display: DisplayState) {
         let point = NSEvent.mouseLocation
-        guard !windowSwitcher.active, !shelf.occupied, !clipboard.locked, !stickies.isLockedOpen, !runningApps.isLockedOpen,
-              !trackingMenu, settings.previews, NSEvent.pressedMouseButtons == 0,
+        guard canHover, settings.previews,
               screenRect(button).contains(point),
               !isPreviewHoverSuppressed(button: button,displayID: display.geometry.id,at: point) else { return }
         let identities = windows.map(\.identity)
-        guard previewHoverButton !== button || hoverDisplayID != display.geometry.id || previewHoverWindows != identities else { return }
+        guard hoverButton !== button || hoverDisplayID != display.geometry.id || previewHoverWindows != identities else { return }
         let permitted = snapshots.permitted
-        let hasHandoffSource = activeHoverPopoverPose(on: display.geometry.id, excluding: .preview) != nil
-        if !hasHandoffSource || (!permitted && windows.count == 1) {
-            if !clipboard.locked { clipboard.hide() }
-            if stickies.mode == .hover { stickies.hide() }
-            if runningApps.mode == .hover { runningApps.hide() }
-        }
-        cancelPreviewHover()
-        previewHoverButton = button; previewHoverWindows = identities; hoverDisplayID = display.geometry.id
-        if !permitted && windows.count == 1 { preview.hide(); return }
+        cancelPendingHover()
+        if !permitted && windows.count == 1 { return }
+        hoverButton = button; previewHoverWindows = identities; hoverDisplayID = display.geometry.id
         snapshots.beginPreviewSession()
         syncPreviewCacheActivity()
         let revision = previewHoverRevision
@@ -3561,28 +3436,20 @@ import TaskbarCore
         let work = DispatchWorkItem { [weak self,weak button] in
             guard let self else { return }
             let point = NSEvent.mouseLocation
-            guard let button, self.previewHoverRevision == revision, !self.trackingMenu,
-                  !self.shelf.occupied, !self.clipboard.locked, !self.stickies.isLockedOpen, !self.runningApps.isLockedOpen,
-                  NSEvent.pressedMouseButtons == 0, button.window?.isVisible == true,
+            guard let button, self.previewHoverRevision == revision, self.canHover, button.window?.isVisible == true,
                   self.settings.previews, self.screenRect(button).contains(point),
                   !self.isPreviewHoverSuppressed(button: button,displayID: display.geometry.id,at: point) else {
-                if self.previewHoverRevision == revision { self.cancelPreviewHover() }
+                if self.previewHoverRevision == revision { self.cancelPendingHover() }
                 return
             }
             self.showPreview(windows,button: button,display: display,fromHover: true)
         }
-        hover = work
-        let delay = (preview.panel != nil || hasHandoffSource) ? 0 : settings.previewShowDelay / 1000
-        if delay == 0 {
-            DispatchQueue.main.async(execute: work)
-        } else {
-            DispatchQueue.main.asyncAfter(deadline: .now()+delay,execute: work)
-        }
+        scheduleHover(work)
     }
     func showPreview(_ windows: [TrackedWindow], button: TaskButton, display: DisplayState,fromHover: Bool = false) {
         if !fromHover {
             // An explicit group/overflow click always opens its preview.
-            cancelPreviewHover()
+            cancelPendingHover()
             suppressedPreviewCapsule = nil
         }
 
@@ -3635,7 +3502,7 @@ import TaskbarCore
         }
         preview.middleClick = { [weak self] w in
             guard let self, self.settings.middleClickClosesWindow else { return false }
-            self.cancelPreviewHover()
+            self.cancelPendingHover()
             Task { await self.performPreviewAction(.closeWindow,on: w) }
             return true
         }
@@ -3671,7 +3538,7 @@ import TaskbarCore
                      },
                      choose: { [weak self] w in self?.activateFromPreview(w) },
                      perform: { [weak self] w,action in
-                         self?.cancelPreviewHover()
+                         self?.cancelPendingHover()
                          Task { await self?.performPreviewAction(action,on: w) }
                      })
         if preview.isPreparing || preview.cards.map(\.identity) == windows.map(\.identity) {
@@ -3752,14 +3619,14 @@ import TaskbarCore
         let point = NSEvent.mouseLocation
         guard !trackingMenu, preview.panel != nil || preview.isPreparing,
               !preview.containsHoverPoint(point),
-              !panels.values.contains(where: { $0.isVisible && $0.containsBar(at: point) }) else {
+              !holdsHoverSource(on: preview.displayID) else {
             previewDismissTimer?.invalidate(); previewDismissTimer = nil; previewOutsideSince = nil
             return
         }
         guard previewDismissTimer == nil else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let left = previewOutsideSince ?? now
-        let deadline = max(left + settings.previewHideDelay / 1000, preview.postActionGraceUntil)
+        let deadline = max(left + settings.hoverDelay / 1000, preview.postActionGraceUntil)
         // Recheck the live plate and action grace at the deadline, including after reflow.
         if previewOutsideSince != nil && now >= deadline {
             previewOutsideSince = nil
@@ -4244,7 +4111,7 @@ import TaskbarCore
         return menu
     }
     private func appsContextMenu() -> AppMenu {
-        cancelPreviewHover(); preview.hide(animated:false)
+        cancelPendingHover(); preview.hide(animated:false)
         var menu = AppMenu()
         menu.command(L10n.tr("Manage Apps & Categories…"),symbol:"square.grid.2x2",enabled: shelf.categoryControlsReady) { [weak self] in
             guard let self else { return }
@@ -4716,7 +4583,7 @@ import TaskbarCore
         }
     }
     func showSettings(page: SettingsPage? = nil) {
-        cancelPreviewHover(); preview.hide(animated:false)
+        cancelPendingHover(); preview.hide(animated:false)
         clipboard.hide(animated: false)
         stickies.hide(animated:false)
         runningApps.hide(animated:false)
