@@ -1078,11 +1078,9 @@ struct ShelfCategoryManagerData {
                         HoverSample(height: settings.previewHeight, style: settings.style,
                                     showDelay: settings.previewShowDelay, hideDelay: settings.previewHideDelay)
                     }
-                    Group {
-                        slider(L10n.tr("Show delay"), model.binding(\Settings.previewShowDelay), range: 0...1500, step: 10, unit: "ms", id: "preview-show-delay")
-                        slider(L10n.tr("Hide delay"), model.binding(\Settings.previewHideDelay), range: 0...1500, step: 10, unit: "ms", id: "preview-hide-delay")
-                    }
-                    .disabled(!settings.taskbarEnabled || !settings.previews)
+                    slider(L10n.tr("Show delay"), model.binding(\Settings.previewShowDelay), range: 0...1500, step: 10, unit: "ms", id: "preview-show-delay")
+                        .disabled(!settings.previews)
+                    slider(L10n.tr("Hide delay"), model.binding(\Settings.previewHideDelay), range: 0...1500, step: 10, unit: "ms", id: "preview-hide-delay")
                     if settings.taskbarEnabled && !model.screenRecordingGranted {
                         VStack(alignment: .leading, spacing: 6) {
                             note(L10n.tr("Window previews need Screen Recording permission."))

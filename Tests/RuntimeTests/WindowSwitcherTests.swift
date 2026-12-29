@@ -377,7 +377,7 @@ final class WindowSwitcherTests: XCTestCase {
         }
     }
 
-    @MainActor func testSwitcherPreservesMRUOnTemporaryPausesAndReseedsFromSurfacesOnEnable() {
+    @MainActor func testSwitcherPreservesMRUOnTemporaryPausesAndReseedsFromSurfacesOnEnable() throws {
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("switcher-mru-" + UUID().uuidString)
         let suite = "app.mactaskbar.switcher.mru." + UUID().uuidString
@@ -411,28 +411,29 @@ final class WindowSwitcherTests: XCTestCase {
         let w1 = makeWindow(101, pid: 101)
         let w2 = makeWindow(102, pid: 102)
         let w3 = makeWindow(103, pid: 103)
+        let w4 = makeWindow(104, pid: 104)
         func surface(_ w: TrackedWindow) -> FullscreenSurface {
             FullscreenSurface(id: w.identity.windowID, pid: w.identity.pid, frame: w.frame, ordinary: true)
         }
 
         // Initial scan seeds MRU from WindowServer stacking order.
         let initialScan = WindowScan(
-            windows: [w1, w2, w3], successfulPIDs: [101, 102, 103], runningPIDs: [101, 102, 103],
-            activeSpaces: [:], confirmedClosed: [], serverWindowIDs: [101, 102, 103],
-            fullscreenSurfaces: [surface(w2), surface(w3), surface(w1)], frontPID: nil, presentingPID: nil
+            windows: [w1, w2, w3, w4], successfulPIDs: [101, 102, 103, 104], runningPIDs: [101, 102, 103, 104],
+            activeSpaces: [:], confirmedClosed: [], serverWindowIDs: [101, 102, 103, 104],
+            fullscreenSurfaces: [surface(w2), surface(w3), surface(w4), surface(w1)], frontPID: nil, presentingPID: nil
         )
-        XCTAssertTrue(controller.acceptScan(initialScan, spaceRevision: controller.spaceRevision))
-        XCTAssertEqual(controller.windowSwitcher.recent, [.window(w2.identity), .window(w3.identity), .window(w1.identity)])
+        XCTAssertTrue(controller.acceptScan(initialScan, spaceRevision: controller.spaceRevision, inventoryRevision: controller.inventoryRevision))
+        XCTAssertEqual(controller.windowSwitcher.recent, [.window(w2.identity), .window(w3.identity), .window(w4.identity), .window(w1.identity)])
 
         // Focusing w1 moves it to the front.
         let focusScan = WindowScan(
-            windows: [makeWindow(101, pid: 101, focused: true), w2, w3],
-            successfulPIDs: [101, 102, 103], runningPIDs: [101, 102, 103],
-            activeSpaces: [:], confirmedClosed: [], serverWindowIDs: [101, 102, 103],
-            fullscreenSurfaces: [surface(w1), surface(w2), surface(w3)], frontPID: 101, presentingPID: 101
+            windows: [makeWindow(101, pid: 101, focused: true), w2, w3, w4],
+            successfulPIDs: [101, 102, 103, 104], runningPIDs: [101, 102, 103, 104],
+            activeSpaces: [:], confirmedClosed: [], serverWindowIDs: [101, 102, 103, 104],
+            fullscreenSurfaces: [surface(w1), surface(w2), surface(w3), surface(w4)], frontPID: 101, presentingPID: 101
         )
-        XCTAssertTrue(controller.acceptScan(focusScan, spaceRevision: controller.spaceRevision, feedbackRevision: controller.focusFeedbackRevision))
-        let expectedOrder: [SwitcherID] = [.window(w1.identity), .window(w2.identity), .window(w3.identity)]
+        XCTAssertTrue(controller.acceptScan(focusScan, spaceRevision: controller.spaceRevision, inventoryRevision: controller.inventoryRevision, feedbackRevision: controller.focusFeedbackRevision))
+        let expectedOrder: [SwitcherID] = [.window(w1.identity), .window(w2.identity), .window(w3.identity), .window(w4.identity)]
         XCTAssertEqual(controller.windowSwitcher.recent, expectedOrder)
 
         // Temporary pauses (shortcut recording, sleep, input stop) must preserve MRU order.
@@ -454,30 +455,60 @@ final class WindowSwitcherTests: XCTestCase {
         // Disabling Window Switcher clears MRU; scans while disabled do not repopulate it.
         controller.settings.windowSwitcherEnabled = false
         XCTAssertTrue(controller.windowSwitcher.recent.isEmpty)
-        XCTAssertTrue(controller.acceptScan(focusScan, spaceRevision: controller.spaceRevision, feedbackRevision: controller.focusFeedbackRevision))
+        XCTAssertTrue(controller.acceptScan(focusScan, spaceRevision: controller.spaceRevision, inventoryRevision: controller.inventoryRevision, feedbackRevision: controller.focusFeedbackRevision))
         XCTAssertTrue(controller.windowSwitcher.recent.isEmpty)
 
-        // Fresh enable while Taskbar is active must not pre-seed with surfaces: nil.
+        // Fresh enable while Taskbar has a scan already in flight must invalidate the
+        // pre-enable scan revision, queue a fresh unscoped scan, and not pre-seed MRU.
+        controller.scanInFlight = true
+        _ = controller.refreshSchedule.begin()
+        let staleRevision = controller.inventoryRevision
         controller.settings.windowSwitcherEnabled = true
         XCTAssertTrue(controller.windowSwitcher.recent.isEmpty)
+        XCTAssertNotEqual(controller.inventoryRevision, staleRevision)
+        let queuedBatch = try XCTUnwrap(controller.refreshSchedule.begin())
+        XCTAssertTrue(queuedBatch.events.contains(.init(.calibration)))
 
-        // Even if a surfaces: nil scan arrives first, a subsequent real scan still seeds
-        // WindowServer stacking order and excludes closed stale windows (w3).
+        // Stale pre-enable scan completing late must be rejected without consuming surface seeding.
+        let stalePreEnableScan = WindowScan(
+            windows: [w1, w2, w3, w4],
+            successfulPIDs: [101, 102, 103, 104], runningPIDs: [101, 102, 103, 104],
+            activeSpaces: [:], confirmedClosed: [], serverWindowIDs: [101, 102, 103, 104],
+            fullscreenSurfaces: [surface(w3), surface(w1), surface(w2), surface(w4)], frontPID: nil, presentingPID: nil
+        )
+        XCTAssertFalse(controller.acceptScan(stalePreEnableScan, spaceRevision: controller.spaceRevision, inventoryRevision: staleRevision, feedbackRevision: controller.focusFeedbackRevision))
+        XCTAssertTrue(controller.windowSwitcher.recent.isEmpty)
+        controller.scanInFlight = false
+
+        // A surfaces: nil scan removes closed w3 and records focused w1 without blocking seeding.
         let noSurfacesScan = WindowScan(
-            windows: [makeWindow(101, pid: 101, focused: true), w2],
-            successfulPIDs: [101, 102], runningPIDs: [101, 102],
-            activeSpaces: [:], confirmedClosed: [w3.identity], serverWindowIDs: [101, 102],
+            windows: [makeWindow(101, pid: 101, focused: true), w2, w4],
+            successfulPIDs: [101, 102, 104], runningPIDs: [101, 102, 104],
+            activeSpaces: [:], confirmedClosed: [w3.identity], serverWindowIDs: [101, 102, 104],
             fullscreenSurfaces: nil, frontPID: 101, presentingPID: 101
         )
-        XCTAssertTrue(controller.acceptScan(noSurfacesScan, spaceRevision: controller.spaceRevision, feedbackRevision: controller.focusFeedbackRevision))
+        XCTAssertTrue(controller.acceptScan(noSurfacesScan, spaceRevision: controller.spaceRevision, inventoryRevision: controller.inventoryRevision, feedbackRevision: controller.focusFeedbackRevision))
+        XCTAssertEqual(controller.windowSwitcher.recent, [.window(w1.identity)])
 
+        // Fresh scan seeds real stacking order for remaining windows (including untouched
+        // unfocused w4 and w2) independently of focus, excluding closed w3.
         let reseedScan = WindowScan(
-            windows: [w1, makeWindow(102, pid: 102, focused: true)],
-            successfulPIDs: [101, 102], runningPIDs: [101, 102],
-            activeSpaces: [:], confirmedClosed: [w3.identity], serverWindowIDs: [101, 102],
-            fullscreenSurfaces: [surface(w2), surface(w1)], frontPID: 102, presentingPID: 102
+            windows: [w1, w2, w4],
+            successfulPIDs: [101, 102, 104], runningPIDs: [101, 102, 104],
+            activeSpaces: [:], confirmedClosed: [w3.identity], serverWindowIDs: [101, 102, 104],
+            fullscreenSurfaces: [surface(w4), surface(w2), surface(w1)], frontPID: nil, presentingPID: nil
         )
-        XCTAssertTrue(controller.acceptScan(reseedScan, spaceRevision: controller.spaceRevision, feedbackRevision: controller.focusFeedbackRevision))
-        XCTAssertEqual(controller.windowSwitcher.recent, [.window(w2.identity), .window(w1.identity)])
+        XCTAssertTrue(controller.acceptScan(reseedScan, spaceRevision: controller.spaceRevision, inventoryRevision: controller.inventoryRevision, feedbackRevision: controller.focusFeedbackRevision))
+        XCTAssertEqual(controller.windowSwitcher.recent, [.window(w1.identity), .window(w4.identity), .window(w2.identity)])
+
+        // Once seeded, later stacking-order changes without focus do not overwrite MRU.
+        let laterScan = WindowScan(
+            windows: [w1, w2, w4],
+            successfulPIDs: [101, 102, 104], runningPIDs: [101, 102, 104],
+            activeSpaces: [:], confirmedClosed: [], serverWindowIDs: [101, 102, 104],
+            fullscreenSurfaces: [surface(w2), surface(w4), surface(w1)], frontPID: nil, presentingPID: nil
+        )
+        XCTAssertTrue(controller.acceptScan(laterScan, spaceRevision: controller.spaceRevision, inventoryRevision: controller.inventoryRevision, feedbackRevision: controller.focusFeedbackRevision))
+        XCTAssertEqual(controller.windowSwitcher.recent, [.window(w1.identity), .window(w4.identity), .window(w2.identity)])
     }
 }

@@ -430,6 +430,10 @@ import TaskbarCore
             if appPanelChanged && self.settings.appPanelEnabled {
                 self.shelf.start()
             }
+            if switcherChanged && self.settings.windowSwitcherEnabled {
+                // A scan started before enablement must not seed the switcher's window order.
+                self.inventoryRevision &+= 1
+            }
             self.configureOpeningShortcut()
             let shelfBadgesEnabled = self.settings.appPanelEnabled && self.settings.shelfNotificationBadges
             let taskbarBadgesEnabled = self.settings.taskbarEnabled && self.settings.taskbarNotificationBadges
