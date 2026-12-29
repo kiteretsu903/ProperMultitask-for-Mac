@@ -84,8 +84,9 @@ import TaskbarCore
 
     var body: some View {
         let palette = StickyColorPalette.palette(for: model.note.color, dark: model.style.dark)
-        let cardShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        let editorShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        let inset: CGFloat = 8
+        let cardShape = RoundedRectangle(cornerRadius: StickyStripLayout.cardCornerRadius + inset, style: .continuous)
+        let editorShape = RoundedRectangle(cornerRadius: StickyStripLayout.cardCornerRadius, style: .continuous)
         let fontSize = model.note.resolvedFontSize(defaultSize: model.cardSize.fontSize)
 
         VStack(spacing: 6) {
@@ -135,7 +136,7 @@ import TaskbarCore
                 editorShape.strokeBorder(Color(nsColor: palette.border), lineWidth: 0.75)
             }
         }
-        .padding(8)
+        .padding(inset)
         .background(cardShape.fill(Color(nsColor: palette.background.withAlphaComponent(model.style.dark ? 0.96 : 0.98))))
         .clipShape(cardShape)
         .overlay {

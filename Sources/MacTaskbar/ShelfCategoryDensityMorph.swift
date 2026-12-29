@@ -430,6 +430,7 @@ struct ShelfCategoryPreviewDensitySnapshot {
                 livePreviewImages[id] = resolved
             } else {
                 layer.backgroundColor = placeholderColor
+                layer.cornerCurve = .continuous
                 layer.cornerRadius = min(size.width,size.height)*0.2
             }
             previewIconLayersByID[id,default:[]].append(layer)

@@ -1101,7 +1101,7 @@ final class ShelfTile: NSView {
                 let localOutline: CGPath
                 if item.presentation == .list {
                     localRect = tile.listSelectionFrame
-                    localOutline = CGPath(roundedRect:localRect,cornerWidth:14,cornerHeight:14,transform:nil)
+                    localOutline = ShelfListSelection.shape.path(in:localRect).cgPath
                 } else if item.folder {
                     localRect = tile.visibleArtworkFrame
                     localOutline = tile.folderContour.path(in:localRect)
@@ -1765,7 +1765,7 @@ final class ShelfTile: NSView {
         } else {
             reconcilePointerLight()
         }
-        layer?.cornerRadius = 18; layer?.borderWidth = 0
+        layer?.cornerRadius = 18; layer?.cornerCurve = .continuous; layer?.borderWidth = 0
         needsDisplay = true
         func refreshTiles(_ view: NSView) {
             if let tile = view as? ShelfTile { tile.rebuildVisual() }

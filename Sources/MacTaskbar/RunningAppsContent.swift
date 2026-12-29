@@ -17,6 +17,7 @@ struct RunningAppsLayout: Equatable {
     static let contentTrailingInset: CGFloat = 10
     static let contentTrailingScrollInset: CGFloat = 14
     static let cardCornerRadius: CGFloat = 14
+    static let plateCornerRadius = cardCornerRadius + scrollBottomInset
     static let cardPadding: CGFloat = 8
     static let cardHeaderHeight: CGFloat = 20
     static let cardHeaderBottomSpacing: CGFloat = 4
@@ -343,7 +344,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     }
 
     var body: some View {
-        let rowShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let rowShape = RoundedRectangle(cornerRadius: RunningAppsLayout.cardCornerRadius - RunningAppsLayout.cardPadding, style: .continuous)
         let destructive = optionKeyPressed
         let pillShape = Capsule(style: .continuous)
         let pillFill: Color = if destructive {
@@ -498,7 +499,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
         let inset = PreviewChrome.shadowInset
         PreviewPlate(
             style: model.style,
-            radius: CGFloat(PreviewLayout.plateCornerRadius),
+            radius: RunningAppsLayout.plateCornerRadius,
             brightenedLightSurface: false
         )
         .shadow(color: .black.opacity(model.style.dark ? 0.24 : 0.16), radius: 12, y: 3)
@@ -524,7 +525,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
 
     var body: some View {
         let inset = PreviewChrome.shadowInset
-        let plateShape = RoundedRectangle(cornerRadius: CGFloat(PreviewLayout.plateCornerRadius), style: .continuous)
+        let plateShape = RoundedRectangle(cornerRadius: RunningAppsLayout.plateCornerRadius, style: .continuous)
 
         VStack(spacing: 0) {
             header

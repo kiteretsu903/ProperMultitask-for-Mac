@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import TaskbarCore
 import CoreImage
 import CoreImage.CIFilterBuiltins
@@ -395,7 +396,7 @@ final class ShelfCenteredRevealMotion {
     }
     private func updateShadowShape(_ contour: CGPath? = nil) {
         softShadow.bounds = NSRect(origin:.zero,size:logicalSize)
-        let path = contour ?? CGPath(roundedRect:softShadow.bounds,cornerWidth:18,cornerHeight:18,transform:nil)
+        let path = contour ?? RoundedRectangle(cornerRadius:18).path(in:softShadow.bounds).cgPath
         softShadow.shadowPath = path
         shadowMask.bounds = softShadow.bounds.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset)
         shadowMask.position = CGPoint(x:softShadow.bounds.midX,y:softShadow.bounds.midY)

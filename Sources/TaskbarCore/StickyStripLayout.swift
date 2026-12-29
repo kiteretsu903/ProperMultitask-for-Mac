@@ -3,6 +3,7 @@ import CoreGraphics
 
 public struct StickyStripLayout: Equatable, Sendable {
     public static let chromeInset: CGFloat = 12
+    public static let cardCornerRadius: CGFloat = 12
     public static let cardSpacing: CGFloat = 10
     public static let rowSpacing: CGFloat = 12
     public static let titleBarHeight: CGFloat = 30

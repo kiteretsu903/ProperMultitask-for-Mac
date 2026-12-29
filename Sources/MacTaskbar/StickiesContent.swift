@@ -632,7 +632,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
     }
 
     private func editorBody(palette: StickyColorPalette, height: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: StickyStripLayout.cardCornerRadius, style: .continuous)
         let fontSize = item.note.resolvedFontSize(defaultSize: cardSize.fontSize)
         let noteID = item.id
         return StickyEditorRepresentable(
@@ -1317,7 +1317,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
 
     var body: some View {
         let inset = PreviewChrome.shadowInset
-        PreviewPlate(style: model.style, radius: CGFloat(PreviewLayout.plateCornerRadius), brightenedLightSurface: false)
+        PreviewPlate(style: model.style, radius: StickyStripLayout.cardCornerRadius + StickyStripLayout.chromeInset, brightenedLightSurface: false)
             .shadow(color: .black.opacity(model.style.dark ? 0.24 : 0.16), radius: 12, y: 3)
             .padding(inset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1520,7 +1520,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
     }
 
     private var emptyState: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: StickyStripLayout.cardCornerRadius, style: .continuous)
         let dark = model.style.dark
         return Group {
             if model.loadError != nil {
@@ -1677,7 +1677,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
     }
 
     private var addStickyButton: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: StickyStripLayout.cardCornerRadius, style: .continuous)
         let dark = model.style.dark
         return Button {
             model.onCreateNew?()

@@ -180,7 +180,7 @@ struct ShelfTileOutline: Shape {
                 let rect = CGRect(x:header ? 8 : 62,y:(size.height-20)/2,width:size.width-(header ? 16 : 100),height:20)
                 if !header && (face.focus || face.pressed) && !face.glass {
                     let selection = face.listSelectionFrame
-                    RoundedRectangle(cornerRadius:14).fill(Color.primary.opacity(face.pressed ? 0.13 : 0.055))
+                    ShelfListSelection.shape.fill(Color.primary.opacity(face.pressed ? 0.13 : 0.055))
                         .frame(width:selection.width,height:selection.height).position(x:selection.midX,y:selection.midY)
                 }
                 let foreground = item.available ? (header ? Color.secondary : Color.primary) : Color(nsColor:.tertiaryLabelColor)

@@ -9,8 +9,7 @@ public struct PreviewLayout {
     public static let documentInset: Double = 4
     public static let cardInset: Double = 8
     public static let cardSpacing: Double = 8
-    public static let plateCornerRadius: Double = 24
-    // Optical balance with the outer plate; fixed across preview sizes.
+    public static var plateCornerRadius: Double { imageCornerRadius + imageInset }
     public static let imageCornerRadius: Double = 12
     public static var imageInset: Double { chromeInset+documentInset+cardInset }
     // Left 3-dot capsule (70 pt), 8 pt gap, Quit capsule (48 pt), two 12 pt insets, and card padding.

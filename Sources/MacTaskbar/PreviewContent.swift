@@ -504,7 +504,7 @@ private struct TrafficLightGlyph: View {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = 12
+        layer?.cornerRadius = PreviewLayout.imageCornerRadius
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
         imageLayer.contentsGravity = .resizeAspect
@@ -567,7 +567,7 @@ private struct TrafficLightGlyph: View {
     var body: some View {
         let geometry = card.geometry
         ZStack(alignment:.bottomLeading) {
-            RoundedRectangle(cornerRadius:12,style:.continuous).fill(Color.black.opacity(0.06))
+            RoundedRectangle(cornerRadius:PreviewLayout.imageCornerRadius,style:.continuous).fill(Color.black.opacity(0.06))
             if let image = card.thumbnail {
                 PreviewThumbnailImageView(image:image)
                     .allowsHitTesting(false)
@@ -586,7 +586,7 @@ private struct TrafficLightGlyph: View {
                     .padding(12)
             }
         }.frame(width:geometry.image.width,height:geometry.image.height)
-            .clipShape(RoundedRectangle(cornerRadius:12,style:.continuous))
+            .clipShape(RoundedRectangle(cornerRadius:PreviewLayout.imageCornerRadius,style:.continuous))
             .allowedDynamicRange(.standard)
     }
 }

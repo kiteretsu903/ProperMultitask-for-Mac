@@ -178,6 +178,7 @@ import SwiftUI
         if let image, image !== ShelfTileContent.placeholder { layer.contents = image }
         else {
             layer.backgroundColor = NSColor.quaternaryLabelColor.cgColor
+            layer.cornerCurve = .continuous
             layer.cornerRadius = layer.bounds.width*0.2
         }
         parent.addSublayer(layer)
@@ -518,6 +519,7 @@ import SwiftUI
 }
 
 @MainActor final class ShelfListSelection {
+    static let shape = RoundedRectangle(cornerRadius:14)
     private static let glideKey = "list-selection-glide"
     let surface = ShelfControlPlate(role:.selection)
     private var displayPulse: ShelfDisplayPulse?
@@ -530,7 +532,7 @@ import SwiftUI
         surface.layer?.removeAnimation(forKey:Self.glideKey)
     }
     private func present(_ rect:CGRect) {
-        surface.present(CGPath(roundedRect:rect,cornerWidth:14,cornerHeight:14,transform:nil),
+        surface.present(Self.shape.path(in:rect).cgPath,
                         style:canvas.calibratedGlassControls ? .calibratedGlass : .glass)
     }
     func update(animated:Bool = true) {

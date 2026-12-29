@@ -384,7 +384,7 @@ import TaskbarCore
     override func layout() { super.layout(); updateGeometry() }
     private func updateGeometry() {
         foreground.frame = bounds
-        let outline = CGPath(roundedRect:bounds,cornerWidth:cornerRadius,cornerHeight:cornerRadius,transform:nil)
+        let outline = Capsule().path(in:bounds).cgPath
         optics.present(outline,style:controlStyle)
         refreshHoverAppearance()
         window?.invalidateCursorRects(for:self)
