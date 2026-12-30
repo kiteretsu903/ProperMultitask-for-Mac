@@ -520,6 +520,7 @@ import TaskbarCore
         }
 
         panel.allowKeyFocus = false
+        PanelResizeCursor.clear()
         panel.ignoresMouseEvents = true
         removeModifierMonitors()
 
@@ -793,11 +794,9 @@ import TaskbarCore
     }
 
     func updateMousePassthrough(at point: NSPoint) {
-        guard isVisible, let panel, panel.isVisible, NSEvent.pressedMouseButtons == 0 else { return }
-        let ignores = !(visibleFrame?.contains(point) ?? false)
-        if panel.ignoresMouseEvents != ignores {
-            panel.ignoresMouseEvents = ignores
-        }
+        guard isVisible, let panel, panel.isVisible, NSEvent.pressedMouseButtons == 0, let plate = visibleFrame else { return }
+        PanelResizeCursor.update(panel, at: point, in: plate, height: RunningAppsLayout.topChromeInset,
+                                 radius: RunningAppsLayout.plateCornerRadius, sideWidth: RunningAppsLayout.resizeEdgeWidth)
     }
 
     func pointerEvent(

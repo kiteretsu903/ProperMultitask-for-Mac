@@ -28,6 +28,7 @@ Non-derivable OS and WindowServer behaviors distilled from project investigation
 
 ## Work Area, Shortcuts, and Lifecycle
 
+- On macOS 27.3, inactive panels can change `NSCursor.current` without changing the displayed cursor. Check `NSCursor.currentSystem` with another app active.
 - AX does not report which command caused a resize (native Fill vs manual drag); work-area correction must recognize fill/tile geometry conservatively and stay heuristic.
 - Private Dock-rectangle setters (`SLSSetDockRect*`) were ignored by native Fill and Rectangle and clobbered by Dock on macOS 27; use explicit AX post-resize shortening and Rectangle preference ownership instead.
 - External ownership discipline: never overwrite later external user edits to Rectangle's bottom-gap or Launchpad's symbolic hotkey. Keep enabled Rectangle config on normal quit; restore on explicit disable.

@@ -28,6 +28,13 @@
       "last_verified_macos": "27.2"
     },
     {
+      "symbol": "CGSSetConnectionProperty",
+      "kind": "cgs",
+      "owner": ["Sources/ProperMultitask/PrivateWindowAPI.swift"],
+      "failure_behavior": "Without background cursor updates, inactive panels may show the arrow. Resizing stays available.",
+      "last_verified_macos": "27.3"
+    },
+    {
       "symbol": "_AXUIElementGetWindow",
       "kind": "ax",
       "owner": ["Sources/ProperMultitask/PrivateWindowAPI.swift"],

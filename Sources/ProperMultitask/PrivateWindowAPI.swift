@@ -39,6 +39,7 @@ enum CGSSpaceType {
 final class PrivateWindowAPI: @unchecked Sendable {
     static let shared = PrivateWindowAPI()
     typealias Connection = @convention(c) () -> UInt32
+    typealias SetConnectionProperty = @convention(c) (UInt32, UInt32, CFString, CFTypeRef) -> CGError
     typealias WindowID = @convention(c) (AXUIElement, UnsafeMutablePointer<UInt32>) -> AXError
     typealias Spaces = @convention(c) (UInt32, UInt64, CFArray) -> Unmanaged<CFArray>?
     typealias Displays = @convention(c) (UInt32) -> Unmanaged<CFArray>?
@@ -46,6 +47,7 @@ final class PrivateWindowAPI: @unchecked Sendable {
 
     private let handle: UnsafeMutableRawPointer?
     private let connection: Connection?
+    private let setConnectionProperty: SetConnectionProperty?
     private let getID: WindowID?
     private let getSpaces: Spaces?
     private let getDisplays: Displays?
@@ -61,11 +63,24 @@ final class PrivateWindowAPI: @unchecked Sendable {
             return unsafeBitCast(p, to: type)
         }
         self.connection = symbol("CGSMainConnectionID", Connection.self)
+        self.setConnectionProperty = symbol("CGSSetConnectionProperty", SetConnectionProperty.self)
         self.getID = symbol("_AXUIElementGetWindow", WindowID.self)
         self.getSpaces = symbol("CGSCopySpacesForWindows", Spaces.self)
         self.getDisplays = symbol("CGSCopyManagedDisplaySpaces", Displays.self)
         self.addWindowSpaces = symbol("CGSAddWindowsToSpaces", WindowSpaces.self)
         self.removeWindowSpaces = symbol("CGSRemoveWindowsFromSpaces", WindowSpaces.self)
+    }
+
+    @MainActor func setPanelCursor(_ cursor: NSCursor) {
+        guard !NSApp.isActive, let connection, let setConnectionProperty else {
+            cursor.set()
+            return
+        }
+        let id = connection()
+        let key = "SetsCursorInBackground" as CFString
+        guard setConnectionProperty(id, id, key, kCFBooleanTrue) == .success else { return }
+        cursor.set()
+        _ = setConnectionProperty(id, id, key, kCFBooleanFalse)
     }
 
     func attachToFullscreenSpace(windowNumber: Int, space: UInt64) {

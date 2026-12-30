@@ -588,11 +588,11 @@ private struct RowQuitAccessibilityActions: ViewModifier {
         .overlay(alignment: .top) {
             resizeHandle(.maxY).onTapGesture(count: 2) { model.onResetSize?() }
                 .help(L10n.tr("Drag to set maximum height, drag sides to change width, double-click to reset"))
+                .padding(.horizontal, RunningAppsLayout.plateCornerRadius)
         }
         .overlay(alignment: .leading) { resizeHandle(layoutDirection == .leftToRight ? .minX : .maxX) }
         .overlay(alignment: .trailing) { resizeHandle(layoutDirection == .leftToRight ? .maxX : .minX) }
         .onChange(of: model.interactionResetToken) {
-            if hoveredEdge != nil || dragStart != nil { NSCursor.arrow.set() }
             hoveredEdge = nil
             dragStart = nil
         }
@@ -603,37 +603,38 @@ private struct RowQuitAccessibilityActions: ViewModifier {
 
     private func resizeHandle(_ edge: NSRectEdge) -> some View {
         let top = edge == .maxY
-        let active = hoveredEdge == edge || dragStart?.edge == edge
-        let opacity = increasedContrast ? (active ? 0.78 : 0.52) : (active ? 0.34 : 0.16)
-        return Capsule()
-            .fill(Color.primary.opacity(top || active ? opacity : 0))
-            .frame(width: top ? 38 : 3, height: top ? 4 : 38)
-            .frame(width: top ? 140 : RunningAppsLayout.resizeEdgeWidth, height: top ? RunningAppsLayout.topChromeInset : nil)
-            .frame(maxHeight: top ? nil : .infinity)
-            .contentShape(Rectangle())
-            .onHover { inside in
-                if inside { hoveredEdge = edge }
-                else if hoveredEdge == edge { hoveredEdge = nil }
-                if dragStart == nil {
-                    (inside ? (top ? NSCursor.resizeUpDown : .resizeLeftRight) : .arrow).set()
-                }
+        return Group {
+            if top {
+                Color.clear.frame(height: RunningAppsLayout.topChromeInset)
+            } else {
+                let active = hoveredEdge == edge || dragStart?.edge == edge
+                Capsule()
+                    .fill(Color.primary.opacity(active ? (increasedContrast ? 0.78 : 0.34) : 0))
+                    .frame(width: 3, height: 38)
+                    .frame(width: RunningAppsLayout.resizeEdgeWidth)
+                    .frame(maxHeight: .infinity)
+                    .onHover { inside in
+                        if inside { hoveredEdge = edge }
+                        else if hoveredEdge == edge { hoveredEdge = nil }
+                    }
             }
-            .gesture(DragGesture(minimumDistance: 1).onChanged { value in
+        }
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 1).onChanged { value in
+            let mouse = NSEvent.mouseLocation
+            if dragStart == nil {
+                dragStart = (edge, NSPoint(x: mouse.x - value.translation.width, y: mouse.y + value.translation.height))
+            }
+            if let start = dragStart?.point {
+                model.onResize?(edge, top ? mouse.y - start.y : mouse.x - start.x, false)
+            }
+        }.onEnded { _ in
+            if let start = dragStart?.point {
                 let mouse = NSEvent.mouseLocation
-                if dragStart == nil {
-                    dragStart = (edge, NSPoint(x: mouse.x - value.translation.width, y: mouse.y + value.translation.height))
-                }
-                if let start = dragStart?.point {
-                    model.onResize?(edge, top ? mouse.y - start.y : mouse.x - start.x, false)
-                }
-            }.onEnded { _ in
-                if let start = dragStart?.point {
-                    let mouse = NSEvent.mouseLocation
-                    model.onResize?(edge, top ? mouse.y - start.y : mouse.x - start.x, true)
-                }
-                dragStart = nil
-                if hoveredEdge == nil { NSCursor.arrow.set() }
-            })
+                model.onResize?(edge, top ? mouse.y - start.y : mouse.x - start.x, true)
+            }
+            dragStart = nil
+        })
     }
 
     private var isEmpty: Bool {
@@ -743,8 +744,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             ? RunningAppsLayout.contentTrailingScrollInset
             : RunningAppsLayout.contentTrailingInset
 
-        let shadowRoom = RunningAppsLayout.topChromeInset + RunningAppsLayout.headerHeight
-        return PanelScrollView(axis: .vertical, plateInset: 0, topShadow: model.style.usesLiquidGlass ? shadowRoom : 0) {
+        return PanelScrollView(axis: .vertical, plateInset: 0) {
             VStack(alignment: .leading, spacing: RunningAppsLayout.sectionSpacing) {
                 if showWindowless {
                     sectionCard(title: L10n.tr("No Open Windows"), entries: s.noOpenWindows)
@@ -814,6 +814,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                     shape: cardShape,
                     brightenedLightSurface: false
                 )
+                .clipShape(cardShape)
             } else {
                 cardShape.fill(cardFill)
             }

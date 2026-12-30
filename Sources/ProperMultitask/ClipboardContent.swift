@@ -20,10 +20,8 @@ private extension ClipKind {
 @MainActor struct ClipboardStrip: View {
     @Bindable var model: ClipboardController
     @State private var initialHeight: CGFloat?
-    @State private var resizing = false
     @Namespace private var sectionSelection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
     private var style: TaskbarStyle { model.host.settings.style }
 
     var body: some View {
@@ -86,30 +84,28 @@ private extension ClipKind {
                 .shadow(color: .black.opacity(style.dark ? 0.24 : 0.16), radius: 12, y: 3)
         }
         .overlay(alignment: .top) {
-            let active = resizing || initialHeight != nil
-            Capsule().fill(Color.primary.opacity(contrast == .increased ? (active ? 0.78 : 0.52) : (active ? 0.34 : 0.16)))
-                .frame(width: 38, height: 4)
-                .frame(width: 140, height: StickyStripLayout.chromeInset).contentShape(Rectangle())
-                .help(L10n.tr("Drag vertically to resize card height, double-click to reset"))
-                .onHover { inside in
-                    resizing = inside
-                    (inside ? NSCursor.resizeUpDown : NSCursor.arrow).set()
-                }
-                .onDisappear { if resizing { NSCursor.arrow.set() } }
-                .onTapGesture(count: 2) { model.options.height = nil }
-                .gesture(
-                    DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
-                        let mouseY = NSEvent.mouseLocation.y
-                        if initialHeight == nil {
-                            initialHeight = mouseY + drag.translation.height - (model.options.height ?? model.options.width)
-                        }
-                        model.resize(cardHeight: StickyStripLayout.clampedCardHeight(mouseY - initialHeight!).rounded())
-                    }.onEnded { _ in
-                        if let initialHeight {
-                            model.options.height = StickyStripLayout.clampedCardHeight(NSEvent.mouseLocation.y - initialHeight).rounded()
-                        }
-                        initialHeight = nil
-                    })
+            if !model.previewing {
+                Color.clear
+                    .frame(height: StickyStripLayout.chromeInset)
+                    .contentShape(Rectangle())
+                    .help(L10n.tr("Drag vertically to resize card height, double-click to reset"))
+                    .onTapGesture(count: 2) { model.options.height = nil }
+                    .gesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
+                            let mouseY = NSEvent.mouseLocation.y
+                            if initialHeight == nil {
+                                initialHeight = mouseY + drag.translation.height - (model.options.height ?? model.options.width)
+                            }
+                            model.resize(cardHeight: StickyStripLayout.clampedCardHeight(mouseY - initialHeight!).rounded())
+                        }.onEnded { _ in
+                            if let initialHeight {
+                                model.options.height = StickyStripLayout.clampedCardHeight(NSEvent.mouseLocation.y - initialHeight).rounded()
+                            }
+                            initialHeight = nil
+                        })
+                    .onDisappear { initialHeight = nil }
+                    .padding(.horizontal, StickyStripLayout.cardCornerRadius + StickyStripLayout.chromeInset)
+            }
         }
         .padding(PreviewChrome.shadowInset)
     }

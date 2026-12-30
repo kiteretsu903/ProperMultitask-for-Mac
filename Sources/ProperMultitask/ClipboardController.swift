@@ -489,7 +489,12 @@ import TaskbarCore
         let inset = PreviewChrome.shadowInset
         let frame = plate.insetBy(dx: -inset, dy: -inset)
         if p.frame != frame { p.setFrame(frame, display: false) }
-        if cardHeight == nil { p.ignoresMouseEvents = !plate.contains(NSEvent.mouseLocation) }
+        if cardHeight == nil { updateMousePassthrough(p, at: NSEvent.mouseLocation, in: plate) }
+    }
+
+    private func updateMousePassthrough(_ panel: StickiesPanel, at point: NSPoint, in plate: NSRect) {
+        PanelResizeCursor.update(panel, at: point, in: plate, height: previewing ? 0 : StickyStripLayout.chromeInset,
+                                 radius: StickyStripLayout.cardCornerRadius + StickyStripLayout.chromeInset)
     }
     func lock() {
         guard !locked else { return }
@@ -518,6 +523,7 @@ import TaskbarCore
             self.handoff = nil
         }
         p.allowKeyFocus = false
+        PanelResizeCursor.clear()
         p.ignoresMouseEvents = true
         p.makeFirstResponder(nil)
         if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let pose = presentationPose {
@@ -551,7 +557,9 @@ import TaskbarCore
     func pointer(_ point: CGPoint, event: NSEvent.EventType?) {
         guard let panel, let plate = visiblePlatePose?.plateFrame else { return }
         let inside = plate.contains(point)
-        if NSEvent.pressedMouseButtons == 0 { panel.ignoresMouseEvents = !inside }
+        if NSEvent.pressedMouseButtons == 0 {
+            updateMousePassthrough(panel, at: point, in: plate)
+        }
         let click = event == .leftMouseDown || event == .rightMouseDown
         if inside && click { lock() }
         if event == .mouseMoved, point != lastPointer {

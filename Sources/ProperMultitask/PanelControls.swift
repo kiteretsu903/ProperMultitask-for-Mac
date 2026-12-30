@@ -2,6 +2,47 @@ import AppKit
 import SwiftUI
 import TaskbarCore
 
+@MainActor enum PanelResizeCursor {
+    static func update(_ panel: NSPanel, at point: NSPoint, in plate: NSRect,
+                       height: CGFloat, radius: CGFloat, sideWidth: CGFloat = 0) {
+        let wasIgnoring = panel.ignoresMouseEvents
+        let ignores = !plate.contains(point)
+        if wasIgnoring != ignores { panel.ignoresMouseEvents = ignores }
+        guard !ignores else { return clear() }
+        let dx = min(point.x - plate.minX, plate.maxX - point.x)
+        if dx >= radius, point.y >= plate.maxY - height {
+            PrivateWindowAPI.shared.setPanelCursor(.resizeUpDown)
+        } else if dx < sideWidth {
+            PrivateWindowAPI.shared.setPanelCursor(.resizeLeftRight)
+        } else {
+            clear()
+        }
+
+        // The first move through a click-through shadow also reaches the app underneath.
+        // Its late cursor change sends us no event. Use the current edge, since the first
+        // move can land in a corner before reaching the resize strip.
+        guard wasIgnoring else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak panel] in
+            guard let panel, panel.isVisible, !panel.ignoresMouseEvents, NSEvent.pressedMouseButtons == 0,
+                  let cursor = currentResizeCursor,
+                  NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == panel.windowNumber
+            else { return }
+            PrivateWindowAPI.shared.setPanelCursor(cursor)
+        }
+    }
+
+    private static var currentResizeCursor: NSCursor? {
+        let cursor = NSCursor.current
+        return cursor === NSCursor.resizeUpDown || cursor === NSCursor.resizeLeftRight ? cursor : nil
+    }
+
+    static func clear() {
+        if currentResizeCursor != nil {
+            PrivateWindowAPI.shared.setPanelCursor(.arrow)
+        }
+    }
+}
+
 @MainActor private final class PanelTextField: NSTextField, NSTextFieldDelegate {
     var control: PanelSearch
 
@@ -227,7 +268,6 @@ struct PanelScrollView<Content: View>: View {
     let axis: Axis
     var plateInset: CGFloat = StickyStripLayout.chromeInset
     var headerGap: CGFloat = 0
-    var topShadow: CGFloat = 0
     @ViewBuilder let content: Content
     @State private var fades: Edge.Set = []
 
@@ -265,7 +305,7 @@ struct PanelScrollView<Content: View>: View {
             }
             .padding(.horizontal, -plateInset)
             .padding(.bottom, -plateInset)
-            .padding(.top, fades.contains(.top) ? -headerGap : -topShadow)
+            .padding(.top, fades.contains(.top) ? -headerGap : 0)
         }
     }
 }

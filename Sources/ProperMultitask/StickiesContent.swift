@@ -680,7 +680,6 @@ private struct CardDragOffset: ViewModifier {
 @MainActor struct StickiesStripView: View {
     @ObservedObject var model: StickiesSceneModel
     @State private var emptyHovered = false
-    @State private var resizeHovered = false
     @State private var resizeStart: (mouseY: CGFloat, layout: StickyStripLayout)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -727,7 +726,9 @@ private struct CardDragOffset: ViewModifier {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .top) {
             if !cardsEmpty {
-                resizeGrabber.padding(.top, inset)
+                resizeEdge
+                    .padding(.horizontal, inset + StickyStripLayout.cardCornerRadius + StickyStripLayout.chromeInset)
+                    .padding(.top, inset)
             }
         }
         .onChange(of: model.isFiltering) { _, filtering in
@@ -775,61 +776,37 @@ private struct CardDragOffset: ViewModifier {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var resizeGrabber: some View {
-        let active = resizeHovered || resizeStart != nil
-        let opacity = increasedContrast ? (active ? 0.78 : 0.52) : (active ? 0.34 : 0.16)
-        return ZStack {
-            Capsule(style: .continuous)
-                .fill(Color.primary.opacity(opacity))
-                .frame(width: 38, height: 4)
-        }
-        .frame(width: 140, height: StickyStripLayout.chromeInset)
-        .contentShape(Rectangle())
-        .onHover { inside in
-            guard inside != resizeHovered else { return }
-            resizeHovered = inside
-            if inside {
-                NSCursor.resizeUpDown.set()
-            } else if resizeStart == nil {
-                NSCursor.arrow.set()
+    private var resizeEdge: some View {
+        Color.clear
+            .frame(height: StickyStripLayout.chromeInset)
+            .contentShape(Rectangle())
+            .onDisappear { resizeStart = nil }
+            .onTapGesture(count: 2) {
+                model.onRequestEditFocus?()
+                model.onResetCardHeight?()
             }
-        }
-        .onDisappear {
-            if resizeHovered || resizeStart != nil {
-                resizeHovered = false
-                resizeStart = nil
-                NSCursor.arrow.set()
-            }
-        }
-        .onTapGesture(count: 2) {
-            model.onRequestEditFocus?()
-            model.onResetCardHeight?()
-        }
-        .gesture(
-            DragGesture(minimumDistance: 1)
-                .onChanged { value in
-                    let mouseY = NSEvent.mouseLocation.y
-                    if resizeStart == nil {
-                        model.onRequestEditFocus?()
-                        // Include motion before recognition. SwiftUI's local Y runs opposite to screen Y.
-                        resizeStart = (mouseY + value.translation.height, model.layout)
+            .gesture(
+                DragGesture(minimumDistance: 1)
+                    .onChanged { value in
+                        let mouseY = NSEvent.mouseLocation.y
+                        if resizeStart == nil {
+                            model.onRequestEditFocus?()
+                            // Include motion before recognition. SwiftUI's local Y runs opposite to screen Y.
+                            resizeStart = (mouseY + value.translation.height, model.layout)
+                        }
+                        if let resizeStart {
+                            model.onResizeHeightChanged?(resizeStart.layout.cardHeight(afterDraggingBy: mouseY - resizeStart.mouseY))
+                        }
                     }
-                    if let resizeStart {
-                        model.onResizeHeightChanged?(resizeStart.layout.cardHeight(afterDraggingBy: mouseY - resizeStart.mouseY))
+                    .onEnded { _ in
+                        if let resizeStart {
+                            model.onResizeHeightEnded?(resizeStart.layout.cardHeight(afterDraggingBy: NSEvent.mouseLocation.y - resizeStart.mouseY))
+                        }
+                        resizeStart = nil
                     }
-                }
-                .onEnded { _ in
-                    if let resizeStart {
-                        model.onResizeHeightEnded?(resizeStart.layout.cardHeight(afterDraggingBy: NSEvent.mouseLocation.y - resizeStart.mouseY))
-                    }
-                    resizeStart = nil
-                    if !resizeHovered {
-                        NSCursor.arrow.set()
-                    }
-                }
-        )
-        .help(L10n.tr("Drag vertically to resize card height, double-click to reset"))
-        .accessibilityLabel(L10n.tr("Resize Sticky Cards"))
+            )
+            .help(L10n.tr("Drag vertically to resize card height, double-click to reset"))
+            .accessibilityLabel(L10n.tr("Resize Sticky Cards"))
     }
 
     private var emptyState: some View {

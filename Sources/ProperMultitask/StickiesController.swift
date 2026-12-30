@@ -667,6 +667,7 @@ import TaskbarCore
         }
 
         panel.allowKeyFocus = false
+        PanelResizeCursor.clear()
         panel.ignoresMouseEvents = true
 
         if !animated || !panel.isVisible || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -915,8 +916,10 @@ import TaskbarCore
     }
 
     func updateMousePassthrough(at point: NSPoint) {
-        guard isVisible, let panel, panel.isVisible, NSEvent.pressedMouseButtons == 0 else { return }
-        panel.ignoresMouseEvents = !(visibleFrame?.contains(point) ?? false)
+        guard isVisible, let panel, panel.isVisible, NSEvent.pressedMouseButtons == 0, let plate = visibleFrame else { return }
+        let height = sceneModel?.orderedCards.isEmpty == false ? StickyStripLayout.chromeInset : 0
+        PanelResizeCursor.update(panel, at: point, in: plate, height: height,
+                                 radius: StickyStripLayout.cardCornerRadius + StickyStripLayout.chromeInset)
     }
 
     func pointerEvent(_ event: NSEvent.EventType?, at point: NSPoint,
@@ -1265,6 +1268,7 @@ import TaskbarCore
             currentCustomCardHeight = nil
             onCardHeightChanged?(nil)
             repositionPanel()
+            updateMousePassthrough(at: NSEvent.mouseLocation)
         }
     }
 
