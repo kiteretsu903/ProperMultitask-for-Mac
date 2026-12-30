@@ -697,9 +697,11 @@ private struct CardDragOffset: ViewModifier {
                         .padding(.bottom, StickyStripLayout.topBarSpacing)
                 }
 
-                if let bannerError = model.loadError ?? model.saveError {
+                let bannerError = model.loadError ?? model.saveError
+                let bannerSpacing: CGFloat = 6
+                if let bannerError {
                     corruptBanner(message: bannerError)
-                        .padding(.bottom, 6)
+                        .padding(.bottom, bannerSpacing)
                 }
 
                 if cardsEmpty {
@@ -707,7 +709,7 @@ private struct CardDragOffset: ViewModifier {
                 } else if visibleCards.isEmpty {
                     noMatchesState
                 } else {
-                    notesGrid(visibleCards)
+                    notesGrid(visibleCards, headerGap: bannerError == nil ? StickyStripLayout.topBarSpacing : bannerSpacing)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: cardsEmpty ? .center : .top)
@@ -894,12 +896,12 @@ private struct CardDragOffset: ViewModifier {
         }
     }
 
-    private func notesGrid(_ visibleCards: [StickyCardItemModel]) -> some View {
+    private func notesGrid(_ visibleCards: [StickyCardItemModel], headerGap: CGFloat) -> some View {
         let grid = model.grid
         let canReorder = !model.isFiltering && visibleCards.count > 1
 
         return ScrollViewReader { proxy in
-            ScrollView(.vertical) {
+            PanelScrollView(axis: .vertical, headerGap: headerGap) {
                 StickyGridLayout(
                     grid: grid,
                     reorderSourceIndex: model.reorderSession?.sourceIndex,

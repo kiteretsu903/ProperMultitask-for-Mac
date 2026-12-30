@@ -190,3 +190,50 @@ struct PanelTool: View {
             .help(title)
     }
 }
+
+struct PanelScrollView<Content: View>: View {
+    let axis: Axis
+    var plateInset: CGFloat = StickyStripLayout.chromeInset
+    var headerGap: CGFloat = 0
+    var topShadow: CGFloat = 0
+    @ViewBuilder let content: Content
+    @State private var fades: Edge.Set = []
+
+    var body: some View {
+        let horizontal = axis == .horizontal
+        ScrollView(horizontal ? .horizontal : .vertical) {
+            content.onGeometryChange(for: Edge.Set.self) { geometry in
+                guard let viewport = geometry.bounds(of: .scrollView) else { return [] }
+                var edges: Edge.Set = []
+                if horizontal {
+                    if viewport.minX > 1 { edges.insert(.leading) }
+                    if viewport.maxX < geometry.size.width - 1 { edges.insert(.trailing) }
+                } else {
+                    if viewport.minY > 1 { edges.insert(.top) }
+                    if viewport.maxY < geometry.size.height - 1 { edges.insert(.bottom) }
+                }
+                return edges
+            } action: { fades = $0 }
+        }
+        // Let the fade reach the plate without changing scroll targets or paging coordinates.
+        .scrollClipDisabled()
+        .mask {
+            let radius = plateInset > 0 ? StickyStripLayout.cardCornerRadius + plateInset : 0
+            GeometryReader { proxy in
+                let length = horizontal ? proxy.size.width : proxy.size.height
+                let fade = min(0.5, (horizontal ? 22 : 14) / max(1, length))
+                let gradient = LinearGradient(stops: [
+                    .init(color: fades.contains(horizontal ? .leading : .top) ? .clear : .black, location: 0),
+                    .init(color: .black, location: fade),
+                    .init(color: .black, location: 1 - fade),
+                    .init(color: fades.contains(horizontal ? .trailing : .bottom) ? .clear : .black, location: 1)
+                ], startPoint: horizontal ? .leading : .top, endPoint: horizontal ? .trailing : .bottom)
+                UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius)
+                    .fill(gradient)
+            }
+            .padding(.horizontal, -plateInset)
+            .padding(.bottom, -plateInset)
+            .padding(.top, fades.contains(.top) ? -headerGap : -topShadow)
+        }
+    }
+}

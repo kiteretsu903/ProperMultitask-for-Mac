@@ -173,9 +173,8 @@ private final class SwitcherThumbnail: NSView {
     private let snapshots: SnapshotService
     private let style: TaskbarStyle
     private var dark: Bool { style.dark }
-    private var shadowMargin: CGFloat { style.usesLiquidGlass ? SwitcherLayout.margin : 0 }
     private var visibleTiles: CGRect {
-        document.convert(scroll.contentView.bounds,from:scroll.contentView).insetBy(dx:shadowMargin,dy:shadowMargin)
+        document.convert(scroll.contentView.bounds,from:scroll.contentView).insetBy(dx:SwitcherLayout.margin,dy:SwitcherLayout.margin)
     }
     private let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     private var highlight = NSView()
@@ -218,40 +217,33 @@ private final class SwitcherThumbnail: NSView {
         let glass = NSHostingView(rootView:SwitcherPlate(style:style).padding(PreviewChrome.shadowInset))
         glass.frame = content.bounds
         content.addSubview(glass)
-        // Give glass shadows the panel margin without changing the tile coordinates.
-        let bleed = shadowMargin
-        scroll.frame = content.bounds.insetBy(dx:margin-bleed,dy:margin-bleed)
+        // Extend scrolling into the plate margin without changing the tile coordinates.
+        let bleed = SwitcherLayout.margin
+        let plateClip = NSView(frame:content.bounds.insetBy(dx:PreviewChrome.shadowInset,dy:PreviewChrome.shadowInset))
+        plateClip.wantsLayer = true
+        let outline = CAShapeLayer()
+        outline.frame = plateClip.bounds
+        outline.contentsScale = screen.backingScaleFactor
+        outline.path = SwitcherPlate.shape.path(in:outline.bounds).cgPath
+        plateClip.layer!.mask = outline
+        content.addSubview(plateClip)
+        scroll.frame = plateClip.bounds
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
         scroll.hasVerticalScroller = layout.document.height > layout.viewport.height
         scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
-        if style.usesLiquidGlass {
-            // Core Animation doesn't support nested masks. Clip the container and fade the scroll view.
-            let plateClip = NSView(frame:scroll.frame)
-            plateClip.wantsLayer = true
-            let outline = CAShapeLayer()
-            outline.frame = plateClip.bounds
-            outline.contentsScale = screen.backingScaleFactor
-            outline.path = SwitcherPlate.shape.path(in:outline.bounds).cgPath
-            plateClip.layer!.mask = outline
-            content.addSubview(plateClip)
-            scroll.frame = plateClip.bounds
+        plateClip.addSubview(scroll)
+        if scroll.hasVerticalScroller {
             scroll.wantsLayer = true
-            plateClip.addSubview(scroll)
-            if scroll.hasVerticalScroller {
-                scroll.scrollerInsets = NSEdgeInsets(top:bleed,left:0,bottom:bleed,right:0)
-                // Fade only the shadow beyond the selection, before the next row starts.
-                let mask = CAGradientLayer()
-                mask.frame = scroll.bounds
-                let edge = bleed / scroll.bounds.height
-                let end = (bleed-SwitcherLayout.selectionInset) / scroll.bounds.height
-                mask.colors = [NSColor.clear.cgColor,NSColor.black.cgColor,NSColor.black.cgColor,NSColor.clear.cgColor]
-                mask.locations = [end,edge,1-edge,1-end].map { NSNumber(value:Double($0)) }
-                scroll.layer!.mask = mask
-            }
-        } else {
-            content.addSubview(scroll)
+            scroll.scrollerInsets = NSEdgeInsets(top:bleed,left:0,bottom:bleed,right:0)
+            let mask = CAGradientLayer()
+            mask.frame = scroll.bounds
+            mask.startPoint = CGPoint(x:0.5,y:scroll.isFlipped ? 0 : 1)
+            mask.endPoint = CGPoint(x:0.5,y:scroll.isFlipped ? 1 : 0)
+            let fade = 14 / scroll.bounds.height
+            mask.locations = [0,fade,1-fade,1].map { NSNumber(value:Double($0)) }
+            scroll.layer!.mask = mask
         }
         let bounds = CGRect(origin:.zero,size:layout.document).insetBy(dx:-bleed,dy:-bleed)
         document.frame = CGRect(origin:.zero,size:bounds.size)
@@ -336,10 +328,10 @@ private final class SwitcherThumbnail: NSView {
         select(session.selected)
         observer = NotificationCenter.default.addObserver(forName:NSView.boundsDidChangeNotification,
             object:scroll.contentView,queue:.main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.loadVisible() }
+                MainActor.assumeIsolated { self?.updateViewport() }
             }
         nextReveal = CACurrentMediaTime()+0.06
-        loadVisible()
+        updateViewport()
         if !reduceMotion {
             ScaleFadeMotion.animate(content.layer!,key:"switcher",duration:0.14,timing:CAMediaTimingFunction(name:.easeOut),
                 fromOpacity:0,fromTransform:ScaleFadeMotion.centeredScaleTransform(0.96,in:size))
@@ -389,9 +381,17 @@ private final class SwitcherThumbnail: NSView {
         titles[index] = title
     }
 
-    private func loadVisible() {
-        guard snapshots.permitted else { return }
+    private func updateViewport() {
         let visible = visibleTiles
+        if let mask = scroll.layer?.mask as? CAGradientLayer {
+            let clear = NSColor.clear.cgColor, opaque = NSColor.black.cgColor
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            mask.colors = [visible.minY > 1 ? clear : opaque, opaque, opaque,
+                           visible.maxY < layout.document.height - 1 ? clear : opaque]
+            CATransaction.commit()
+        }
+        guard snapshots.permitted else { return }
         let indices = layout.frames.indices.filter {
             captures[$0] == nil && visible.intersects(layout.frames[$0]) && images[$0]?.hasImage != true
         }
@@ -444,7 +444,7 @@ private final class SwitcherThumbnail: NSView {
         }
         let plate = layout.plate(for:index)
         let target = plate.height <= layout.viewport.height ? plate : frame
-        document.scrollToVisible(target.insetBy(dx:0,dy:-shadowMargin))
+        document.scrollToVisible(target.insetBy(dx:0,dy:-SwitcherLayout.margin))
         if sameGroup {
             let layer = highlight.layer!
             let start = layer.presentation() ?? layer

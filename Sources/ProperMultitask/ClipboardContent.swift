@@ -189,7 +189,7 @@ private extension ClipKind {
     private var cards: some View {
         let stride = model.cardStride
         return ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
+            PanelScrollView(axis: .horizontal) {
                 LazyHStack(spacing: 0) {
                     ForEach(model.rows) { row in
                         let selected = model.selected == row.id
@@ -293,7 +293,7 @@ private struct ClipPageOffset: NSViewRepresentable {
     var body: some View {
         let options = model.options
         let style = model.host.settings.style
-        ScrollView(.horizontal) {
+        PanelScrollView(axis: .horizontal) {
             HStack(spacing: 0) {
                 sample(1, "com.apple.Notes", L10n.tr("Weekend trip\n\n09:30  Coffee at the station\n10:15  Train to the coast\n\nPack a jacket and the camera."))
                 sample(2, "com.apple.Safari", "https://www.apple.com/mac/")

@@ -544,32 +544,6 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     }
 }
 
-private struct RunningAppsScrollView<Content: View>: View {
-    let glass: Bool
-    let needsVerticalScroll: Bool
-    @ViewBuilder let content: Content
-    @State private var shadowFraction: CGFloat = 1
-
-    var body: some View {
-        let shadowRoom = RunningAppsLayout.topChromeInset + RunningAppsLayout.headerHeight
-        ScrollView(.vertical) {
-            content
-                // Close the shadow allowance as the first card crosses its top inset.
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    guard glass else { return 1 }
-                    let offset = -proxy.frame(in: .scrollView).minY
-                    return 1 - min(max(offset / RunningAppsLayout.scrollTopInset, 0), 1)
-                } action: { fraction in
-                    shadowFraction = fraction
-                }
-        }
-        .scrollDisabled(!needsVerticalScroll)
-        .scrollIndicators(needsVerticalScroll ? .automatic : .hidden)
-        .scrollClipDisabled(glass)
-        .clipShape(Rectangle().inset(by: glass ? -shadowRoom * shadowFraction : 0))
-    }
-}
-
 @MainActor struct RunningAppsPopoverView: View {
     private static let twoColumnGrid = [
         GridItem(.flexible(), spacing: RunningAppsLayout.gridHorizontalSpacing),
@@ -720,7 +694,8 @@ private struct RunningAppsScrollView<Content: View>: View {
             ? RunningAppsLayout.contentTrailingScrollInset
             : RunningAppsLayout.contentTrailingInset
 
-        return RunningAppsScrollView(glass: model.style.usesLiquidGlass, needsVerticalScroll: model.needsVerticalScroll) {
+        let shadowRoom = RunningAppsLayout.topChromeInset + RunningAppsLayout.headerHeight
+        return PanelScrollView(axis: .vertical, plateInset: 0, topShadow: model.style.usesLiquidGlass ? shadowRoom : 0) {
             VStack(alignment: .leading, spacing: RunningAppsLayout.sectionSpacing) {
                 if showWindowless {
                     sectionCard(title: L10n.tr("No Open Windows"), entries: s.noOpenWindows)
@@ -740,6 +715,8 @@ private struct RunningAppsScrollView<Content: View>: View {
             .padding(.trailing, trailingInset)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollDisabled(!model.needsVerticalScroll)
+        .scrollIndicators(model.needsVerticalScroll ? .automatic : .hidden)
         .overlayPreferenceValue(RunningAppRowBounds.self) { rows in
             GeometryReader { proxy in
                 RunningAppsRowContextBridge(rows: rows.map { ($0.entry, proxy[$0.bounds]) }, menuProvider: model.contextMenu)
