@@ -119,6 +119,26 @@ final class WindowSwitcherTests: XCTestCase {
         XCTAssertEqual(session.items[session.selected].id,a.id)
     }
 
+    func testFirstTabPrefersAnotherWindowAndNextTabCanReachWindowlessApp() throws {
+        let current = item(1, "Browser"), previous = item(2, "Editor", canPreview: false)
+        let app = SwitcherItem(id: .application(.current), bundle: "Music", appName: "Music", title: "Music",
+                               size: CGSize(width: 1, height: 1), statuses: [], canPreview: false)
+        var session = try XCTUnwrap(SwitcherSession(recent: [current, app, previous], current: current.id,
+            direction: 1, screen: CGSize(width: 1440, height: 900), previewHeight: Settings.defaultSwitcherHeight))
+        XCTAssertEqual(session.items[session.selected].id, previous.id)
+        session.navigate(.step(1))
+        XCTAssertEqual(session.items[session.selected].id, app.id)
+    }
+
+    func testFirstTabSelectsWindowlessAppWhenOnlyWindowIsCurrent() throws {
+        let current = item(1, "Browser")
+        let app = SwitcherItem(id: .application(.current), bundle: "Music", appName: "Music", title: "Music",
+                               size: CGSize(width: 1, height: 1), statuses: [], canPreview: false)
+        let session = try XCTUnwrap(SwitcherSession(recent: [current, app], current: current.id,
+            direction: 1, screen: CGSize(width: 1440, height: 900), previewHeight: Settings.defaultSwitcherHeight))
+        XCTAssertEqual(session.items[session.selected].id, app.id)
+    }
+
     func testSelectionAnnouncementUsesVisualOrderAndWindowState() throws {
         let current = item(1, "Browser")
         let target = SwitcherItem(id: item(2, "Editor").id, bundle: "Editor", appName: "Editor",

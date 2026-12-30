@@ -231,7 +231,11 @@ struct SwitcherSession {
         let ordered = recent.filter { seen.insert($0.group).inserted }.flatMap { grouped[$0.group]! }
         layout = SwitcherLayout(items:ordered,screen:screen,previewHeight:previewHeight)
         if direction > 0 {
-            let previous = recent.first { $0.id != current } ?? recent[0]
+            let previousWindow = recent.first { item in
+                guard case .window = item.id else { return false }
+                return item.id != current
+            }
+            let previous = previousWindow ?? recent.first { $0.id != current } ?? recent[0]
             selected = layout.items.firstIndex { $0.id == previous.id }!
         } else {
             let index = layout.items.firstIndex { $0.id == current } ?? 0
