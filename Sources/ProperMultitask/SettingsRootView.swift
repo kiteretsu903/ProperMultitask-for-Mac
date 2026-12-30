@@ -288,7 +288,7 @@ struct SettingsSidebarIcon: View {
                                 }
                             }
                             .buttonStyle(.plain)
-                            .focusEffectDisabled()
+                            .contentShape(.focusEffect, RoundedRectangle(cornerRadius: 8.5, style: .continuous))
                             .accessibilityIdentifier("settings-tab-" + page.rawValue)
                             .accessibilityLabel(page.title)
                             .accessibilityValue(unread ? L10n.tr("Unread release notes") :

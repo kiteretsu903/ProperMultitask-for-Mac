@@ -126,7 +126,7 @@ enum ShelfAIArtwork {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .focusEffectDisabled()
+            .contentShape(.focusEffect, Circle())
             .onHover { hoveringDismiss = $0 }
             .padding(6)
             .help(L10n.tr("Dismiss"))
@@ -419,6 +419,7 @@ enum ShelfAIArtwork {
         resize(to: controller.targetWindowSize(for: controller.phase), animate: false)
         if window.sheetParent == nil {
             parent.beginSheet(window)
+            window.makeFirstResponder(nil)
         } else {
             window.makeKeyAndOrderFront(nil)
         }
@@ -576,7 +577,7 @@ enum ShelfAIArtwork {
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(.plain)
-        .focusEffectDisabled()
+        .contentShape(.focusEffect, RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 
     private func runningView(_ progress: ShelfAIOrganizeProgress) -> some View {
@@ -753,7 +754,7 @@ enum ShelfAIArtwork {
                     )
                 }
                 .buttonStyle(.plain)
-                .focusEffectDisabled()
+                .contentShape(.focusEffect, RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                 if controller.renamingGroupID == group.id {
                     TextField(L10n.tr("Category name"), text: $controller.renameText)
@@ -785,7 +786,7 @@ enum ShelfAIArtwork {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .focusEffectDisabled()
+                        .contentShape(.focusEffect, Circle())
                         .help(L10n.tr("Rename category"))
                         .disabled(controller.applying)
                     }
@@ -900,7 +901,7 @@ enum ShelfAIArtwork {
             .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         }
         .buttonStyle(.plain)
-        .focusEffectDisabled()
+        .contentShape(.focusEffect, RoundedRectangle(cornerRadius: 13, style: .continuous))
         .onHover { hovered = $0 }
 
         if let rename {

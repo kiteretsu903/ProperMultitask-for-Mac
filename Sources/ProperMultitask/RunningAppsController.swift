@@ -13,8 +13,18 @@ import TaskbarCore
     override var canBecomeKey: Bool { allowKeyFocus }
     override var canBecomeMain: Bool { false }
 
+    func makeKeyForOpening() {
+        makeKey()
+        makeFirstResponder(nil)
+    }
+
     override func sendEvent(_ event: NSEvent) {
         if !allowKeyFocus && (event.type == .keyDown || event.type == .keyUp) {
+            return
+        }
+        if event.type == .keyDown, event.keyCode == 48, firstResponder === self,
+           event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+           let chrome = contentView as? RunningAppsChrome, chrome.model.beginNavigation(backwards: event.modifierFlags.contains(.shift)) {
             return
         }
         super.sendEvent(event)
@@ -383,7 +393,7 @@ import TaskbarCore
             if targetMode == .locked {
                 NSApp.activate(ignoringOtherApps: true)
                 p.orderFrontRegardless()
-                p.makeKey()
+                p.makeKeyForOpening()
             } else {
                 p.orderFrontRegardless()
             }
@@ -405,7 +415,7 @@ import TaskbarCore
             if targetMode == .locked {
                 NSApp.activate(ignoringOtherApps: true)
                 p.orderFrontRegardless()
-                p.makeKey()
+                p.makeKeyForOpening()
             } else {
                 p.orderFrontRegardless()
             }
@@ -419,7 +429,7 @@ import TaskbarCore
         if targetMode == .locked {
             NSApp.activate(ignoringOtherApps: true)
             p.orderFrontRegardless()
-            p.makeKey()
+            p.makeKeyForOpening()
         } else {
             p.orderFrontRegardless()
         }
@@ -480,7 +490,7 @@ import TaskbarCore
         panel.allowKeyFocus = true
         NSApp.activate(ignoringOtherApps: true)
         panel.orderFrontRegardless()
-        panel.makeKey()
+        panel.makeKeyForOpening()
         onPresentationChanged?()
     }
 

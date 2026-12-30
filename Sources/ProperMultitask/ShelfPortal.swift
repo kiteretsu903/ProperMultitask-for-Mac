@@ -1108,8 +1108,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let prepared {
             let selectable: (ShelfTileContent) -> Bool = { $0.presentation != .letterHeader }
             let resolvedFocus = targetFocus.flatMap { id in prepared.items.contains { $0.id == id && selectable($0) } ? id : nil }
-                ?? prepared.pageLayout.geometry.indices(on:targetPage).first(where: { prepared.items.indices.contains($0) && selectable(prepared.items[$0]) }).map { prepared.items[$0].id }
-                ?? prepared.items.first(where: selectable)?.id
             prepared.selected = resolvedFocus
             prepared.projection.selection = resolvedFocus
             let incomingProjection = prepared.projection
@@ -1127,15 +1125,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         } else {
             saveBrowsePreferences(); project()
             intent.rootPage = intent.page
-            if let canvas {
+            if let canvas, !canvas.verticalList, intent.focus != nil {
                 let items = contentProjection.items
                 let indices = canvas.pageLayout.geometry.indices(on:intent.page)
                 let onPage = indices.contains { items.indices.contains($0) && items[$0].id == intent.focus }
                 if !onPage {
-                    let resolved = indices.first.flatMap { items.indices.contains($0) ? items[$0].id : nil } ?? items.first?.id
-                    intent.focus = resolved
-                    contentProjection.selection = resolved
-                    if let resolved { canvas.select(resolved) }
+                    canvas.select(nil)
                 }
             }
         }
@@ -1557,7 +1552,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if intent.wantsVisible { canvas?.keyboardFocusVisible = false }
         if reverseGlass {
             if intent.wantsVisible {
-                if let canvas { panel?.makeFirstResponder(canvas.content) }
+                if let canvas {
+                    if intent.query.isEmpty { canvas.select(nil) }
+                    panel?.makeFirstResponder(canvas.content)
+                }
                 panel?.orderFrontRegardless(); panel?.makeKey()
                 resumeInterruptedPageIfNeeded()
             }
@@ -2501,7 +2499,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             tree.folders[folder]?.apps.isEmpty == false && tree.visibleItems(in:folder,hiding:hiddenApplications).isEmpty { intent.back() }
         let activeBadges = notificationBadgesEnabled ? notificationBadges : [:]
         if prepared == nil { contentProjectionRevision = browseSceneRevision }
-        let explicitFocus = intent.focus
         contentProjection = prepared ?? ShelfContentProjection(tree:tree,applications:apps,visibleCatalogue:visibleCatalogue,
                                                    parents:browsingSnapshot?.index.parents ?? [:],mode:browsePreferences.mode,
                                                    folder:intent.folder,query:intent.query,selection:intent.focus,hidden:hiddenApplications,
@@ -2518,19 +2515,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let leavingFolder = canvas.folderPresented
         canvas.project(contentProjection.items,scope:contentProjection.scope,title:contentProjection.title,searching:!contentProjection.query.isEmpty,selection:contentProjection.selection,animateCategoryDensity:animateCategoryDensity)
         intent.page = min(intent.page,max(0,canvas.pages-1)); intent.target = min(intent.target,max(0,canvas.pages-1)); intent.offset = min(intent.offset,Double(max(0,canvas.pages-1)))
-        let preservedFocus = explicitFocus != nil && contentProjection.selection == explicitFocus
-        if prepared == nil, !preservedFocus, !canvas.verticalList,
-           let firstIndex = canvas.pageLayout.geometry.indices(on: intent.page).first,
-           contentProjection.items.indices.contains(firstIndex) {
-            let firstID = contentProjection.items[firstIndex].id
-            if contentProjection.selection != firstID {
-                contentProjection.selection = firstID
-                intent.focus = firstID
-                if intent.folder == nil && intent.query.isEmpty { intent.rootFocus = firstID }
-                canvas.selected = firstID
-                canvas.content.refreshTileState()
-            }
-        }
         syncNavigation()
         if prepared == nil {
             if canvas.verticalList { canvas.restoreListScroll(restoreY) }
@@ -2651,15 +2635,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let follow = followingSelection || canvas.keyboardFocusVisible
         let page = (follow ? canvas.selected.flatMap { id in contentProjection.items.firstIndex { $0.id == id }.map { canvas.pageLayout.geometry.page(for: $0) } } : nil) ?? intent.target
         intent.navigate(to: page,pages: canvas.pages,visual: Double(page)); intent.settle(epoch: intent.navigationEpoch); syncNavigation()
-        if !follow, !canvas.verticalList {
+        if !follow, !canvas.verticalList, canvas.selected != nil {
             let selectedOnPage = canvas.selected
                 .flatMap { id in contentProjection.items.firstIndex { $0.id == id } }
                 .map { canvas.pageLayout.geometry.page(for: $0) == intent.page } ?? false
-            if !selectedOnPage,
-               let firstIndex = canvas.pageLayout.geometry.indices(on: intent.page).first,
-               contentProjection.items.indices.contains(firstIndex) {
-                canvas.select(contentProjection.items[firstIndex].id)
-            }
+            if !selectedOnPage { canvas.select(nil) }
         }
     }
     private func query(_ text: String) {
@@ -2845,7 +2825,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             } else if let expectedFocus, existing.items.contains(where:{ $0.id == expectedFocus }) {
                 focusMatches = existing.selected == expectedFocus
             } else {
-                focusMatches = existing.selected == nil || existing.selected == existing.items.first?.id
+                focusMatches = existing.selected == nil
             }
             let maxListY = max(0,existing.content.bounds.height-existing.scroll.contentView.bounds.height)
             let expectedListY = max(0,min(CGFloat(listScroll),maxListY))
@@ -2971,13 +2951,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard let canvas else { return }
         interruptPagePlayback()
         let epoch = intent.navigationEpoch, from = canvas.trackedOffset, to = Double(intent.target)
-        if !contentProjection.items.isEmpty {
-            let current = contentProjection.items.firstIndex { $0.id == canvas.selected } ?? 0
-            if canvas.pageLayout.geometry.page(for: current) != intent.target {
-                let indices = canvas.pageLayout.geometry.indices(on: intent.target)
-                let index = canvas.pageLayout.geometry.closestItem(on: intent.target,to: current) ?? indices.first ?? 0
-                canvas.select(contentProjection.items[index].id)
-            }
+        if let selected = canvas.selected, let current = contentProjection.items.firstIndex(where: { $0.id == selected }),
+           canvas.pageLayout.geometry.page(for: current) != intent.target {
+            let next = canvas.pageLayout.geometry.closestItem(on: intent.target,to: current)
+            canvas.select(canvas.keyboardFocusVisible ? next.map { contentProjection.items[$0].id } : nil)
         }
         canvas.targetPage = intent.target; canvas.updatePages()
         if abs(to-from) < 0.001 {

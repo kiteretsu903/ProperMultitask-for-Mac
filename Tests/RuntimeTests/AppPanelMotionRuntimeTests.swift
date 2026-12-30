@@ -37,14 +37,19 @@ final class AppPanelMotionRuntimeTests: XCTestCase {
         try await portal.stop()
     }
 
-    func testKeypadEnterActivatesFocusedItem() throws {
+    func testKeypadEnterRequiresAnExplicitBrowseSelection() throws {
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        let tile = ShelfTileContent(id: "app", name: "App", detail: "", folder: false, available: true)
+        canvas.project([tile], scope: nil, title: "", searching: false, selection: nil)
         var activations = 0
         canvas.activateFocused = { activations += 1 }
         let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .numericPad,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
             characters: "\u{3}", charactersIgnoringModifiers: "\u{3}", isARepeat: false, keyCode: 76))
+        _ = canvas.key(enter)
+        XCTAssertEqual(activations, 0)
+        canvas.select(tile.id)
         _ = canvas.key(enter)
         XCTAssertEqual(activations, 1)
     }

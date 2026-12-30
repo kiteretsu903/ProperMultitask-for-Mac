@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import QuartzCore
 import SwiftUI
 import TaskbarCore
@@ -105,6 +106,11 @@ struct BackgroundStopNotice: Equatable, Sendable {
     let appName: String
 }
 
+enum RunningAppsFocus: Hashable {
+    case app(String)
+    case quitAll
+}
+
 @MainActor @Observable final class RunningAppsSceneModel {
     private(set) var snapshot: RunningAppsSnapshot
     var style: TaskbarStyle
@@ -139,6 +145,19 @@ struct BackgroundStopNotice: Equatable, Sendable {
 
     deinit {
         quitAllConfirmResetWork?.cancel()
+    }
+
+    @ObservationIgnored let initialFocus = PassthroughSubject<RunningAppsFocus, Never>()
+
+    func beginNavigation(backwards: Bool) -> Bool {
+        if backwards {
+            guard !snapshot.quitAllTargets.isEmpty else { return false }
+            initialFocus.send(.quitAll)
+        } else {
+            guard let entry = snapshot.noOpenWindows.first ?? snapshot.running.first ?? snapshot.background.first else { return false }
+            initialFocus.send(.app(entry.id))
+        }
+        return true
     }
 
     var countSummary: String {
@@ -350,6 +369,8 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     let entry: RunningAppEntry
     let model: RunningAppsSceneModel
 
+    @FocusState.Binding var focus: RunningAppsFocus?
+
     private var optionKeyPressed: Bool { model.optionKeyPressed }
 
     private func onAction(_ force: Bool) {
@@ -397,10 +418,12 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                         .truncationMode(.tail)
                     Spacer(minLength: 2)
                 }
+                .padding(.leading, RunningAppsLayout.rowContour.padding)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                .contentShape([.interaction, .focusEffect], rowShape)
             }
             .buttonStyle(.plain)
+            .focused($focus, equals: .app(entry.id))
             .accessibilityLabel(rowAccessibilityLabel)
             .accessibilityIdentifier("running-apps-row-\(entry.id)")
             .modifier(RowQuitAccessibilityActions(entry: entry, onAction: onAction))
@@ -417,7 +440,6 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                     .transition(.opacity)
             }
         }
-        .padding(.leading, RunningAppsLayout.rowContour.padding)
         .padding(.trailing, 6)
         .frame(height: RunningAppsLayout.rowHeight)
         .background {
@@ -502,6 +524,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     @State private var dragStart: (edge: NSRectEdge, point: NSPoint)?
 
     let model: RunningAppsSceneModel
+    @FocusState private var focus: RunningAppsFocus?
     @State private var quitAllHovered = false
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -539,6 +562,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
         }
         .overlay(alignment: .leading) { resizeHandle(layoutDirection == .leftToRight ? .minX : .maxX) }
         .overlay(alignment: .trailing) { resizeHandle(layoutDirection == .leftToRight ? .maxX : .minX) }
+        .onReceive(model.initialFocus) { focus = $0 }
         .onChange(of: model.interactionResetToken) {
             hoveredEdge = nil
             dragStart = nil
@@ -749,7 +773,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                 spacing: RunningAppsLayout.rowVerticalSpacing
             ) {
                 ForEach(entries) { entry in
-                    RunningAppRowView(entry: entry, model: model)
+                    RunningAppRowView(entry: entry, model: model, focus: $focus)
                 }
             }
         }
@@ -788,6 +812,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                 .contentShape(Capsule())
         }
         .buttonStyle(QuitButtonStyle(glass: model.style.usesLiquidGlass, hovered: quitAllHovered))
+        .focused($focus, equals: .quitAll)
         .onHover { quitAllHovered = $0 }
         .accessibilityLabel(confirming ? L10n.fmt("Confirm quitting %lld windowless apps", displayCount) : L10n.tr("Quit windowless apps"))
         .accessibilityIdentifier(confirming ? "running-apps-quit-all-confirm" : "running-apps-quit-all")

@@ -2720,8 +2720,8 @@ final class ShelfTile: NSView {
         if editingApps, hit == nil || hit === scroll || hit === scroll.contentView || hit === content || hit === rootBackdrop { return bounds.contains(local) ? self : nil }
         return hit
     }
-    func select(_ id: String) {
-        if contentMotionActive && !folderBlocksInput { folderMorph?.handOff(id,in:content) }
+    func select(_ id: String?) {
+        if let id, contentMotionActive && !folderBlocksInput { folderMorph?.handOff(id,in:content) }
         selected = id; selectionChanged?(id); content.refreshTileState(); listSelection.update()
     }
     func arm(_ id: String) {
@@ -2802,10 +2802,11 @@ final class ShelfTile: NSView {
             return true
         }
         if event.keyCode == 48 {
-            keyboardFocusVisible = true
+            keyboardFocusVisible = false
             if event.modifierFlags.contains(.shift) { window?.selectPreviousKeyView(nil) } else { window?.selectNextKeyView(nil) }; return true
         }
         if event.keyCode == 36 || event.keyCode == 76 || activateWithSpace {
+            guard selected != nil || !search.text.isEmpty else { return true }
             keyboardFocusVisible = true; activateFocused?(); return true
         }
         if event.keyCode == 110 || (event.keyCode == 109 && event.modifierFlags.contains(.shift)), let selected, let menu = contextMenuForItem?(selected) {

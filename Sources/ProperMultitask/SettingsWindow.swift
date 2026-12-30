@@ -184,7 +184,8 @@ enum SettingsPage: String, CaseIterable {
 
     func show(page: SettingsPage? = nil) {
         controller.rectangle.cancelDelayedSettlement()
-        if !window.isVisible && !window.isMiniaturized {
+        let opening = !window.isVisible && !window.isMiniaturized
+        if opening {
             controller.rectangle.flush(controller) { [weak self] _ in
                 self?.updateStatus()
             }
@@ -193,6 +194,7 @@ enum SettingsPage: String, CaseIterable {
         updateStatus()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        if opening { window.makeFirstResponder(nil) }
         if controller.rectangle.isSettling { controller.rectangle.focusActiveDialog() }
     }
 

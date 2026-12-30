@@ -29,6 +29,36 @@ final class AppPanelRuntimeTests: XCTestCase {
     }
 
     @MainActor
+    func testReopeningClearsBrowseSelectionButSearchHasAResult() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let root = dir.appendingPathComponent("Applications")
+        try makeAppBundle(in: root, id: "test.browser", name: "Browser")
+        let portal = ShelfPortal(directory: dir, catalogueProvider: ApplicationIndex(directory: dir, roots: [root]))
+        portal.configure(.init(), alignment: .center, animation: .scale)
+        portal.start()
+        try await waitUntil("Loaded application") { portal.categoryApplications.count == 1 }
+        let anchor = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY, width: 30, height: 30)
+        portal.toggle(at: anchor, on: screen, style: .init())
+        try await waitUntil("Open") { !portal.presentationAnimating }
+        let canvas = try XCTUnwrap(portal.canvas)
+        canvas.search.moveDown?()
+        XCTAssertNotNil(canvas.selected)
+        portal.dismiss(.escape)
+        portal.toggle(at: anchor, on: screen, style: .init())
+        try await waitUntil("Reopened") { !portal.presentationAnimating }
+        let reopened = try XCTUnwrap(portal.canvas)
+        XCTAssertFalse(reopened.items.isEmpty)
+        XCTAssertNil(reopened.selected)
+        reopened.search.text = "brow"
+        reopened.search.changed?("brow")
+        try await waitUntil("First search result") { reopened.selected == "test.browser" }
+        try await portal.stop()
+    }
+
+    @MainActor
     func testDragTransactionCommitCancelAndReload() async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)

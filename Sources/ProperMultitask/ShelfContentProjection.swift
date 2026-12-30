@@ -105,7 +105,7 @@ struct ShelfContentProjection {
             }.map { $0.0 }
         }
         let selectable = list ? ids.filter { !$0.hasPrefix("section:") } : ids
-        self.selection = selection.flatMap { selectable.contains($0) ? $0 : nil } ?? selectable.first
+        self.selection = selection.flatMap { selectable.contains($0) ? $0 : nil } ?? (query.isEmpty ? nil : selectable.first)
         for id in ids {
             if list, id == ShelfLibrary.mostUsedSectionID {
                 items.append(ShelfTileContent(id:id,name:ShelfLibrary.mostUsedHeaderTitle,detail:"",folder:false,

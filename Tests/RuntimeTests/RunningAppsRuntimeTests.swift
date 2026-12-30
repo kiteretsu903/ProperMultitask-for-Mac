@@ -58,6 +58,40 @@ import XCTest
         XCTAssertNil(c.verifiedWindowLaunches[5001])
     }
 
+    func testRapidReopenStartsTabNavigationOnFirstApp() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let anchor = NSRect(x: screen.frame.midX, y: screen.frame.minY + 40, width: 48, height: 32)
+        let popover = RunningAppsController(settings: panelSettings)
+        defer { popover.hide(animated: false) }
+        let snapshot = sampleSnapshot()
+        popover.snapshotProvider = { snapshot }
+        var opened: String?
+        popover.onOpenApp = { opened = $0.id }
+        popover.toggle(at: anchor, on: screen, style: .init())
+        let panel = try XCTUnwrap(popover.panel)
+        func send(_ key: UInt16, _ chars: String, flags: NSEvent.ModifierFlags = []) throws {
+            panel.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: key)))
+        }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        try send(48, "\u{19}", flags: .shift)
+        await Task.yield()
+        panel.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertFalse(panel.firstResponder === panel)
+        popover.hide(animated: true)
+        popover.toggle(at: anchor, on: screen, style: .init())
+        XCTAssertTrue(panel.firstResponder === panel)
+        try send(48, "\t")
+        await Task.yield()
+        panel.contentView?.layoutSubtreeIfNeeded()
+        try send(49, " ")
+        let deadline = CACurrentMediaTime() + 1
+        while opened == nil && CACurrentMediaTime() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(opened, snapshot.noOpenWindows.first?.id)
+    }
+
     func testQuitAllExcludesLatecomersAndSkippedApps() throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
