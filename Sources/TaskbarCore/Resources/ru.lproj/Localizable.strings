@@ -297,6 +297,7 @@
 "Double-tap Right ⌘ to open App Panel." = "Дважды нажмите правую ⌘, чтобы открыть панель приложений.";
 "Double-tap Right ⌘" = "Двойное нажатие правой ⌘";
 "Downloads" = "Загрузки";
+"Drag to set maximum height, drag sides to change width, double-click to reset" = "Перетяните для настройки максимальной высоты, потяните за края для изменения ширины. Двойной щелчок сбрасывает размер";
 "Drag vertically to resize card height, double-click to reset" = "Тяните по вертикали для изменения высоты карточки, дважды нажмите для сброса";
 "Duplicate or empty root identity. Original layout preserved." = "Повторяющийся или пустой идентификатор на верхнем уровне. Исходное расположение сохранено.";
 "Edit Apps…" = "Изменить список приложений…";

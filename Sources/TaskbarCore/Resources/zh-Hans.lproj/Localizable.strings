@@ -297,6 +297,7 @@
 "Double-tap Right ⌘ to open App Panel." = "连按两次右侧⌘键即可打开应用面板。";
 "Double-tap Right ⌘" = "双击右 ⌘ 键";
 "Downloads" = "下载";
+"Drag to set maximum height, drag sides to change width, double-click to reset" = "上下拖动设置最大高度，拖动两侧调整宽度，双击恢复默认";
 "Drag vertically to resize card height, double-click to reset" = "上下拖动可调整卡片高度，双击恢复默认";
 "Duplicate or empty root identity. Original layout preserved." = "根项目标识符重复或为空，已保留原布局。";
 "Edit Apps…" = "编辑应用…";

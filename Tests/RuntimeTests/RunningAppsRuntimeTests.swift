@@ -4,6 +4,8 @@ import XCTest
 @testable import ProperMultitask
 
 @MainActor final class RunningAppsRuntimeTests: XCTestCase {
+    private let panelSettings = Settings(suite: "running-apps.panel.\(UUID())")
+
     private func makeController() -> (TaskbarController, () -> Void) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("running-apps-rt-\(UUID().uuidString)")
         let suite = "app.propermultitask.running-apps-rt.\(UUID().uuidString)"
@@ -67,7 +69,7 @@ import XCTest
         var snapshot = sampleSnapshot()
         var quitAllDispatches: [[RunningAppEntry]] = []
 
-        let popover = RunningAppsController()
+        let popover = RunningAppsController(settings: panelSettings)
         defer { popover.hide(animated: false) }
         popover.snapshotProvider = { snapshot }
         popover.onQuitAllWindowless = { quitAllDispatches.append($0) }
@@ -98,7 +100,7 @@ import XCTest
         let anchor = NSRect(x: screen.frame.midX, y: screen.frame.minY + 40, width: 48, height: 32)
         var rows = (0..<8).map { entry("app-\($0)", pid: Int32(5000 + $0), bundleID: "test.app\($0)",
                                       name: "App \($0)", section: .running, windows: 1) }
-        let popover = RunningAppsController()
+        let popover = RunningAppsController(settings: panelSettings)
         defer { popover.hide(animated: false) }
         func snapshot() -> RunningAppsSnapshot {
             RunningAppsSnapshot(noOpenWindows: [], running: rows, background: [], hasWindowAccess: true)
@@ -126,13 +128,109 @@ import XCTest
         XCTAssertEqual(panel.frame.midX, shiftedAnchor.midX, accuracy: 1)
     }
 
+    func testResizeAfterQuitUsesTheVisiblePanelUntilPointerLeaves() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let anchor = NSRect(x: screen.frame.midX, y: screen.frame.minY + 40, width: 48, height: 32)
+        let popover = RunningAppsController(settings: panelSettings)
+        defer { popover.hide(animated: false) }
+        let snapshot = sampleSnapshot()
+        popover.snapshotProvider = { snapshot }
+        popover.open(at: anchor, on: screen, style: TaskbarStyle(), mode: .hover)
+        let panel = try XCTUnwrap(popover.panel)
+        let model = try XCTUnwrap(popover.sceneModel)
+        let initial = panel.frame
+        model.onQuitApp?(snapshot.noOpenWindows[0], false)
+        let shifted = anchor.offsetBy(dx: 60, dy: 0)
+        popover.updateAnchor(shifted, on: try XCTUnwrap(popover.displayID))
+        model.onResize?(.minX, -2, false)
+        XCTAssertEqual(panel.frame.minX, initial.minX - 2, accuracy: 1)
+        model.onResize?(.minX, -2, true)
+        XCTAssertEqual(panel.frame.maxX, initial.maxX + 2, accuracy: 1)
+        popover.pointerEvent(.mouseMoved, at: shifted.origin, overButton: true, trackingMenu: false, hideDelay: 0.1)
+        XCTAssertEqual(panel.frame.midX, shifted.midX, accuracy: 1)
+        XCTAssertEqual(panel.frame.width, initial.width + 4, accuracy: 1)
+    }
+
+    func testResizeRemembersWidthAndHeightLimitUntilReset() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let anchor = NSRect(x: screen.frame.maxX - 90, y: screen.frame.minY + 40, width: 48, height: 32)
+        let popover = RunningAppsController(settings: panelSettings)
+        defer { popover.hide(animated: false) }
+        popover.snapshotProvider = { self.sampleSnapshot() }
+        popover.open(at: anchor, on: screen, style: TaskbarStyle(), mode: .hover)
+        let panel = try XCTUnwrap(popover.panel)
+        let model = try XCTUnwrap(popover.sceneModel)
+        let initial = panel.frame
+        model.onResize?(.minX, -420, true)
+        XCTAssertEqual(panel.frame.minX, initial.minX - 420, accuracy: 1)
+        XCTAssertEqual(model.columns, 3)
+        model.onResize?(.maxY, 140, false)
+        let expanded = panel.frame
+        XCTAssertEqual(expanded.height, initial.height + 140, accuracy: 1)
+        model.onResize?(.maxY, 140, true)
+        XCTAssertEqual(panel.frame.height, initial.height)
+        popover.hide(animated: false)
+        let rows = (0..<48).map { entry("a\($0)", pid: Int32(3000 + $0), bundleID: "app.\($0)",
+                                       name: "App \($0)", section: .running) }
+        popover.snapshotProvider = { RunningAppsSnapshot(noOpenWindows: [], running: rows, background: [], hasWindowAccess: true) }
+        popover.open(at: anchor, on: screen, style: TaskbarStyle(), mode: .locked)
+        XCTAssertEqual(panel.frame, expanded)
+        XCTAssertTrue(model.needsVerticalScroll)
+        model.onResetSize?()
+        popover.updateSnapshot(sampleSnapshot())
+        XCTAssertEqual(panel.frame, initial)
+    }
+
+    func testDraggingScrollThumbScrollsWithoutResizing() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let anchor = NSRect(x: screen.frame.midX, y: screen.frame.minY + 40, width: 48, height: 32)
+        let rows = (0..<48).map { entry("app-\($0)", pid: Int32(5000 + $0), bundleID: "test.app\($0)",
+                                       name: "App \($0)", section: .running, windows: 1) }
+        let popover = RunningAppsController(settings: panelSettings)
+        defer { popover.hide(animated: false) }
+        popover.snapshotProvider = { RunningAppsSnapshot(noOpenWindows: [], running: rows, background: [], hasWindowAccess: true) }
+        popover.open(at: anchor, on: screen, style: TaskbarStyle(), mode: .hover)
+        let panel = try XCTUnwrap(popover.panel)
+        let root = try XCTUnwrap(panel.contentView)
+        root.layoutSubtreeIfNeeded()
+        func findScrollView(_ view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            return view.subviews.lazy.compactMap(findScrollView).first
+        }
+        let scroll = try XCTUnwrap(findScrollView(root))
+        let scroller = try XCTUnwrap(scroll.verticalScroller)
+        scroll.flashScrollers()
+        panel.displayIfNeeded()
+        let knob = scroller.convert(scroller.rect(for: .knob), to: nil)
+        let start = NSPoint(x: knob.midX, y: knob.midY)
+        let end = NSPoint(x: start.x + 3, y: start.y - 40)
+        let width = panel.frame.width
+        // NSScroller consumes drag and release synchronously while handling mouse-down.
+        for type in [NSEvent.EventType.leftMouseUp, .leftMouseDragged, .leftMouseDown] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: type == .leftMouseDown ? start : end,
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            NSApp.postEvent(event, atStart: true)
+        }
+        for _ in 0..<3 {
+            guard let event = NSApp.nextEvent(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp],
+                                              until: .distantPast, inMode: .default, dequeue: true) else { break }
+            NSApp.sendEvent(event)
+        }
+        XCTAssertGreaterThan(scroll.contentView.bounds.minY, 0)
+        XCTAssertEqual(panel.frame.width, width)
+    }
+
     func testContextMenuResolvesTheCurrentRowAfterScrolling() throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
         let anchor = NSRect(x: screen.frame.midX, y: screen.frame.minY + 40, width: 48, height: 32)
         let rows = (0..<48).map { entry("app-\($0)", pid: Int32(5000 + $0), bundleID: "test.app\($0)",
                                        name: "App \($0)", section: .running, windows: 1) }
-        let popover = RunningAppsController()
+        let popover = RunningAppsController(settings: panelSettings)
         defer { popover.hide(animated: false) }
         popover.snapshotProvider = { RunningAppsSnapshot(noOpenWindows: [], running: rows, background: [], hasWindowAccess: true) }
         var requests = [String]()

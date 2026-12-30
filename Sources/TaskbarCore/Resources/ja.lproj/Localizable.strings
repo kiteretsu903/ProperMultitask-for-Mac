@@ -297,6 +297,7 @@
 "Double-tap Right ⌘ to open App Panel." = "右⌘を2回押すとアプリパネルが開きます。";
 "Double-tap Right ⌘" = "右⌘を2回押す";
 "Downloads" = "ダウンロード";
+"Drag to set maximum height, drag sides to change width, double-click to reset" = "上下にドラッグして高さの上限を設定、左右の端をドラッグして幅を調整、ダブルクリックでリセット";
 "Drag vertically to resize card height, double-click to reset" = "上下にドラッグしてカードの高さを調整、ダブルクリックでリセット";
 "Duplicate or empty root identity. Original layout preserved." = "最上位の識別子が重複しているか空です。元のレイアウトを保持しました。";
 "Edit Apps…" = "アプリを編集…";

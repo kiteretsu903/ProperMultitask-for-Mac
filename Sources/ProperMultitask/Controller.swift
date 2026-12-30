@@ -12,7 +12,7 @@ import TaskbarCore
     lazy var clipboard = ClipboardController(host: self, loadKey: { try ClipboardCrypto.loadKey(create: $0) })
     let stickies: StickiesController
     let runningAppsMonitor = RunningAppsMonitor()
-    let runningApps = RunningAppsController()
+    let runningApps: RunningAppsController
     private(set) var verifiedWindowLaunches: [Int32: TimeInterval] = [:]
     private(set) var cachedRunningAppsSnapshot = RunningAppsSnapshot.empty
     enum FocusFeedback: Equatable {
@@ -200,6 +200,7 @@ import TaskbarCore
         shelf = ShelfPortal(directory: stateDirectory)
         stickies = StickiesController(url: stateDirectory.appendingPathComponent("stickies.json"))
         settings = Settings(suite: settingsSuite)
+        runningApps = RunningAppsController(settings: settings)
         preview = PreviewController(settings:settings)
         let snapshotConsumers = settings.taskbarEnabled || settings.windowSwitcherEnabled
         snapshots.stageManagerProtection = snapshotConsumers && settings.previewStageManagerProtection

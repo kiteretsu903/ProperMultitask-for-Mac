@@ -297,6 +297,7 @@
 "Double-tap Right ⌘ to open App Panel." = "ऐप पैनल खोलने के लिए दायाँ ⌘ दो बार दबाएँ।";
 "Double-tap Right ⌘" = "दायाँ ⌘ दो बार दबाएँ";
 "Downloads" = "डाउनलोड";
+"Drag to set maximum height, drag sides to change width, double-click to reset" = "अधिकतम ऊँचाई सेट करने के लिए खींचें, चौड़ाई बदलने के लिए किनारे खींचें और रीसेट करने के लिए डबल-क्लिक करें";
 "Drag vertically to resize card height, double-click to reset" = "कार्ड की ऊँचाई बदलने के लिए ऊपर या नीचे ड्रैग करें, रीसेट करने के लिए डबल-क्लिक करें";
 "Duplicate or empty root identity. Original layout preserved." = "रूट की पहचान दोहराई गई है या खाली है। मूल लेआउट बरकरार है।";
 "Edit Apps…" = "ऐप संपादित करें…";

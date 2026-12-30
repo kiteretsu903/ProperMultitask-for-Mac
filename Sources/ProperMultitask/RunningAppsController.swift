@@ -69,6 +69,13 @@ import TaskbarCore
     var onQuitAllWindowless: (([RunningAppEntry]) -> Void)?
     var onOpenBackgroundActivitySettings: (() -> Void)?
 
+    private let settings: Settings
+    private var resize: (start: NSRect, width: CGFloat?, height: CGFloat?)?
+
+    init(settings: Settings) {
+        self.settings = settings
+    }
+
     private var chrome: RunningAppsChrome?
     private(set) var sceneModel: RunningAppsSceneModel?
     private var enabled = true
@@ -229,8 +236,8 @@ import TaskbarCore
         // Keep the next Quit button under the pointer even if the taskbar recenters or a helper appears.
         if !keepRowPositions {
             sceneModel?.heldPlate = nil
-        } else if let sceneModel, sceneModel.heldPlate == nil, let frame = visibleFrame {
-            sceneModel.heldPlate = (frame, sceneModel.needsVerticalScroll)
+        } else if let sceneModel, sceneModel.heldPlate?.frozen == nil, let frame = visibleFrame {
+            sceneModel.heldPlate = (sceneModel.heldPlate?.anchorX ?? anchorRect.midX, (frame, sceneModel.needsVerticalScroll))
         }
         postActionGraceUntil = ProcessInfo.processInfo.systemUptime + Self.postActionGraceDuration
         stopHoverDismiss()
@@ -278,6 +285,7 @@ import TaskbarCore
         isAnimatingOut = false
         postActionGraceUntil = 0
         sceneModel?.heldPlate = nil
+        resize = nil
         anchorRect = anchor
         currentScreen = screen
         currentStyle = style
@@ -809,7 +817,7 @@ import TaskbarCore
             hide(animated: true)
             return
         }
-        if sceneModel?.heldPlate != nil, !trackingMenu, !containsPoint(point) {
+        if resize == nil, sceneModel?.heldPlate != nil, !trackingMenu, !containsPoint(point) {
             sceneModel?.heldPlate = nil
             repositionPanel()
         }
@@ -824,7 +832,7 @@ import TaskbarCore
     }
 
     private func scheduleHoverDismiss(hideDelay: TimeInterval) {
-        guard hoverDismissWork == nil else { return }
+        guard resize == nil, hoverDismissWork == nil else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.hoverDismissWork = nil
@@ -895,6 +903,36 @@ import TaskbarCore
             self.hide(animated: true)
             self.onOpenBackgroundActivitySettings?()
         }
+        model.onResize = { [weak self] edge, delta, ended in
+            guard let self, let screen = currentScreen, let frame = resize?.start ?? visibleFrame else { return }
+            stopHoverDismiss()
+            // Release the row geometry but keep the original anchor until the pointer leaves.
+            sceneModel?.heldPlate?.frozen = nil
+            if edge == .maxY {
+                let height = min(max(RunningAppsLayout.minimumResizeHeight, (frame.height + delta).rounded()),
+                                 floor(screen.visibleFrame.maxY - frame.minY - 8))
+                resize = ended ? nil : (frame, nil, height)
+                if ended { settings.runningAppsMaximumHeight = height }
+            } else {
+                // Both sides expand until the opposite edge reaches the screen margin.
+                let change = edge == .minX ? -delta : delta
+                let space = edge == .minX ? screen.frame.maxX - 8 - frame.maxX : frame.minX - screen.frame.minX - 8
+                let center = sceneModel?.heldPlate?.anchorX ?? anchorRect.midX
+                let distance = edge == .minX ? center - frame.minX : frame.maxX - center
+                let width = min(frame.width + change + space, max(frame.width, 2 * distance) + 2 * change)
+                let clipped = min(max(RunningAppsLayout.singleColumnPlateWidth, width.rounded()), screen.frame.width - 16)
+                resize = ended ? nil : (frame, clipped, nil)
+                if ended { settings.runningAppsWidth = clipped }
+            }
+            repositionPanel()
+        }
+        model.onResetSize = { [weak self] in
+            guard let self else { return }
+            sceneModel?.heldPlate = nil
+            settings.runningAppsWidth = nil
+            settings.runningAppsMaximumHeight = nil
+            repositionPanel()
+        }
         model.onDismissBackgroundStopNotice = { [weak self] in
             self?.clearBackgroundStopNotice(reposition: true)
         }
@@ -906,18 +944,25 @@ import TaskbarCore
         screen: NSScreen,
         snapshot: RunningAppsSnapshot
     ) -> (frame: NSRect, layout: RunningAppsLayout) {
-        let availableHeight = RunningAppsLayout.availableHeightCap(forVisibleHeight: screen.visibleFrame.height)
-        let heldFrame = sceneModel?.heldPlate?.frame
+        let preferredWidth = resize?.width ?? settings.runningAppsWidth
+        let maximumHeight = resize?.height ?? settings.runningAppsMaximumHeight
+        let room = screen.visibleFrame.maxY - anchor.maxY - HoverPopoverMotion.anchorGap - 8
+        let availableHeight = maximumHeight == nil
+            ? RunningAppsLayout.availableHeightCap(forVisibleHeight: screen.visibleFrame.height) : room
+        let heldFrame = sceneModel?.heldPlate?.frozen?.frame
+        let center = sceneModel?.heldPlate?.anchorX ?? anchor.midX
         let layout = RunningAppsLayout.compute(
             snapshot: snapshot,
             availableHeight: availableHeight,
+            width: preferredWidth.map { min($0, screen.frame.width - 16) },
+            maximumHeight: maximumHeight,
             heldPlateSize: heldFrame?.size,
             hasNotice: sceneModel?.backgroundStopNotice != nil
         )
         let plateWidth = layout.plateWidth
-        let plateHeight = layout.plateHeight
+        let plateHeight = resize?.height ?? layout.plateHeight
 
-        let plateX = min(max(heldFrame?.minX ?? (anchor.midX - plateWidth / 2), screen.frame.minX + 8), screen.frame.maxX - plateWidth - 8).rounded()
+        let plateX = min(max(heldFrame?.minX ?? (center - plateWidth / 2), screen.frame.minX + 8), screen.frame.maxX - plateWidth - 8).rounded()
         let plateY = min(heldFrame?.minY ?? (anchor.maxY + HoverPopoverMotion.anchorGap), screen.frame.maxY - plateHeight - 8).rounded()
         let plateFrame = NSRect(x: plateX, y: plateY, width: plateWidth, height: plateHeight)
 

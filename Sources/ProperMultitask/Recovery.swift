@@ -231,6 +231,20 @@ final class Settings {
         get { defaults.object(forKey: "floatingCapsules") as? Bool ?? true }
         set { defaults.set(newValue,forKey: "floatingCapsules"); changed?() }
     }
+    var runningAppsWidth: CGFloat? {
+        get {
+            let width = defaults.double(forKey: "runningAppsWidth")
+            return width.isFinite && width >= RunningAppsLayout.singleColumnPlateWidth ? width : nil
+        }
+        set { defaults.set(newValue, forKey: "runningAppsWidth") }
+    }
+    var runningAppsMaximumHeight: CGFloat? {
+        get {
+            let height = defaults.double(forKey: "runningAppsMaximumHeight")
+            return height.isFinite && height >= RunningAppsLayout.minimumResizeHeight ? height : nil
+        }
+        set { defaults.set(newValue, forKey: "runningAppsMaximumHeight") }
+    }
     var runningAppsEnabled: Bool {
         get { defaults.object(forKey: "runningAppsEnabled") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "runningAppsEnabled"); changed?() }

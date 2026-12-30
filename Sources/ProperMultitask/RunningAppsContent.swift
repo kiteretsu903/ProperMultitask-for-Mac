@@ -15,6 +15,7 @@ struct RunningAppsLayout: Equatable {
     static let scrollBottomInset: CGFloat = 12
     static let contentLeadingInset: CGFloat = 12
     static let contentTrailingInset: CGFloat = 12
+    static let resizeEdgeWidth: CGFloat = 10
     static let contentTrailingScrollInset: CGFloat = 16
     static let cardCornerRadius: CGFloat = 12
     static let plateCornerRadius = cardCornerRadius + scrollBottomInset
@@ -27,6 +28,7 @@ struct RunningAppsLayout: Equatable {
     static let sectionSpacing: CGFloat = 10
     static let actionPillHeight: CGFloat = 22
     static let emptyStateHeight: CGFloat = 56
+    static let minimumResizeHeight: CGFloat = 180
     static let minPlateHeight: CGFloat = 110
     static let maxPlateHeightFraction: CGFloat = 0.72
     static let maxPlateHeightCap: CGFloat = 660
@@ -46,14 +48,14 @@ struct RunningAppsLayout: Equatable {
     static func compute(
         snapshot: RunningAppsSnapshot,
         availableHeight: CGFloat,
-        heldPlateSize: NSSize?,
+        width: CGFloat?, maximumHeight: CGFloat?, heldPlateSize: NSSize?,
         hasNotice: Bool
     ) -> Self {
         let sections = visibleSectionRowCounts(for: snapshot)
         let totalVisibleEntries = sections.reduce(0, +)
-        let twoColumns = heldPlateSize.map { $0.width == twoColumnPlateWidth } ?? (totalVisibleEntries > twoColumnThreshold)
-        let columns = twoColumns ? 2 : 1
-        let plateWidth = columns == 2 ? twoColumnPlateWidth : singleColumnPlateWidth
+        let plateWidth = heldPlateSize?.width ?? width ??
+            (totalVisibleEntries > twoColumnThreshold ? twoColumnPlateWidth : singleColumnPlateWidth)
+        let columns = plateWidth >= 684 ? 3 : (plateWidth >= twoColumnPlateWidth ? 2 : 1)
 
         let bodyHeight: CGFloat
         if sections.isEmpty {
@@ -62,7 +64,7 @@ struct RunningAppsLayout: Equatable {
             var cardsHeight: CGFloat = 0
             for (index, entryCount) in sections.enumerated() {
                 if index > 0 { cardsHeight += sectionSpacing }
-                let rows = columns == 2 ? (entryCount + 1) / 2 : entryCount
+                let rows = (entryCount + columns - 1) / columns
                 let rowsHeight = CGFloat(rows) * rowHeight + CGFloat(max(0, rows - 1)) * rowVerticalSpacing
                 cardsHeight += cardPadding * 2 + cardHeaderHeight + cardHeaderBottomSpacing + rowsHeight
             }
@@ -72,7 +74,7 @@ struct RunningAppsLayout: Equatable {
         let noticeBlockHeight = hasNotice ? (noticeTopSpacing + noticeHeight) : 0
         let desiredPlateHeight = ceil(topChromeInset + headerHeight + noticeBlockHeight + bodyHeight)
         let maxPlateHeight = max(minPlateHeight, floor(availableHeight))
-        let clampedPlateHeight = min(heldPlateSize?.height ?? desiredPlateHeight, maxPlateHeight)
+        let clampedPlateHeight = min(heldPlateSize?.height ?? min(desiredPlateHeight, maximumHeight ?? desiredPlateHeight), maxPlateHeight)
         return Self(
             plateWidth: plateWidth,
             plateHeight: clampedPlateHeight,
@@ -107,7 +109,7 @@ struct BackgroundStopNotice: Equatable, Sendable {
     var style: TaskbarStyle
     var columns: Int
     var needsVerticalScroll: Bool
-    var heldPlate: (frame: NSRect, reservesScrollerSpace: Bool)?
+    var heldPlate: (anchorX: CGFloat, frozen: (frame: NSRect, reservesScrollerSpace: Bool)?)?
     var optionKeyPressed = false
     var confirmingQuitAll = false
     private(set) var armedQuitAllTargets: [RunningAppEntry] = []
@@ -121,6 +123,8 @@ struct BackgroundStopNotice: Equatable, Sendable {
     var onStopBackgroundApp: ((RunningAppEntry, Bool) -> Void)?
     var onQuitAllWindowless: (([RunningAppEntry]) -> Void)?
     var onOpenBackgroundActivitySettings: (() -> Void)?
+    var onResize: ((NSRectEdge, CGFloat, Bool) -> Void)?
+    var onResetSize: (() -> Void)?
     var onDismissBackgroundStopNotice: (() -> Void)?
 
     @ObservationIgnored private var quitAllConfirmResetWork: DispatchWorkItem?
@@ -545,10 +549,9 @@ private struct RowQuitAccessibilityActions: ViewModifier {
 }
 
 @MainActor struct RunningAppsPopoverView: View {
-    private static let twoColumnGrid = [
-        GridItem(.flexible(), spacing: RunningAppsLayout.gridHorizontalSpacing),
-        GridItem(.flexible(), spacing: RunningAppsLayout.gridHorizontalSpacing),
-    ]
+    @Environment(\.layoutDirection) private var layoutDirection
+    @State private var hoveredEdge: NSRectEdge?
+    @State private var dragStart: (edge: NSRectEdge, point: NSPoint)?
 
     let model: RunningAppsSceneModel
     @State private var quitAllHovered = false
@@ -582,9 +585,55 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .top) {
+            resizeHandle(.maxY).onTapGesture(count: 2) { model.onResetSize?() }
+                .help(L10n.tr("Drag to set maximum height, drag sides to change width, double-click to reset"))
+        }
+        .overlay(alignment: .leading) { resizeHandle(layoutDirection == .leftToRight ? .minX : .maxX) }
+        .overlay(alignment: .trailing) { resizeHandle(layoutDirection == .leftToRight ? .maxX : .minX) }
+        .onChange(of: model.interactionResetToken) {
+            if hoveredEdge != nil || dragStart != nil { NSCursor.arrow.set() }
+            hoveredEdge = nil
+            dragStart = nil
+        }
         .clipShape(plateShape)
         .padding(inset)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func resizeHandle(_ edge: NSRectEdge) -> some View {
+        let top = edge == .maxY
+        let active = hoveredEdge == edge || dragStart?.edge == edge
+        let opacity = increasedContrast ? (active ? 0.78 : 0.52) : (active ? 0.34 : 0.16)
+        return Capsule()
+            .fill(Color.primary.opacity(top || active ? opacity : 0))
+            .frame(width: top ? 38 : 3, height: top ? 4 : 38)
+            .frame(width: top ? 140 : RunningAppsLayout.resizeEdgeWidth, height: top ? RunningAppsLayout.topChromeInset : nil)
+            .frame(maxHeight: top ? nil : .infinity)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside { hoveredEdge = edge }
+                else if hoveredEdge == edge { hoveredEdge = nil }
+                if dragStart == nil {
+                    (inside ? (top ? NSCursor.resizeUpDown : .resizeLeftRight) : .arrow).set()
+                }
+            }
+            .gesture(DragGesture(minimumDistance: 1).onChanged { value in
+                let mouse = NSEvent.mouseLocation
+                if dragStart == nil {
+                    dragStart = (edge, NSPoint(x: mouse.x - value.translation.width, y: mouse.y + value.translation.height))
+                }
+                if let start = dragStart?.point {
+                    model.onResize?(edge, top ? mouse.y - start.y : mouse.x - start.x, false)
+                }
+            }.onEnded { _ in
+                if let start = dragStart?.point {
+                    let mouse = NSEvent.mouseLocation
+                    model.onResize?(edge, top ? mouse.y - start.y : mouse.x - start.x, true)
+                }
+                dragStart = nil
+                if hoveredEdge == nil { NSCursor.arrow.set() }
+            })
     }
 
     private var isEmpty: Bool {
@@ -690,7 +739,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
         let showWindowless = s.hasWindowAccess && !s.noOpenWindows.isEmpty
         let showRunning = !s.running.isEmpty
         let showBackground = !s.background.isEmpty
-        let trailingInset = (model.heldPlate?.reservesScrollerSpace ?? model.needsVerticalScroll)
+        let trailingInset = (model.heldPlate?.frozen?.reservesScrollerSpace ?? model.needsVerticalScroll)
             ? RunningAppsLayout.contentTrailingScrollInset
             : RunningAppsLayout.contentTrailingInset
 
@@ -711,10 +760,11 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             }
             .padding(.top, RunningAppsLayout.scrollTopInset)
             .padding(.bottom, RunningAppsLayout.scrollBottomInset)
-            .padding(.leading, RunningAppsLayout.contentLeadingInset)
-            .padding(.trailing, trailingInset)
+            .padding(.leading, RunningAppsLayout.contentLeadingInset - RunningAppsLayout.resizeEdgeWidth)
+            .padding(.trailing, trailingInset - RunningAppsLayout.resizeEdgeWidth)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(.horizontal, RunningAppsLayout.resizeEdgeWidth)
         .scrollDisabled(!model.needsVerticalScroll)
         .scrollIndicators(model.needsVerticalScroll ? .automatic : .hidden)
         .overlayPreferenceValue(RunningAppRowBounds.self) { rows in
@@ -746,21 +796,13 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             .padding(.horizontal, 4)
             .frame(height: RunningAppsLayout.cardHeaderHeight)
 
-            if model.columns == 2 {
-                LazyVGrid(
-                    columns: Self.twoColumnGrid,
-                    alignment: .leading,
-                    spacing: RunningAppsLayout.rowVerticalSpacing
-                ) {
-                    ForEach(entries) { entry in
-                        RunningAppRowView(entry: entry, model: model)
-                    }
-                }
-            } else {
-                VStack(alignment: .leading, spacing: RunningAppsLayout.rowVerticalSpacing) {
-                    ForEach(entries) { entry in
-                        RunningAppRowView(entry: entry, model: model)
-                    }
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: RunningAppsLayout.gridHorizontalSpacing), count: model.columns),
+                alignment: .leading,
+                spacing: RunningAppsLayout.rowVerticalSpacing
+            ) {
+                ForEach(entries) { entry in
+                    RunningAppRowView(entry: entry, model: model)
                 }
             }
         }
