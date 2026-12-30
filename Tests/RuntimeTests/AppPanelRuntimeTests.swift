@@ -64,8 +64,36 @@ final class AppPanelRuntimeTests: XCTestCase {
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
             characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48))
         window.sendEvent(tab)
-        XCTAssertFalse(window.firstResponder === current.content, "Tab should leave the replaced search grid")
+        XCTAssertEqual(current.selected, "test.browser")
+        XCTAssertTrue(current.keyboardFocusVisible)
         try await portal.stop()
+    }
+
+    @MainActor
+    func testTabFollowsPlacedRowsAndReversesAcrossPages() throws {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 760, height: 570))
+        canvas.rootPositions = [
+            "folder": .init(page: 0, column: 0, row: 0),
+            "right": .init(page: 0, column: 2, row: 0),
+            "below": .init(page: 0, column: 2, row: 1),
+            "last": .init(page: 1, column: 0, row: 0)
+        ]
+        let tiles = ["below", "folder", "last", "right"].map { id in
+            ShelfTileContent(id: id, name: id, detail: "", folder: id == "folder", available: true,
+                             size: id == "folder" ? .four : .small)
+        }
+        canvas.project(tiles, scope: nil, title: "", searching: false, selection: nil)
+        canvas.navigate = { [weak canvas] in canvas?.targetPage = $0 }
+        func tab(_ reverse: Bool = false) throws -> String? {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: reverse ? .shift : [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+                characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48))
+            _ = canvas.key(event)
+            return canvas.selected
+        }
+        XCTAssertEqual(try [tab(), tab(), tab(), tab()], ["folder", "right", "below", "last"])
+        XCTAssertEqual(try [tab(true), tab(true), tab(true)], ["below", "right", "folder"])
     }
 
     @MainActor

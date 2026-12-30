@@ -2366,6 +2366,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if self.intent.wantsVisible, let canvas = self.canvas, canvas.handleEmptySearchPageKey(event) {
                 return nil
             }
+            if event.keyCode == 48, event.modifierFlags.intersection([.command,.control,.option]).isEmpty,
+               self.intent.wantsVisible, let canvas = self.canvas, canvas.search.activeEditor != nil, !canvas.bodyInputBlocked {
+                self.commitPendingSearch(on:canvas)
+                if canvas.moveByTab(backwards:event.modifierFlags.contains(.shift)) { return nil }
+            }
             let command = LocalKeyEquivalentMenu.command(for: event)
             if self.intent.wantsVisible, let canvas = self.canvas, self.panel?.firstResponder === canvas.content,
                !canvas.keyboardFocusVisible, !canvas.folderPresented, !canvas.heading.editing {
@@ -3221,13 +3226,16 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         animatePage()
     }
 
-    private func activateFocused() {
-        guard intent.wantsVisible, let canvas, !canvas.composing, !canvas.bodyInputBlocked else { return }
-        // Return immediately after a committed edit must not launch a stale, previous result.
+    private func commitPendingSearch(on canvas: ShelfCanvas) {
+        // Tab and Return immediately after a committed edit need the new results.
         if canvas.search.text != intent.query {
             queryWork?.cancel(); cancelNavigation()
             intent.focus = canvas.selected; intent.search(canvas.search.text); project()
         }
+    }
+    private func activateFocused() {
+        guard intent.wantsVisible, let canvas, !canvas.composing, !canvas.bodyInputBlocked else { return }
+        commitPendingSearch(on:canvas)
         if let id = canvas.selected { activate(id) }
     }
     private func activate(_ id: String) {

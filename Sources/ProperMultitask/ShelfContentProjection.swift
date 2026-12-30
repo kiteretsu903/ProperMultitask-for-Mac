@@ -21,6 +21,7 @@ struct ShelfTileContent: Equatable {
         a.notificationBadge == b.notificationBadge && a.miniatureCount == b.miniatureCount && a.previewRowWidth == b.previewRowWidth &&
         a.artwork.count == b.artwork.count && zip(a.artwork,b.artwork).allSatisfy { $0 === $1 }
     }
+    var canActivate: Bool { presentation != .letterHeader && (available || folder) }
     var directPreviewCount: Int { size == .small ? 0 : previewIDs.count-miniatureCount }
 
     func folderColumns(count:Int,limits:(columns:Int,rows:Int,wideColumns:Int)) -> Int {

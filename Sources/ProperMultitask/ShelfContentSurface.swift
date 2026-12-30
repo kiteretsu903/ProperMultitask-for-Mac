@@ -507,9 +507,13 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
     let time: Double
     var body: some View {
         ZStack(alignment:.topLeading) {
-            Button { _ = tile.activateItem() } label: {
-                ShelfSceneTile(state:tile.visual.state,motion:tile.visual.motion,time:time).accessibilityHidden(true)
-            }.buttonStyle(.plain).disabled(!semantics.value.enabled)
+            // The canvas traverses tiles in layout order. Keep their actions available
+            // to accessibility without adding a second set of native Tab stops.
+            ShelfSceneTile(state:tile.visual.state,motion:tile.visual.motion,time:time)
+                .accessibilityElement(children:.ignore)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { _ = tile.activateItem() }
+                .disabled(!semantics.value.enabled)
                 .accessibilityLabel(semantics.value.name).accessibilityIdentifier(semantics.value.identifier)
                 .accessibilityHint(semantics.value.help).accessibilityAddTraits(semantics.value.selected ? .isSelected : [])
                 .accessibilityAction(.showMenu) { _ = tile.showContextMenu() }

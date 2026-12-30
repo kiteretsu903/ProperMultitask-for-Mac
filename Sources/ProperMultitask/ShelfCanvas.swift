@@ -491,7 +491,7 @@ final class ShelfTile: NSView {
     private func refreshAccessibility() {
         let interactive = content?.presentation != .letterHeader
         let value = ShelfTileAccessibility.Value(visible:pageAccessible && !dragConcealed,
-            enabled:interactive && (content.map { $0.available || $0.folder } ?? false),selected:interactive && chosen,
+            enabled:content?.canActivate == true,selected:interactive && chosen,
             name:content?.name ?? "",identifier:"shelf-item-"+(content?.id ?? ""),
             help:content?.detail ?? "")
         if semantics.value != value { semantics.value = value }
@@ -2768,6 +2768,39 @@ final class ShelfTile: NSView {
         stepPage?(step)
         return true
     }
+    func moveByTab(backwards: Bool) -> Bool {
+        let geometry = pageLayout.geometry
+        let step = backwards ? -1 : 1
+        let focus = keyboardFocusVisible ? selected : nil
+        var next: Int?
+        if verticalList {
+            let visible = scroll.documentVisibleRect
+            let rows = geometry.listIndices(in:visible).filter { geometry.frame(at:$0)?.intersects(visible) == true }
+            if let current = rows.first(where: { items[$0].id == focus }) {
+                next = stride(from:current + step,to:backwards ? -1 : items.count,by:step).first { items[$0].canActivate }
+            } else {
+                next = backwards ? rows.last { items[$0].canActivate } : rows.first { items[$0].canActivate }
+            }
+        } else {
+            for page in stride(from:targetPage,to:backwards ? -1 : pages,by:step) {
+                let indices = geometry.indices(on:page)
+                let order = backwards ? Array(indices.reversed()) : indices
+                let start = order.firstIndex { items[$0].id == focus }.map { $0 + 1 } ?? 0
+                next = order.dropFirst(start).first { items[$0].canActivate }
+                if next != nil { break }
+            }
+        }
+        guard let next else { return false }
+        window?.makeFirstResponder(content)
+        keyboardFocusVisible = true
+        select(items[next].id)
+        if verticalList, let frame = geometry.frame(at:next) {
+            content.scrollToVisible(frame)
+        } else if geometry.page(for:next) != targetPage {
+            navigate?(geometry.page(for:next))
+        }
+        return true
+    }
     func key(_ event: NSEvent) -> Bool {
         cancelCategoryDensityMotion()
         if closingFolder { finishFolderTailForInput() }
@@ -2801,8 +2834,10 @@ final class ShelfTile: NSView {
             stepPage?(step)
             return true
         }
-        if event.keyCode == 48 {
+        if event.keyCode == 48, modifiers.isSubset(of:.shift) {
+            if moveByTab(backwards:modifiers.contains(.shift)) { return true }
             keyboardFocusVisible = false
+            if !searching { select(nil) }
             // Replacing the search grid can leave the new document outside the window's key loop.
             if content.nextKeyView == nil { window?.recalculateKeyViewLoop() }
             if event.modifierFlags.contains(.shift) { window?.selectPreviousKeyView(nil) } else { window?.selectNextKeyView(nil) }; return true
