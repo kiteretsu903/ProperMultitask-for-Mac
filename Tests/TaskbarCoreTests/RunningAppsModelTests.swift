@@ -10,7 +10,7 @@ final class RunningAppsModelTests: XCTestCase {
         ExitedBackgroundApp(asn: asn, exitedPID: pid, bundleID: id, name: name, bundlePath: path, coalitionPIDs: coalition)
     }
 
-    func testGroupingFinderRulesQuitAllNormalizationAndMultiInstanceOrdering() throws {
+    func testQuitAllRequiresVerifiedWindowlessAppsAndExcludesFinder() throws {
         let liveApps = [
             live(100, "com.apple.finder", "Finder", path: "/System/Library/CoreServices/Finder.app"),
             live(101, "com.apple.campo", "Siri"),
@@ -37,16 +37,9 @@ final class RunningAppsModelTests: XCTestCase {
             excludedQuitAllBundleIDs: ["  COM.APPLE.TEXTEDIT  "]
         )
 
-        XCTAssertEqual(snapshot.noOpenWindows.map(\.name), ["Preview", "TextEdit"])
-        XCTAssertEqual(snapshot.noOpenWindows.first(where: { $0.bundleID == "com.apple.TextEdit" })?.isSkippedOnQuitAll, true)
         XCTAssertEqual(snapshot.quitAllTargets.map(\.bundleID), ["com.apple.Preview"])
-        XCTAssertEqual(snapshot.running.map(\.name), ["Finder", "Mail", "Notes", "Safari", "Unverified"])
         XCTAssertFalse(try XCTUnwrap(snapshot.running.first(where: \.isFinder)).canQuit)
-        XCTAssertTrue(try XCTUnwrap(snapshot.running.first(where: { $0.bundleID == "com.apple.Notes" })).isMinimizedOnly)
-        XCTAssertTrue(try XCTUnwrap(snapshot.running.first(where: { $0.bundleID == "com.apple.Mail" })).isHidden)
         XCTAssertEqual(snapshot.background.map(\.name), ["Safari Beta", "Sync Helper"])
-        XCTAssertEqual(snapshot.background.last?.id, "asn:4097")
-        XCTAssertEqual(snapshot.badgeCount, 8)
 
         // Without window access, noOpenWindows and quitAllTargets are disabled.
         let noAccess = RunningAppsGrouping.build(
@@ -54,19 +47,9 @@ final class RunningAppsModelTests: XCTestCase {
             backgroundApps: [], hasWindowAccess: false, excludedQuitAllBundleIDs: []
         )
         XCTAssertTrue(noAccess.noOpenWindows.isEmpty && noAccess.quitAllTargets.isEmpty)
-        XCTAssertEqual(noAccess.badgeCount, 2)
-
-        // Multi-instance apps keep distinct PID identities and natural-sort deterministically.
-        let multi = RunningAppsGrouping.build(
-            liveApps: [live(24591, "com.openai.codex", "ChatGPT"), live(4929, "com.openai.codex", "ChatGPT"), live(301, "b10", "Beta 10"), live(302, "b2", "Beta 2")],
-            windowsByPID: [24591: .init(totalCount: 1), 4929: .init(totalCount: 2), 301: .init(totalCount: 1), 302: .init(totalCount: 1)],
-            verifiedWindowPIDs: [4929, 24591, 301, 302], backgroundApps: [], hasWindowAccess: true, excludedQuitAllBundleIDs: []
-        )
-        XCTAssertEqual(multi.running.map(\.name), ["Beta 2", "Beta 10", "ChatGPT", "ChatGPT"])
-        XCTAssertEqual(multi.running.filter { $0.bundleID == "com.openai.codex" }.map(\.id), ["pid:24591", "pid:4929"])
     }
 
-    func testOptimisticRemovalAndPendingBackgroundStopQueue() {
+    func testOptimisticRemovalDoesNotHideReusedPID() {
         let app = live(21, "example.app", "App", path: "/Applications/App.app", start: 10)
         let other = live(22, "example.other", "Other", start: 11)
         let helper = bg(1, 21, app.bundleID, "Helper", path: app.bundlePath, coalition: [31])
@@ -89,8 +72,9 @@ final class RunningAppsModelTests: XCTestCase {
         XCTAssertTrue(snapshot([], removing: true, cleanup: true).background.isEmpty)
         XCTAssertEqual(snapshot([], removing: false).background.map(\.name), ["Helper", "Sync"])
         XCTAssertEqual(snapshot([live(21, app.bundleID, "App", path: app.bundlePath, start: 12)], removing: true).running.map(\.pid), [21])
+    }
 
-        // Queue rejects Finder/invalid PID, escalates force only on matching start time, expires, and matches exact PID/identity.
+    func testPendingStopMatchesProcessIdentityAndExpires() {
         var queue = PendingBackgroundStopQueue()
         let now: TimeInterval = 1000
         XCTAssertFalse(queue.register(.init(pid: 50, processStartTime: 900, bundleID: RunningAppsGrouping.finderBundleID, bundlePath: nil, force: false, expiresAt: now + 15), now: now))

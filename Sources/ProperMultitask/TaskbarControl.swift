@@ -570,7 +570,6 @@ struct TaskbarPlateShape: Shape {
     private var needsEdgeFadeMask = false
     private var edgeFadeStart: CGFloat = 0
     private(set) var outline: CGPath = CGPath(rect: .zero, transform: nil)
-    var presentation: TaskbarControlPresentation? { state.value }
     override var isFlipped: Bool { true }
     init(frame: NSRect, onActivate: @escaping () -> Void) {
         foreground = NSHostingView(rootView:TaskbarControlForeground(state:state))

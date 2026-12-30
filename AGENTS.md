@@ -30,7 +30,8 @@ The app is unreleased. Never add or retain compatibility layers: replace old for
 
 - Measure representative workloads before and after optimization. Verify responsiveness, correctness and missed-event recovery in real workflows.
 - Use Core Animation first for animation work; validate layer effects and keep content geometry fixed during playback.
-- Keep tests as lean, broad regressions through the production setup without restating constants/styling or adding test-only accessors to `Sources/`. Retire superseded tests when behavior changes; compiling, mirroring implementation, or preserving test count is no reason to keep one.
+- Test each concrete user-visible failure or safety invariant once, at the lowest layer that exercises the real behavior. Use production setup. Reserve live AppKit tests for behavior that needs it. Never add test-only accessors to `Sources/`.
+- Pick representative flows. Keep distinct failure modes separate and remove superseded coverage. Avoid exhaustive permutations, unrelated checks in one test, and assertions about constants, view structure, or animation internals. Verify visual styling in the app.
 - For substantive product-code changes (WindowServer/Spaces/AX, persistence, Shelf gesture/motion, or multi-file refactors), implementing agents must run a fresh read-only P0-P3 diff review (skip if already reviewing): use `codex-reviewer` Track 1 (`gpt-6.3-astra`, `xhigh`, no `--prompt`/`--adversarial`) if installed; inside Codex, spawn an unforked read-only subagent (`gpt-6.3-astra`, `xhigh` when supported) without calling `codex` CLI. Auto-fix only verified P0/P1 bugs/regressions, cap at 2 rounds (re-check only after P0/P1 fixes), and report P2/P3 without looping. Note what you ran and skipped.
 
 ## Documentation discipline

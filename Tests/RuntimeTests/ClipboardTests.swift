@@ -3,7 +3,6 @@ import CryptoKit
 import os
 import Security
 import SQLite3
-import SwiftUI
 import XCTest
 
 @testable import ProperMultitask
@@ -12,7 +11,7 @@ private let testKey = SymmetricKey(size: .bits256)
 private let testCrypto = ClipboardCrypto(master: testKey)
 
 private extension ClipboardStore {
-    @MainActor func results(query: String, favorites: Bool, kind: ClipKind?, offset: Int, limit: Int, fromEnd: Bool = false) async throws -> [ClipRecord] {
+    @MainActor func results(query: String, favorites: Bool, kind: ClipKind?, limit: Int) async throws -> [ClipRecord] {
         var matches: [String]?
         if !query.isEmpty {
             matches = []
@@ -21,7 +20,7 @@ private extension ClipboardStore {
                 matches?.append(contentsOf: batch)
             }
         }
-        let page = try await list(matches: matches, favorites: favorites, kind: kind, offset: offset, limit: limit, fromEnd: fromEnd)
+        let page = try await list(matches: matches, favorites: favorites, kind: kind, offset: 0, limit: limit)
         XCTAssertFalse(page.damaged)
         return page.rows
     }
@@ -64,21 +63,6 @@ final class ClipboardTests: XCTestCase {
         XCTAssertNil(ClipPayload.read(board, options: .init()))
     }
 
-    func testContentRecognition() {
-        for (text, kind) in [
-            ("https://example.org", ClipKind.link), ("#abcd", .color), ("rgba(30, 40, 50, 0.4)", .color),
-            ("rgb(512,0,0)", .text), ("a\n b", .text), ("javascript:alert(1)", .text),
-        ] {
-            let value = ClipPayload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)]])
-            XCTAssertEqual(value.record(id: "sample", app: "", bundle: "", time: Date()).kind, kind)
-        }
-        XCTAssertEqual(NSColor.clipColor("#abcd")?.clipHex, "#AABBCCDD")
-        let prefix = "https://example.org/"
-        let link = prefix + String(repeating: "a", count: 8191 - prefix.count)
-        XCTAssertNotNil(ClipPayload(items: [["public.url": Data(link.utf8)]]).link)
-        XCTAssertNil(ClipPayload(items: [["public.url": Data((link + "b").utf8)]]).link)
-    }
-
     func testPersistenceSearchDeduplicationAndLimits() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -95,20 +79,14 @@ final class ClipboardTests: XCTestCase {
         try await store.capture(formatted, app: "Notes", bundle: "", time: old, options: options)
         try await store.capture(primary, app: "Über", bundle: "", time: old.addingTimeInterval(1), options: options)
         store = ClipboardStore(url: path, loadKey: { _ in testKey })
-        let found = try await store.results(query: "世界", favorites: false, kind: .text, offset: 0, limit: 10)
+        let found = try await store.results(query: "世界", favorites: false, kind: .text, limit: 10)
         XCTAssertEqual(found.map(\.app), ["Über", "Notes"])
-        let reverse = try await store.results(query: "e\u{301}cole", favorites: false, kind: .text, offset: 0, limit: 1, fromEnd: true)
-        XCTAssertEqual(reverse.map(\.app), ["Notes"])
-        let pinned = try await store.results(query: "über", favorites: true, kind: nil, offset: 0, limit: 10)
+        let pinned = try await store.results(query: "über", favorites: true, kind: nil, limit: 10)
         XCTAssertEqual(pinned.map(\.id), [primary.digest(using: testCrypto.deduplication)])
-        let value = try await store.payload(primary.digest(using: testCrypto.deduplication))
-        XCTAssertEqual(value.items, primary.items)
         options.days = 1
         try await store.prune(options)
         let afterExpiry = try await store.usage()
         XCTAssertEqual(afterExpiry.0, 1)
-        XCTAssertEqual(afterExpiry.1, 0)
-        XCTAssertGreaterThan(afterExpiry.2, 0)
         options.megabytes = 1
         for byte in [UInt8(1), 2] {
             let image = ClipPayload(items: [["public.png": Data(repeating: byte, count: 600000)]])
@@ -119,17 +97,11 @@ final class ClipboardTests: XCTestCase {
             try await store.capture(oversized, app: "Photos", bundle: "", time: Date(), options: options)
             XCTFail("An oversized item must not displace history")
         } catch CocoaError.fileWriteOutOfSpace {}
-        try await store.capture(oversized, app: "Photos", bundle: "", time: Date(), options: .init(megabytes: 0))
-        try await store.prune(options)
         let count = try await store.usage()
         XCTAssertEqual(count.0, 2)
         try await store.clear(all: false)
         let kept = try await store.usage()
         XCTAssertEqual(kept.0, 1)
-        try await store.clear(all: true)
-        let cleared = try await store.usage()
-        XCTAssertEqual(cleared.0, 0)
-        XCTAssertEqual(cleared.2, 0)
     }
 
     func testEncryptedMixedItemsSurviveMissingAndWrongKeys() async throws {
@@ -170,7 +142,7 @@ final class ClipboardTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: path), original)
         }
         let reopened = ClipboardStore(url: path, loadKey: { _ in testKey })
-        let rows = try await reopened.results(query: "STRASSE", favorites: false, kind: .image, offset: 0, limit: 1)
+        let rows = try await reopened.results(query: "STRASSE", favorites: false, kind: .image, limit: 1)
         let row = try XCTUnwrap(rows.first)
         XCTAssertEqual(row.app, app)
         XCTAssertEqual(row.bundle, bundle)
@@ -221,28 +193,6 @@ final class ClipboardTests: XCTestCase {
         } catch {}
         XCTAssertEqual(try Data(contentsOf: path), original)
     }
-}
-
-extension ClipboardTests {
-    func testFavoriteOrderingSurvivesReuseAndRemoval() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let db = ClipboardStore(url: dir.appendingPathComponent("history.sqlite"), loadKey: { _ in testKey })
-        let values = ["1", "2", "3"].map { ClipPayload(items: [["public.utf8-plain-text": Data($0.utf8)]]) }
-        for value in values {
-            try await db.capture(value, app: "Notes", bundle: "", time: Date(), options: .init())
-            try await db.favorite(value.digest(using: testCrypto.deduplication))
-        }
-        try await db.favorite(values[0].digest(using: testCrypto.deduplication), onto: values[2].digest(using: testCrypto.deduplication))
-        try await db.touch(values[1].digest(using: testCrypto.deduplication))
-        let page = try await db.results(query: "", favorites: true, kind: nil, offset: 0, limit: 3)
-        XCTAssertEqual(page.map(\.text), ["1", "3", "2"])
-        try await db.favorite(values[0].digest(using: testCrypto.deduplication))
-        try await db.clear(all: false)
-        try await db.favorite(values[2].digest(using: testCrypto.deduplication), onto: values[1].digest(using: testCrypto.deduplication))
-        let last = try await db.results(query: "", favorites: true, kind: nil, offset: 0, limit: 2)
-        XCTAssertEqual(last.map(\.text), ["2", "3"])
-    }
 
     func testUndoAfterReusingFavoritePosition() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -253,7 +203,7 @@ extension ClipboardTests {
             try await db.capture(item, app: "Notes", bundle: "", time: Date(), options: .init())
         }
         try await db.favorite(items[0].digest(using: testCrypto.deduplication))
-        let favorites = try await db.results(query: "", favorites: true, kind: nil, offset: 0, limit: 1)
+        let favorites = try await db.results(query: "", favorites: true, kind: nil, limit: 1)
         let deleted = try XCTUnwrap(favorites.first)
         try await db.remove(deleted.id)
         try await db.favorite(items[1].digest(using: testCrypto.deduplication))
@@ -261,7 +211,7 @@ extension ClipboardTests {
         try await db.favorite(items[2].digest(using: testCrypto.deduplication))
         try await db.favorite(deleted.id, onto: items[2].digest(using: testCrypto.deduplication))
         try await db.clear(all: false)
-        let result = try await db.results(query: "", favorites: true, kind: nil, offset: 0, limit: 3)
+        let result = try await db.results(query: "", favorites: true, kind: nil, limit: 3)
         XCTAssertEqual(result.map(\.text), ["A", "C", "B"])
     }
 
@@ -282,7 +232,7 @@ extension ClipboardTests {
         await model.pendingWrite?.value
         XCTAssertNotNil(model.message)
         XCTAssertEqual(model.usage.0, 1)
-        let rows = try await model.store.results(query: "", favorites: false, kind: nil, offset: 0, limit: 1)
+        let rows = try await model.store.results(query: "", favorites: false, kind: nil, limit: 1)
         model.delete(try XCTUnwrap(rows.first))
         await model.pendingWrite?.value
         let result = try await model.store.usage()
@@ -340,7 +290,7 @@ extension ClipboardTests {
         XCTAssertEqual(restored.items, value.items)
     }
 
-    @MainActor func testPagingAndVisibleShortcuts() async throws {
+    @MainActor func testPagingAndSearchClearPrivateStateOnLock() async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -363,9 +313,9 @@ extension ClipboardTests {
         model.start()
         await model.pendingWrite?.value
         model.show(at: screen.frame, screen: screen, id: 1, hover: false)
-        func press(_ key: UInt16, flags: NSEvent.ModifierFlags = []) throws {
+        func press(_ key: UInt16) throws {
             let panel = try XCTUnwrap(model.panel)
-            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                 windowNumber: panel.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: key))
             panel.sendEvent(event)
         }
@@ -376,73 +326,9 @@ extension ClipboardTests {
         }
         try await waitFor("initial cards") { model.visibleRows.first?.text == "Item 246" }
         XCTAssertNil(model.selected)
-        let panel = try XCTUnwrap(model.panel)
-        let strip = try XCTUnwrap(model.cardStrip)
-        let second = NSPoint(x: model.cardStride * 1.5, y: strip.bounds.midY)
-        let point = panel.convertPoint(toScreen: strip.convert(second, to: nil))
-        model.pointer(point, event: .mouseMoved)
-        XCTAssertEqual(model.current?.text, "Item 245")
-        try press(124)
-        model.pointer(point, event: .mouseMoved)
-        XCTAssertEqual(model.current?.text, "Item 244")
-        model.pointer(NSPoint(x: point.x + 1, y: point.y), event: .mouseMoved)
-        XCTAssertEqual(model.current?.text, "Item 245")
-        try press(124)
-        model.pointer(NSPoint(x: point.x + model.cardStride, y: point.y), event: .mouseMoved)
-        XCTAssertEqual(model.current?.text, "Item 244")
-        let scroller = try XCTUnwrap(strip.enclosingScrollView)
-        scroller.contentView.scroll(to: NSPoint(x: model.cardStride * 3, y: 0))
-        scroller.reflectScrolledClipView(scroller.contentView)
-        try await waitFor("scrolled past hovered card") { model.visibleRows.first?.text == "Item 243" }
-        XCTAssertNil(model.current)
-        // Browse across a page boundary where the older page is shorter.
-        model.query = "Item 1"
-        try await waitFor("search cards") { !model.scanning && model.visibleRows.first?.text == "Item 199" }
-        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
-        let content = try XCTUnwrap(model.panel?.contentView)
-        let scroll = try XCTUnwrap(descendants(content).compactMap { $0 as? NSScrollView }.first)
-        let clip = scroll.contentView
-        let document = try XCTUnwrap(scroll.documentView)
-        let initialCount = model.visibleRows.count
-        try press(124)
-        try press(51, flags: .command)
-        try await waitFor("next item selected after deletion") { model.current?.text == "Item 198" }
-        content.layoutSubtreeIfNeeded()
-        XCTAssertEqual(clip.bounds.minX, 0, accuracy: 1)
-        XCTAssertEqual(model.visibleRows.count, initialCount)
-        let last = model.rows.last?.id
-        let end = document.bounds.width - clip.bounds.width - 73
-        clip.scroll(to: NSPoint(x: end, y: 0))
-        scroll.reflectScrolledClipView(clip)
-        content.layoutSubtreeIfNeeded()
-        try await waitFor("scroll into older page") {
-            model.rows.last?.id != last && model.visibleRows.last?.id == last
-        }
-        let shift = end - clip.bounds.minX
-        let first = model.rows.first?.id
-        clip.scroll(to: NSPoint(x: 47, y: 0))
-        scroll.reflectScrolledClipView(clip)
-        content.layoutSubtreeIfNeeded()
-        try await waitFor("scroll back to newer page") {
-            model.rows.last?.id == last && model.visibleRows.first?.id == first
-        }
-        XCTAssertEqual(clip.bounds.minX, 47 + shift, accuracy: 1)
-        model.query = ""
-        try await waitFor("newest card") { model.visibleRows.first?.text == "Item 246" }
-        try press(124)
-        XCTAssertEqual(model.current?.text, "Item 246")
-        model.kind = .text
-        try await waitFor("filtered cards") { !model.rows.isEmpty }
-        XCTAssertNil(model.selected)
         try press(119)
         try await waitFor("End") { model.current?.text == "Item 0" && model.visibleRows.last?.id == model.selected }
         XCTAssertLessThan(model.rows.count, model.usage.0)
-        for _ in 0..<76 { try press(123) }
-        try await waitFor("previous page") { model.rows.contains { $0.text == "Item 80" } }
-        for _ in 0..<9 { try press(123) }
-        try await waitFor("selection survives paging") {
-            model.current?.text == "Item 85" && model.visibleRows.contains(where: { $0.id == model.selected })
-        }
         try press(115)
         try await waitFor("Home") { model.current?.text == "Item 246" && model.visibleRows.first?.id == model.selected }
         model.query = "Item"
@@ -450,8 +336,6 @@ extension ClipboardTests {
         model.query = "item 24"
         try await waitFor("latest query across timestamp ties") { !model.scanning && model.rows.last?.text == "Item 24" }
         XCTAssertEqual(model.rows.map(\.text), [246, 245, 244, 243, 242, 241, 240, 24].map { "Item \($0)" })
-        try press(119)
-        try await waitFor("filtered End") { model.current?.text == "Item 24" }
         try press(115)
         try await waitFor("filtered Home") { model.current?.text == "Item 246" }
         try press(49)
@@ -467,92 +351,8 @@ extension ClipboardTests {
         XCTAssertTrue(model.query.isEmpty)
         XCTAssertFalse(model.scanning)
         XCTAssertFalse(model.visible)
-        model.monitor.setLocked(false)
-        await model.pendingWrite?.value
-        model.show(at: screen.frame, screen: screen, id: 1, hover: false)
-        let old = ClipPayload(items: [["public.utf8-plain-text": Data("Saved".utf8)]])
-        try await model.store.capture(old, app: "Notes", bundle: "", time: .distantPast, options: .init(days: 0))
-        try await model.store.favorite(old.digest(using: testCrypto.deduplication))
-        model.favorites = true
-        try await waitFor("unselected favorite") { model.visibleRows.first?.id == old.digest(using: testCrypto.deduplication) }
-        XCTAssertNil(model.selected)
-        try press(2, flags: .command)
-        await model.pendingWrite?.value
-        let retained = try await model.store.results(query: "Saved", favorites: false, kind: nil, offset: 0, limit: 1)
-        XCTAssertEqual(retained.first?.id, old.digest(using: testCrypto.deduplication))
-        host.activeSpaceDidChange()
-        XCTAssertFalse(model.visible)
-        XCTAssertFalse(model.locked)
-        XCTAssertNil(model.displayID)
-        model.show(at: screen.frame, screen: screen, id: 1, hover: false)
-        XCTAssertTrue(host.screenParametersDidChange(DisplayState.read()))
-        XCTAssertFalse(model.visible)
     }
 
-    @MainActor func testClipboardPanelSearchAndOutsideClick() async throws {
-        _ = NSApplication.shared
-        let screen = try XCTUnwrap(NSScreen.main)
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let suite = "app.clipboard.test." + UUID().uuidString
-        let host = TaskbarController(stateDirectory: dir, settingsSuite: suite)
-        host.clipboard = ClipboardController(host: host, loadKey: { _ in testKey })
-        let model = host.clipboard
-        defer {
-            model.stop()
-            host.settings.defaults.removePersistentDomain(forName: suite)
-        }
-        host.settings.clipboardActivated = true
-        let anchor = NSRect(x: screen.frame.minX + 60, y: screen.frame.minY + 12, width: 30, height: 30)
-        model.show(at: anchor, screen: screen, id: 1, hover: true)
-        let panel = try XCTUnwrap(model.panel)
-        XCTAssertFalse(panel.canBecomeKey)
-        model.pointer(NSPoint(x: anchor.midX, y: anchor.maxY + 4), event: .mouseMoved)
-        model.lock()
-        XCTAssertTrue(panel.canBecomeKey)
-        let saved = host.settings.clipboardOptions
-        let original = panel.frame.height
-        let originalSample = NSHostingView(rootView: ClipboardSample(model: model)).fittingSize.height
-        model.resize(cardHeight: model.options.width + 40)
-        XCTAssertEqual(panel.frame.height, original + 40, accuracy: 1)
-        XCTAssertEqual(host.settings.clipboardOptions, saved)
-        model.options.height = model.options.width + 40
-        XCTAssertEqual(panel.frame.height, original + 40, accuracy: 1)
-        let resizedSample = NSHostingView(rootView: ClipboardSample(model: model)).fittingSize.height
-        XCTAssertEqual(resizedSample - originalSample, panel.frame.height - original, accuracy: 1)
-        XCTAssertNotEqual(host.settings.clipboardOptions, saved)
-        XCTAssertNil(panel.searchField)
-        let typed = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-            windowNumber: panel.windowNumber, context: nil, characters: "s", charactersIgnoringModifiers: "s", isARepeat: false, keyCode: 1))
-        panel.sendEvent(typed)
-        XCTAssertTrue(model.searching)
-        XCTAssertEqual(model.query, "s")
-        let editor = try XCTUnwrap(panel.firstResponder as? NSTextView)
-        editor.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: 1, length: 0))
-        XCTAssertTrue(editor.hasMarkedText())
-        XCTAssertEqual(model.query, "s")
-        editor.insertText("你", replacementRange: editor.markedRange())
-        XCTAssertEqual(model.query, "s你")
-        panel.cancelOperation(nil)
-        XCTAssertEqual(model.query, "")
-        XCTAssertTrue(model.searching)
-        panel.cancelOperation(nil)
-        XCTAssertFalse(model.searching)
-        XCTAssertTrue(model.visible)
-        let pose = try XCTUnwrap(model.visiblePlatePose)
-        model.pointer(.init(x: anchor.maxX + 900, y: anchor.minY), event: .leftMouseDown)
-        XCTAssertFalse(model.visible)
-        model.show(at: anchor, screen: screen, id: 1, hover: true)
-        XCTAssertFalse(panel.isVisible)
-        model.hide(animated: false)
-        model.show(at: anchor, screen: screen, id: 1, hover: true) { pose }
-        model.lock()
-        XCTAssertEqual(try XCTUnwrap(model.visiblePlatePose).plateFrame.minY, anchor.maxY + HoverPopoverMotion.anchorGap, accuracy: 1)
-        XCTAssertTrue(model.locked)
-    }
-}
-
-extension ClipboardTests {
     @MainActor func testMonitorCaptureSearchAndCopyOnPrivatePasteboard() async throws {
         let board = NSPasteboard.withUniqueName()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

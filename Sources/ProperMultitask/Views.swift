@@ -115,7 +115,6 @@ final class TaskButton: NSView, NSDraggingSource {
         }
         controlSurface?.update(button:self,animatedWidth:animatedWidth)
     }
-    var controlPresentation: TaskbarControlPresentation? { controlSurface?.presentation }
     func presentPointerLight(at local: NSPoint, edgeRadius: CGFloat) {
         guard let surface = controlSurface else { return }
         let over = bounds.contains(local)
