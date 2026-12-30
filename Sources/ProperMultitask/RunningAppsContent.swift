@@ -349,7 +349,6 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     let entry: RunningAppEntry
     let model: RunningAppsSceneModel
 
-    private var style: TaskbarStyle { model.style }
     private var optionKeyPressed: Bool { model.optionKeyPressed }
 
     private func onAction(_ force: Bool) {
@@ -363,10 +362,8 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     @State private var rowHovered = false
     @State private var actionHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
 
-    private var dark: Bool { style.dark }
-    private var increasedContrast: Bool { !style.usesLiquidGlass && contrast == .increased }
+    private var dark: Bool { model.style.dark }
     private var isBackground: Bool { entry.section == .background }
     private var showKeptIndicator: Bool { entry.section == .noOpenWindows && entry.isSkippedOnQuitAll }
 
@@ -444,71 +441,20 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     }
 
     private var actionButton: some View {
-        let destructive = optionKeyPressed
-        let pillShape = Capsule(style: .continuous)
-        let pillFill: Color = if destructive {
-            Color(nsColor: .systemRed).opacity(actionHovered ? (dark ? 0.34 : 0.24) : (dark ? 0.24 : 0.15))
-        } else if actionHovered {
-            Color(nsColor: .systemRed).opacity(dark ? 0.22 : 0.13)
-        } else {
-            Color.primary.opacity(dark ? 0.13 : 0.08)
-        }
-        let glassRedOpacity: Double = if destructive {
-            actionHovered ? (dark ? 0.28 : 0.20) : (dark ? 0.20 : 0.14)
-        } else if actionHovered {
-            dark ? 0.18 : 0.12
-        } else {
-            0
-        }
-        let pillForeground: Color = (destructive || actionHovered) ? Color(nsColor: .systemRed) : .primary
-        let pillBorder: Color = if destructive {
-            Color(nsColor: .systemRed).opacity(dark ? 0.55 : 0.45)
-        } else if increasedContrast {
-            Color.primary.opacity(0.45)
-        } else {
-            Color.primary.opacity(dark ? 0.12 : 0.08)
-        }
-
+        let force = optionKeyPressed
         return Button {
-            onAction(destructive)
+            onAction(force)
         } label: {
             Text(actionTitle)
-                .font(.system(size: 11, weight: destructive ? .semibold : .medium))
-                .foregroundStyle(pillForeground)
+                .font(force ? .system(size: QuitButtonStyle.font.pointSize, weight: .semibold) : Font(QuitButtonStyle.font))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 9)
                 .frame(height: RunningAppsLayout.actionPillHeight)
-                .background {
-                    if style.usesLiquidGlass {
-                        PreviewPlate(
-                            style: style,
-                            shape: pillShape,
-                            interactive: true
-                        )
-                        .overlay(
-                            pillShape.fill(Color(nsColor: .systemRed).opacity(glassRedOpacity))
-                        )
-                    } else {
-                        pillShape.fill(pillFill)
-                    }
-                }
-                .overlay {
-                    if !style.usesLiquidGlass {
-                        pillShape.strokeBorder(pillBorder, lineWidth: 0.5)
-                    }
-                }
-                .contentShape(pillShape)
-                .allowedDynamicRange(.standard)
+                .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .onHover { inside in
-            if reduceMotion {
-                actionHovered = inside
-            } else {
-                withAnimation(.easeOut(duration: 0.10)) { actionHovered = inside }
-            }
-        }
+        .buttonStyle(QuitButtonStyle(glass: model.style.usesLiquidGlass, hovered: actionHovered))
+        .onHover { actionHovered = $0 }
         .transition(.opacity)
         .accessibilityLabel(actionAccessibilityLabel)
         .accessibilityIdentifier("running-apps-action-\(entry.id)")
@@ -555,7 +501,6 @@ private struct RowQuitAccessibilityActions: ViewModifier {
 
     let model: RunningAppsSceneModel
     @State private var quitAllHovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
     private var dark: Bool { model.style.dark }
@@ -829,74 +774,19 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     private func quitWindowlessButton(count: Int) -> some View {
         let confirming = model.confirmingQuitAll
         let displayCount = confirming ? model.armedQuitAllTargets.count : count
-        let pillShape = Capsule(style: .continuous)
-        let fill: Color = if confirming {
-            Color(nsColor: .systemRed).opacity(quitAllHovered ? (dark ? 0.34 : 0.24) : (dark ? 0.24 : 0.16))
-        } else {
-            Color.primary.opacity(quitAllHovered ? (dark ? 0.14 : 0.09) : (dark ? 0.09 : 0.055))
-        }
-        let glassRedOpacity: Double = if confirming {
-            quitAllHovered ? (dark ? 0.28 : 0.20) : (dark ? 0.20 : 0.14)
-        } else if quitAllHovered {
-            dark ? 0.18 : 0.12
-        } else {
-            0
-        }
-        let foreground: Color = if confirming {
-            Color(nsColor: .systemRed)
-        } else if model.style.usesLiquidGlass {
-            quitAllHovered ? Color(nsColor: .systemRed) : .primary
-        } else {
-            quitAllHovered ? .primary : .secondary
-        }
-        let border: Color = if confirming {
-            Color(nsColor: .systemRed).opacity(dark ? 0.52 : 0.44)
-        } else if increasedContrast {
-            Color.primary.opacity(0.45)
-        } else {
-            Color.primary.opacity(dark ? 0.12 : 0.08)
-        }
-
         return Button {
             model.handleQuitAllTap()
         } label: {
             Text(confirming ? L10n.fmt("Confirm (%lld)", displayCount) : L10n.tr("Quit Windowless"))
                 .font(.system(size: 12, weight: confirming ? .semibold : .medium))
-                .foregroundStyle(foreground)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 12)
                 .frame(height: RunningAppsLayout.headerHeight)
-                .background {
-                    if model.style.usesLiquidGlass {
-                        PreviewPlate(
-                            style: model.style,
-                            shape: pillShape,
-                            interactive: true
-                        )
-                        .overlay(
-                            pillShape.fill(Color(nsColor: .systemRed).opacity(glassRedOpacity))
-                        )
-                    } else {
-                        pillShape.fill(fill)
-                    }
-                }
-                .overlay {
-                    if !model.style.usesLiquidGlass {
-                        pillShape.strokeBorder(border, lineWidth: 0.5)
-                    }
-                }
-                .contentShape(pillShape)
-                .allowedDynamicRange(.standard)
+                .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .onHover { inside in
-            if reduceMotion {
-                quitAllHovered = inside
-            } else {
-                withAnimation(.easeOut(duration: 0.10)) { quitAllHovered = inside }
-            }
-        }
+        .buttonStyle(QuitButtonStyle(glass: model.style.usesLiquidGlass, hovered: quitAllHovered))
+        .onHover { quitAllHovered = $0 }
         .accessibilityLabel(confirming ? L10n.fmt("Confirm quitting %lld windowless apps", displayCount) : L10n.tr("Quit windowless apps"))
         .accessibilityIdentifier(confirming ? "running-apps-quit-all-confirm" : "running-apps-quit-all")
     }

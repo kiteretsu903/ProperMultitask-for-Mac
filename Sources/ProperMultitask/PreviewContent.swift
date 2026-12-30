@@ -101,10 +101,9 @@ struct PreviewCardGeometry: Equatable {
     var quitTitle: String {
         RunningAppsGrouping.isFinderBundleID(windowState.bundleID) ? L10n.tr("Close All") : actionLabel(.quitApp)
     }
-    static let quitFont = NSFont.systemFont(ofSize:11.5,weight:.medium)
     var quitAction: CGRect {
         let title = geometry.title
-        let labelWidth = (quitTitle as NSString).size(withAttributes:[.font:Self.quitFont]).width
+        let labelWidth = (quitTitle as NSString).size(withAttributes:[.font:QuitButtonStyle.font]).width
         let width = min(ceil(labelWidth)+18, floor(title.width*0.6))
         return CGRect(x:title.maxX-width,y:title.midY-11,width:width,height:22)
     }
@@ -467,27 +466,50 @@ private struct TrafficLightGlyph: View {
     }
 }
 
+struct QuitButtonStyle: ButtonStyle {
+    static let font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
+    let glass: Bool
+    let hovered: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func makeBody(configuration: Configuration) -> some View {
+        let red = Color(red: 166/255, green: 55/255, blue: 58/255)
+        let label = configuration.label.foregroundStyle(hovered ? Color.white : Color.primary)
+        return Group {
+            if glass, #available(macOS 26, *) {
+                let tint = configuration.isPressed ? Color(red: 135/255, green: 36/255, blue: 40/255) : red
+                label.glassEffect(.regular.tint(hovered ? tint : nil).interactive(), in: Capsule())
+                    .environment(\.appearsActive, true)
+            } else {
+                label.background(hovered ? red : Color.primary.opacity(0.10), in: Capsule())
+                    .brightness(configuration.isPressed ? -0.10 : 0)
+            }
+        }
+        .overlay {
+            if contrast == .increased { Capsule().strokeBorder(Color.primary.opacity(0.55), lineWidth: 1) }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: hovered)
+        .allowedDynamicRange(.standard)
+    }
+}
+
 @MainActor private struct QuitActionControl: View {
     let size: CGSize
     @ObservedObject var card: PreviewCard
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var keyboardFocused: Bool
     @AccessibilityFocusState private var accessibilityFocused: Bool
 
     var body: some View {
         Button { card.performAction(.quitApp) } label: {
             Text(card.quitTitle)
-                .font(Font(PreviewCard.quitFont))
+                .font(Font(QuitButtonStyle.font))
                 .lineLimit(1).truncationMode(.middle)
-                .padding(.horizontal,8)
-                .foregroundStyle(card.quitHovered ? Color.white : Color.primary.opacity(0.78))
+                .padding(.horizontal,9)
                 .frame(width:size.width,height:size.height)
-                .background(card.quitHovered ? Color(red:166/255,green:55/255,blue:58/255) : Color.white.opacity(0.07),in:Capsule())
                 .contentShape(PreviewCardGeometry.innerShape)
-                .allowedDynamicRange(.standard)
-                .animation(reduceMotion ? nil : .easeOut(duration:card.quitHovered ? 0.12 : 0.10),value:card.quitHovered)
         }
-        .buttonStyle(PreviewActionStyle())
+        .buttonStyle(QuitButtonStyle(glass: card.style.usesLiquidGlass, hovered: card.quitHovered))
         .focused($keyboardFocused).accessibilityFocused($accessibilityFocused)
         .onChange(of:keyboardFocused || accessibilityFocused) { _,focused in card.setActionFocus(.quitApp,focused:focused) }
         .help(card.actionLabel(.quitApp))
