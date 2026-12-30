@@ -26,7 +26,7 @@ extension ShelfArrangement {
         let displayed = visibleItems(in:nil,hiding:hidden)
         guard columns > 0, rows > 0, Set(visible.keys) == Set(displayed),
               root.allSatisfy({ (folders[$0]?.size.footprint ?? .unit).fits(columns:columns,rows:rows) }) else {
-            throw ShelfDataError.invalid("The visible application grid changed during the drag.")
+            throw ShelfDataError.invalid(L10n.tr("The grid changed during the drag."))
         }
         let displayedIDs = Set(displayed)
         let order = displayed+root.filter { !displayedIDs.contains($0) }
@@ -34,7 +34,7 @@ extension ShelfArrangement {
                              anchors:order.map { visible[$0] ?? positions?[$0] })
         let resolved = Dictionary(uniqueKeysWithValues:zip(order,grid.placements).map { ($0.0,$0.1.position) })
         guard visible.allSatisfy({ resolved[$0.key] == $0.value }) else {
-            throw ShelfDataError.invalid("The destination is occupied.")
+            throw ShelfDataError.invalid(L10n.tr("The destination is occupied."))
         }
         return resolved
     }

@@ -537,7 +537,10 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
                         .position(state.position(entry,factor:factor))
                 }
             }.frame(width:state.size.width,height:state.size.height,alignment:.topLeading)
-        }.accessibilityHidden(!state.presentationActive)
+        }
+        // The grid, motion plates and removal badges share AppKit's physical hit-test frames.
+        .environment(\.layoutDirection, .leftToRight)
+        .accessibilityHidden(!state.presentationActive)
     }
 }
 
@@ -622,7 +625,9 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
                         .position(x:entry.frame.midX,y:entry.frame.midY)
                 }
             }.frame(width:state.size.width,height:state.size.height,alignment:.topLeading)
-        }.allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .environment(\.layoutDirection, .leftToRight)
+        .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -636,7 +641,9 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
                 else { content(at:time) }
             }
             .frame(width:state.size.width,height:state.size.height,alignment:.topLeading)
-        }.allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .environment(\.layoutDirection, .leftToRight)
+        .allowsHitTesting(false).accessibilityHidden(true)
     }
     private func content(at time:Double) -> some View {
         let factor = state.folderLabels?.factor(at:time) ?? .zero

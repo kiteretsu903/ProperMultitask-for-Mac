@@ -22,7 +22,6 @@ def application_info(name, executable, bundle_id, accessory):
                 NSScreenCaptureUsageDescription='Capture window snapshots for taskbar previews.')
     if executable == 'ProperMultitask':
         info['CFBundleDevelopmentRegion'] = 'en'
-        info['CFBundleLocalizations'] = ['en', 'zh-Hans']
         info['UTExportedTypeDeclarations'] = [dict(
             UTTypeIdentifier='app.propermultitask.category-apps', UTTypeConformsTo=['public.data'],
             UTTypeDescription='ProperMultitask category app selection')]
@@ -62,11 +61,8 @@ def bundle_app():
     shutil.copy2("LICENSE", resources / "LICENSE")
     shutil.copy2("Vendor/GenieWarpMesh/LICENSE", resources / "GenieWarpMesh-LICENSE.txt")
     shutil.copy2("LICENSES/Rectangle.txt", resources / "Rectangle-LICENSE.txt")
-    for locale in ('en', 'zh-Hans'):
-        shutil.copytree(
-            Path('Sources/TaskbarCore/Resources') / f'{locale}.lproj',
-            resources / f'{locale}.lproj',
-        )
+    for folder in sorted(Path('Sources/TaskbarCore/Resources').glob('*.lproj')):
+        shutil.copytree(folder, resources / folder.name)
     path.write_bytes(plistlib.dumps(info))
 
 

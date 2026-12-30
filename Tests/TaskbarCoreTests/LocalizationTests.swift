@@ -98,37 +98,39 @@ final class LocalizationTests: XCTestCase {
     }
 
     func testCatalogCompletenessParityFormatSpecifiersAndRuntimeResolution() throws {
-        let enBundle = try XCTUnwrap(L10n.bundle(forLanguage: "en")), zhBundle = try XCTUnwrap(L10n.bundle(forLanguage: "zh-Hans"))
-        let enInfo = try loadStrings(at: try XCTUnwrap(enBundle.url(forResource: "InfoPlist", withExtension: "strings")))
-        let zhInfo = try loadStrings(at: try XCTUnwrap(zhBundle.url(forResource: "InfoPlist", withExtension: "strings")))
-        XCTAssertEqual(Set(enInfo.keys), Set(zhInfo.keys))
-        XCTAssertNotEqual(enInfo["NSScreenCaptureUsageDescription"], zhInfo["NSScreenCaptureUsageDescription"])
-
         let resources = Self.repoRoot.appendingPathComponent("Sources/TaskbarCore/Resources")
-        let enURL = resources.appendingPathComponent("en.lproj/Localizable.strings"), zhURL = resources.appendingPathComponent("zh-Hans.lproj/Localizable.strings")
-        for (label, url) in [("en", enURL), ("zh-Hans", zhURL)] {
-            var seen = Set<String>()
-            XCTAssertEqual(try rawStringsKeys(at: url).filter { !seen.insert($0).inserted }, [], "Duplicate keys in \(label)")
-        }
-        let enTable = try loadStrings(at: enURL), zhTable = try loadStrings(at: zhURL)
-        let enKeys = Set(enTable.keys), zhKeys = Set(zhTable.keys)
-        XCTAssertEqual(enKeys, zhKeys)
-        XCTAssertTrue(enTable.values.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
-        XCTAssertTrue(zhTable.values.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
-
+        let folders = try FileManager.default.contentsOfDirectory(at: resources, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "lproj" }
+        let enTable = try loadStrings(at: resources.appendingPathComponent("en.lproj/Localizable.strings"))
+        let enInfo = try loadStrings(at: resources.appendingPathComponent("en.lproj/InfoPlist.strings"))
         let (sourceKeys, interpolated) = try extractStaticL10nKeys(from: Self.repoRoot.appendingPathComponent("Sources"))
         XCTAssertEqual(interpolated, [], "L10n calls must not use string interpolation")
         XCTAssertGreaterThan(sourceKeys.count, 300)
-        XCTAssertEqual(sourceKeys.subtracting(enKeys).sorted(), [], "Missing en keys")
-        XCTAssertEqual(sourceKeys.subtracting(zhKeys).sorted(), [], "Missing zh-Hans keys")
+        XCTAssertEqual(sourceKeys.subtracting(enTable.keys).sorted(), [], "Missing en keys")
 
-        let sentinel = "__MISSING_L10N__"
-        for key in enKeys.sorted() {
-            XCTAssertEqual(enBundle.localizedString(forKey: key, value: sentinel, table: "Localizable"), enTable[key])
-            XCTAssertEqual(zhBundle.localizedString(forKey: key, value: sentinel, table: "Localizable"), zhTable[key])
-            XCTAssertEqual(try formatSpecifiers(in: try XCTUnwrap(zhTable[key])), try formatSpecifiers(in: key), "Format mismatch for '\(key)'")
+        for folder in folders {
+            let code = folder.deletingPathExtension().lastPathComponent
+            let bundle = try XCTUnwrap(L10n.bundle(forLanguage: code), code)
+            XCTAssertNotEqual(L10n.tr("Center Third", bundle: bundle), L10n.tr("Middle Third", bundle: bundle), code)
+            for (name, reference) in [("Localizable", enTable), ("InfoPlist", enInfo)] {
+                let url = folder.appendingPathComponent(name + ".strings")
+                let table = try loadStrings(at: url)
+                let label = "\(code)/\(name)"
+                XCTAssertEqual(try rawStringsKeys(at: url).count, table.count, "Duplicate keys in \(label)")
+                XCTAssertEqual(Set(table.keys).symmetricDifference(reference.keys).sorted(), [], label)
+                for (key, value) in table {
+                    let context = "\(label): \(key)"
+                    XCTAssertFalse(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, context)
+                    XCTAssertEqual(bundle.localizedString(forKey: key, value: "__MISSING_L10N__", table: name), value, context)
+                    XCTAssertEqual(try formatSpecifiers(in: value), try formatSpecifiers(in: key), context)
+                }
+                if name == "InfoPlist", code != "en" {
+                    XCTAssertNotEqual(table["NSScreenCaptureUsageDescription"], enInfo["NSScreenCaptureUsageDescription"], code)
+                }
+            }
         }
 
+        let zhBundle = try XCTUnwrap(L10n.bundle(forLanguage: "zh-Hans"))
         XCTAssertEqual(L10n.tr("App Panel", bundle: zhBundle), "应用面板")
         XCTAssertEqual(L10n.tr("Running Apps", bundle: zhBundle), "运行中的应用")
         XCTAssertEqual(L10n.fmt("%1$@, %2$lld windows", bundle: zhBundle, "Safari", 3), "Safari，3 个窗口")

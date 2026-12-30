@@ -21,14 +21,14 @@ public actor ShelfSnapshotWriter {
             return Loaded(layout: layout,error: nil)
         } catch {
             loadFailed = true
-            return Loaded(layout: .init(),error: "Layout recovery required: \(error.localizedDescription) Organization is disabled; the file is untouched.")
+            return Loaded(layout: .init(),error: L10n.fmt("The original layout was kept. %@", error.localizedDescription))
         }
     }
     @discardableResult public func save(_ layout: ShelfArrangement, sequence: UInt64) throws -> UInt64 {
         guard sequence > durableSequence else { return durableSequence }
         if loadFailed {
             throw NSError(domain: NSCocoaErrorDomain,code: NSFileWriteNoPermissionError,
-                          userInfo: [NSLocalizedDescriptionKey: "Existing layout file could not be loaded; refusing to overwrite it."])
+                          userInfo: [NSLocalizedDescriptionKey: L10n.tr("The existing layout could not be loaded and was not overwritten.")])
         }
         try layout.validate()
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted,.sortedKeys]

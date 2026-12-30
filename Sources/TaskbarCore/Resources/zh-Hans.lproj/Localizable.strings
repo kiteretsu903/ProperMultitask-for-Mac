@@ -1181,3 +1181,14 @@
 "This item exceeds the clipboard history limit and was not saved." = "此项目超出剪贴板历史记录的容量上限，未保存。";
 "Clipboard history is unavailable. Could not access its encryption key." = "无法访问加密密钥，剪贴板历史暂不可用。";
 "Some clipboard items could not be read." = "部分剪贴板记录无法读取。";
+"Language" = "语言";
+"Quit and reopen ProperMultitask to apply the new language." = "退出并重新打开 ProperMultitask 后，新语言才会生效。";
+"Start button" = "开始按钮";
+"Rainbow M" = "彩虹 M";
+"Petals" = "花瓣";
+"App Grid" = "应用网格";
+"Remove the saved copy of your custom image" = "移除已保存的自定义图片副本";
+"Couldn’t read the selected image" = "无法读取所选图片";
+"Could not read the stickies file. The original file was kept. %@" = "无法读取便签文件，已保留原文件。%@";
+"The original layout was kept. %@" = "已保留原有布局。%@";
+"The existing layout could not be loaded and was not overwritten." = "无法加载现有布局，未覆盖原文件。";

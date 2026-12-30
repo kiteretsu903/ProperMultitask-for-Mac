@@ -360,7 +360,7 @@
 "Floating capsules" = "Floating capsules";
 "Folder Size" = "Folder Size";
 "Folder name" = "Folder name";
-"Folder, %lld applications" = "Folder, %lld applications";
+"Folder, %lld applications" = "Folder, apps: %lld";
 "Folders cannot be nested." = "Folders cannot be nested.";
 "Follow Global" = "Follow Global";
 "Follow System" = "Follow System";
@@ -1112,7 +1112,7 @@
 "⌥  Option + 1–9" = "⌥  Option + 1–9";
 "⌥Tab (Alt Tab)" = "⌥Tab (Alt Tab)";
 "⌥⇧  Option + Shift + 1–9" = "⌥⇧  Option + Shift + 1–9";
-"%lld items" = "%lld items";
+"%lld items" = "Items: %lld";
 "1 Hour" = "1 Hour";
 "15 Minutes" = "15 Minutes";
 "Add Application…" = "Add Application…";
@@ -1181,3 +1181,14 @@
 "This item exceeds the clipboard history limit and was not saved." = "This item exceeds the clipboard history limit and was not saved.";
 "Clipboard history is unavailable. Could not access its encryption key." = "Clipboard history is unavailable. Could not access its encryption key.";
 "Some clipboard items could not be read." = "Some clipboard items could not be read.";
+"Language" = "Language";
+"Quit and reopen ProperMultitask to apply the new language." = "Quit and reopen ProperMultitask to apply the new language.";
+"Start button" = "Start button";
+"Rainbow M" = "Rainbow M";
+"Petals" = "Petals";
+"App Grid" = "App Grid";
+"Remove the saved copy of your custom image" = "Remove the saved copy of your custom image";
+"Couldn’t read the selected image" = "Couldn’t read the selected image";
+"Could not read the stickies file. The original file was kept. %@" = "Could not read the stickies file. The original file was kept. %@";
+"The original layout was kept. %@" = "The original layout was kept. %@";
+"The existing layout could not be loaded and was not overwritten." = "The existing layout could not be loaded and was not overwritten.";

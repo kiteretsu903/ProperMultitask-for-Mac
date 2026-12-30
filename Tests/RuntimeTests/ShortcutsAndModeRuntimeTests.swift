@@ -21,6 +21,19 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         }
     }
 
+    func testLanguageOverrideAndReturnToSystem() {
+        let suite = UUID().uuidString
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let settings = Settings(suite: suite)
+        XCTAssertNil(settings.language)
+        settings.language = "ja"
+        XCTAssertEqual(Settings(suite: suite).language, "ja")
+        settings.defaults.set(["zh-Hant-HK"], forKey: "AppleLanguages")
+        XCTAssertEqual(settings.language?.lowercased(), "zh-hant")
+        settings.language = nil
+        XCTAssertNil(settings.defaults.persistentDomain(forName: suite)?["AppleLanguages"])
+    }
+
     func testFirstRunPreferencesAndExplicitOverrides() {
         let suite = UUID().uuidString
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }

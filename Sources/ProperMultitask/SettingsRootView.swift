@@ -248,12 +248,23 @@ struct SettingsSidebarIcon: View {
                                 HStack(spacing: 10) {
                                     SettingsSidebarIcon(style: page.iconStyle, selected: selected, dimmed: dimmed)
 
-                                    Text(page.title)
+                                    let title = Text(page.title)
                                         .font(.system(size: 13, weight: selected ? .medium : .regular))
                                         .foregroundStyle(selected ? .white : (dimmed ? .secondary : .primary))
-                                        .lineLimit(1)
-
-                                    Spacer(minLength: 0)
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    if showsOffBadge {
+                                        let off = Text(L10n.tr("Off"))
+                                            .font(.system(size: 11, weight: .regular))
+                                            .foregroundStyle(selected ? .white.opacity(0.85) : .secondary)
+                                        ViewThatFits(in: .horizontal) {
+                                            HStack { title.fixedSize(); Spacer(minLength: 0); off.fixedSize() }
+                                            VStack(alignment: .leading, spacing: 2) { title; off }
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    } else {
+                                        title.frame(maxWidth: .infinity, alignment: .leading)
+                                    }
 
                                     if hasWarning {
                                         Image(systemName: "exclamationmark.triangle.fill")
@@ -263,11 +274,6 @@ struct SettingsSidebarIcon: View {
                                             .accessibilityHidden(true)
                                     }
 
-                                    if showsOffBadge {
-                                        Text(L10n.tr("Off"))
-                                            .font(.system(size: 11, weight: .regular))
-                                            .foregroundStyle(selected ? .white.opacity(0.85) : .secondary)
-                                    }
                                 }
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 5)

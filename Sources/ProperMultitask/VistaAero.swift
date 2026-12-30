@@ -1,6 +1,7 @@
 import AppKit
 import CoreImage
 import SwiftUI
+import TaskbarCore
 import UniformTypeIdentifiers
 
 enum VistaEdition: String, CaseIterable {
@@ -19,10 +20,10 @@ enum VistaMark: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .rainbow: return "Rainbow M"
-        case .petals: return "Petals"
-        case .grid: return "App Grid"
-        case .custom: return "Custom"
+        case .rainbow: return L10n.tr("Rainbow M")
+        case .petals: return L10n.tr("Petals")
+        case .grid: return L10n.tr("App Grid")
+        case .custom: return L10n.tr("Custom")
         }
     }
 }
@@ -797,12 +798,12 @@ struct VistaOrbSettings: View {
         let settings = model.settings
         HStack(spacing: 12) {
             VistaOrb(choice: settings.vistaMark, custom: settings.vistaImage)
-            Picker("Start button", selection: model.binding(\Settings.vistaMark)) {
+            Picker(L10n.tr("Start button"), selection: model.binding(\Settings.vistaMark)) {
                 ForEach(VistaMark.allCases, id: \.self) { mark in
                     if mark != .custom || settings.vistaImage != nil { Text(mark.title).tag(mark) }
                 }
             }.accessibilityIdentifier("vista-mark")
-            Button("Import…") {
+            Button(L10n.tr("Import…")) {
                 let panel = NSOpenPanel()
                 panel.allowedContentTypes = [.png, .jpeg, .heic, .tiff, .icns, .svg]
                 guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -812,12 +813,12 @@ struct VistaOrbSettings: View {
                 }
             }
             if settings.vistaImage != nil {
-                Button("Remove", action: settings.removeVistaImage)
-                    .help("Remove the saved copy of your custom image")
+                Button(L10n.tr("Remove"), action: settings.removeVistaImage)
+                    .help(L10n.tr("Remove the saved copy of your custom image"))
             }
         }
-        .alert("Couldn’t read the selected image", isPresented: $failed) {
-            Button("OK", role: .cancel) {}
+        .alert(L10n.tr("Couldn’t read the selected image"), isPresented: $failed) {
+            Button(L10n.tr("OK"), role: .cancel) {}
         }
     }
 }

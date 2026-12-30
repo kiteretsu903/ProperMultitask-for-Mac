@@ -36,7 +36,7 @@ actor StickyNotesStore {
                 document = next
                 loadError = nil
             } catch {
-                loadError = "Could not read stickies file. The original file was kept. \(error.localizedDescription)"
+                loadError = L10n.fmt("Could not read the stickies file. The original file was kept. %@", error.localizedDescription)
             }
             loaded = true
         }

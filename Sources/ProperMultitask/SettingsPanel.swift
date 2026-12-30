@@ -34,6 +34,10 @@ struct ShelfCategoryManagerData {
     weak var owner: SettingsWindow?
     @Published private(set) var revision = 0
     @Published var exclusionErrors: [ExclusionErrorScope: String] = [:]
+    let initialLanguage: String?
+    @Published var language: String? {
+        didSet { settings.language = language }
+    }
     var keyboardLayout: KeyboardLayoutProfile { controller.globalShortcut.keyboardLayout }
     let excludedAppMetadata = ExcludedAppMetadataLoader()
     private var fingerprint = ""
@@ -41,6 +45,8 @@ struct ShelfCategoryManagerData {
     init(settings: Settings, controller: TaskbarController) {
         self.settings = settings
         self.controller = controller
+        initialLanguage = settings.language
+        language = initialLanguage
         excludedAppMetadata.changed = { [weak self] in self?.objectWillChange.send() }
     }
 
@@ -1138,6 +1144,21 @@ struct ShelfCategoryManagerData {
 
     private var advanced: some View {
         Group {
+            Section {
+                Picker(L10n.tr("Language"), selection: $model.language) {
+                    Text(L10n.tr("Follow System")).tag(nil as String?)
+                    Divider()
+                    ForEach(L10n.bundle.localizations.sorted(), id: \.self) { code in
+                        Text(verbatim: Locale(identifier: code).localizedString(forIdentifier: code) ?? code)
+                            .tag(Optional(code))
+                    }
+                }
+                .accessibilityIdentifier("app-language")
+                if model.language != model.initialLanguage {
+                    note(L10n.tr("Quit and reopen ProperMultitask to apply the new language."))
+                }
+            }
+
             Section {
                 toggle(
                     L10n.tr("Preview image caching"),

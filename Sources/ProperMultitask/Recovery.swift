@@ -124,8 +124,24 @@ final class Settings {
         set { defaults.set(newValue.rawValue,forKey: "barSize"); changed?() }
     }
     let defaults: UserDefaults
+    private let defaultsDomain: String
     var changed: (() -> Void)?
-    init(suite: String? = nil) { defaults = suite.map { UserDefaults(suiteName: $0)! } ?? .standard }
+    init(suite: String? = nil) {
+        defaults = suite.map { UserDefaults(suiteName: $0)! } ?? .standard
+        defaultsDomain = suite ?? Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+    }
+    var language: String? {
+        get {
+            // A normal defaults lookup also returns the inherited macOS languages.
+            guard let languages = defaults.persistentDomain(forName: defaultsDomain)?["AppleLanguages"] as? [String],
+                  !languages.isEmpty else { return nil }
+            return Bundle.preferredLocalizations(from: L10n.bundle.localizations, forPreferences: languages).first
+        }
+        set {
+            if let newValue { defaults.set([newValue], forKey: "AppleLanguages") }
+            else { defaults.removeObject(forKey: "AppleLanguages") }
+        }
+    }
     var allSpaces: Bool { get { defaults.bool(forKey: "allSpaces") } set { defaults.set(newValue, forKey: "allSpaces"); changed?() } }
     var onboardingComplete: Bool {
         get { defaults.bool(forKey: "onboardingComplete") }

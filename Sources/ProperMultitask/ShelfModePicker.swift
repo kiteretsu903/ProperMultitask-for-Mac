@@ -48,6 +48,8 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         }
         .padding(inset)
         .frame(width:value.size.width,height:value.size.height)
+        // Match the physical segment order used by AppKit for selection and hover.
+        .environment(\.layoutDirection, .leftToRight)
 
         Group {
             if #available(macOS 26.0,*), value.style == .glass {
