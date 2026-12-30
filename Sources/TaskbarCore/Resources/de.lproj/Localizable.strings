@@ -48,7 +48,7 @@
 "Add App…" = "App hinzufügen …";
 "Add Running App…" = "Laufende App hinzufügen …";
 "Add per-app display override" = "Eigene Darstellung für eine App festlegen";
-"Adds a Stickies icon next to Apps on the taskbar. Hover to browse notes or click to edit inline with Markdown." = "Zeigt „Notizzettel“ neben „Apps“ in der Taskleiste an. Zum Durchblättern den Zeiger darüber bewegen, zum Bearbeiten mit Markdown darauf klicken.";
+"Adds a Stickies icon next to Apps on the taskbar. Click to browse and edit notes with Markdown." = "Zeigt „Notizzettel“ neben „Apps“ in der Taskleiste an. Klicke auf das Symbol, um Notizen durchzublättern und mit Markdown zu bearbeiten.";
 "Administrator permission is required to move this app to the Trash.\n\nOr allow ProperMultitask in System Settings → Privacy & Security → App Management." = "Zum Bewegen dieser App in den Papierkorb sind Administratorrechte erforderlich.\n\nOder aktiviere ProperMultitask unter „Systemeinstellungen“ → „Datenschutz & Sicherheit“ → „App-Verwaltung“.";
 "Administrator validation failed." = "Die Administratorauthentifizierung ist fehlgeschlagen.";
 "Administrator validation is required for the signed-in user." = "Für den angemeldeten Benutzer ist eine Administratorauthentifizierung erforderlich.";

@@ -48,7 +48,7 @@
 "Add App…" = "ऐप जोड़ें…";
 "Add Running App…" = "चल रहा ऐप जोड़ें…";
 "Add per-app display override" = "किसी ऐप के लिए अलग डिस्प्ले शैली जोड़ें";
-"Adds a Stickies icon next to Apps on the taskbar. Hover to browse notes or click to edit inline with Markdown." = "टास्कबार में ऐप के पास स्टिकी नोट्स का आइकॉन जोड़ता है। नोट देखने के लिए पॉइंटर उस पर रखें या वहीं Markdown से संपादन करने के लिए क्लिक करें।";
+"Adds a Stickies icon next to Apps on the taskbar. Click to browse and edit notes with Markdown." = "टास्कबार में ऐप के पास स्टिकी नोट्स का आइकॉन जोड़ता है। नोट देखने और Markdown से संपादित करने के लिए क्लिक करें।";
 "Administrator permission is required to move this app to the Trash.\n\nOr allow ProperMultitask in System Settings → Privacy & Security → App Management." = "इस ऐप को रद्दी में मूव करने के लिए ऐडमिनिस्ट्रेटर की अनुमति आवश्यक है।\n\nया सिस्टम सेटिंग → गोपनीयता और सुरक्षा → ऐप प्रबंधन में ProperMultitask को अनुमति दें।";
 "Administrator validation failed." = "ऐडमिनिस्ट्रेटर का सत्यापन विफल रहा।";
 "Administrator validation is required for the signed-in user." = "साइन इन किए हुए यूज़र के लिए ऐडमिनिस्ट्रेटर का सत्यापन आवश्यक है।";

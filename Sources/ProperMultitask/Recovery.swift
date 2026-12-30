@@ -251,7 +251,7 @@ final class Settings {
         set { defaults.set(newValue, forKey: "runningAppsEnabled"); changed?() }
     }
     var runningAppsOpenTrigger: PopoverOpenTrigger {
-        get { defaults.string(forKey: "runningAppsOpenTrigger").flatMap(PopoverOpenTrigger.init(rawValue:)) ?? .hover }
+        get { defaults.string(forKey: "runningAppsOpenTrigger").flatMap(PopoverOpenTrigger.init(rawValue:)) ?? .click }
         set { defaults.set(newValue.rawValue, forKey: "runningAppsOpenTrigger"); changed?() }
     }
     var runningAppsShowCountBadge: Bool {
@@ -289,7 +289,7 @@ final class Settings {
         set { defaults.set(newValue, forKey: "stickiesEnabled"); changed?() }
     }
     var stickiesOpenTrigger: PopoverOpenTrigger {
-        get { defaults.string(forKey: "stickiesOpenTrigger").flatMap(PopoverOpenTrigger.init(rawValue:)) ?? .hover }
+        get { defaults.string(forKey: "stickiesOpenTrigger").flatMap(PopoverOpenTrigger.init(rawValue:)) ?? .click }
         set { defaults.set(newValue.rawValue, forKey: "stickiesOpenTrigger"); changed?() }
     }
     var stickiesCardSize: StickyCardSize {

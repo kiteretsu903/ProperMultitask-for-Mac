@@ -1578,7 +1578,7 @@ struct ShelfCategoryManagerData {
                     toggle(
                         L10n.tr("Enable Stickies"),
                         \Settings.stickiesEnabled,
-                        subtitle: L10n.tr("Adds a Stickies icon next to Apps on the taskbar. Hover to browse notes or click to edit inline with Markdown."),
+                        subtitle: L10n.tr("Adds a Stickies icon next to Apps on the taskbar. Click to browse and edit notes with Markdown."),
                         id: "stickies-enabled"
                     )
 

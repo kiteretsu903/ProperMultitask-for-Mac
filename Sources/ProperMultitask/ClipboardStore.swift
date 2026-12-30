@@ -6,7 +6,7 @@ import TaskbarCore
 struct ClipboardOptions: Codable, Equatable, Sendable {
     var enabled = false
     var button = true
-    var hover = true
+    var hover = false
     var copyOnly = false
     var size = StickyCardSize.standard
     var height: Double?

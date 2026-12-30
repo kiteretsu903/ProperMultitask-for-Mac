@@ -48,7 +48,7 @@
 "Add App…" = "加入 App⋯";
 "Add Running App…" = "加入執行中的 App⋯";
 "Add per-app display override" = "為個別 App 指定顯示樣式";
-"Adds a Stickies icon next to Apps on the taskbar. Hover to browse notes or click to edit inline with Markdown." = "在工作列的「App」旁加入「便條紙」圖像。將指標移到圖像上即可瀏覽便條，按一下即可直接用 Markdown 編輯。";
+"Adds a Stickies icon next to Apps on the taskbar. Click to browse and edit notes with Markdown." = "在工作列的「App」旁加入「便條紙」圖像。按一下即可瀏覽便條，也可以用Markdown編輯。";
 "Administrator permission is required to move this app to the Trash.\n\nOr allow ProperMultitask in System Settings → Privacy & Security → App Management." = "將此 App 移到垃圾桶需要管理者權限。\n\n你也可以在「系統設定」→「隱私權與安全性」→「App 管理」中允許 ProperMultitask。";
 "Administrator validation failed." = "管理者身分驗證失敗。";
 "Administrator validation is required for the signed-in user." = "目前登入的使用者需要通過管理者身分驗證。";

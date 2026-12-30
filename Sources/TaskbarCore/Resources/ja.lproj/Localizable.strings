@@ -48,7 +48,7 @@
 "Add App…" = "アプリを追加…";
 "Add Running App…" = "起動中のアプリを追加…";
 "Add per-app display override" = "アプリごとの表示スタイルを追加";
-"Adds a Stickies icon next to Apps on the taskbar. Hover to browse notes or click to edit inline with Markdown." = "タスクバーの「アプリ」の横に付箋アイコンを追加します。ポインタを合わせると付箋の一覧が表示され、クリックするとその場でMarkdownを使って編集できます。";
+"Adds a Stickies icon next to Apps on the taskbar. Click to browse and edit notes with Markdown." = "タスクバーの「アプリ」の横に付箋アイコンを追加します。クリックすると付箋を一覧で確認したり、Markdownで編集したりできます。";
 "Administrator permission is required to move this app to the Trash.\n\nOr allow ProperMultitask in System Settings → Privacy & Security → App Management." = "このアプリをゴミ箱に入れるには管理者の許可が必要です。\n\nまたは、「システム設定」→「プライバシーとセキュリティ」→「アプリ管理」でProperMultitaskを許可してください。";
 "Administrator validation failed." = "管理者認証に失敗しました。";
 "Administrator validation is required for the signed-in user." = "サインイン中のユーザを管理者として認証する必要があります。";

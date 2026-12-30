@@ -48,7 +48,7 @@
 "Add App…" = "添加应用…";
 "Add Running App…" = "添加运行中的应用…";
 "Add per-app display override" = "添加单应用显示样式";
-"Adds a Stickies icon next to Apps on the taskbar. Hover to browse notes or click to edit inline with Markdown." = "在任务栏的“应用”按钮旁添加便签图标。悬停可浏览便签，点击即可用 Markdown 直接编辑。";
+"Adds a Stickies icon next to Apps on the taskbar. Click to browse and edit notes with Markdown." = "在任务栏的“应用”按钮旁添加便签图标。点击即可浏览便签，也可以用Markdown编辑。";
 "Administrator permission is required to move this app to the Trash.\n\nOr allow ProperMultitask in System Settings → Privacy & Security → App Management." = "需要管理员权限才能将此应用移到废纸篓。\n\n您也可以在“系统设置”→“隐私与安全性”→“App 管理”中允许ProperMultitask。";
 "Administrator validation failed." = "管理员身份验证失败。";
 "Administrator validation is required for the signed-in user." = "需要当前登录用户的管理员身份验证。";

@@ -48,7 +48,7 @@
 "Add App…" = "Добавить приложение…";
 "Add Running App…" = "Добавить запущенное приложение…";
 "Add per-app display override" = "Задать стиль отображения для приложения";
-"Adds a Stickies icon next to Apps on the taskbar. Hover to browse notes or click to edit inline with Markdown." = "На панели задач рядом с кнопкой «Приложения» появится значок стикеров. Наведите указатель для просмотра заметок или нажмите, чтобы редактировать их на месте с помощью Markdown.";
+"Adds a Stickies icon next to Apps on the taskbar. Click to browse and edit notes with Markdown." = "На панели задач рядом с кнопкой «Приложения» появится значок стикеров. Нажмите его, чтобы просматривать заметки и редактировать их с помощью Markdown.";
 "Administrator permission is required to move this app to the Trash.\n\nOr allow ProperMultitask in System Settings → Privacy & Security → App Management." = "Чтобы переместить приложение в Корзину, требуется разрешение администратора.\n\nТакже можно разрешить доступ для ProperMultitask в разделе «Системные настройки» → «Конфиденциальность и безопасность» → «Управление приложениями».";
 "Administrator validation failed." = "Не удалось проверить права администратора.";
 "Administrator validation is required for the signed-in user." = "Для текущего пользователя требуется проверка прав администратора.";
