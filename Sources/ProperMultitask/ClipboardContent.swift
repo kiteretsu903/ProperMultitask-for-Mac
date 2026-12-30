@@ -120,6 +120,15 @@ private extension ClipKind {
         }
     }
 
+    private var typeMenu: AppMenu {
+        var menu = AppMenu()
+        menu.command(L10n.tr("All Types"), checked: model.kind == nil) { model.kind = nil }
+        for kind in ClipKind.allCases {
+            menu.command(kind.title, symbol: kind.symbol, checked: model.kind == kind) { model.kind = kind }
+        }
+        return menu
+    }
+
     private var toolbar: some View {
         HStack(spacing: 8) {
             PanelSearch(style: style, placeholder: L10n.tr("Search content or app"),
@@ -131,12 +140,7 @@ private extension ClipKind {
                 Button { model.undo() } label: { PanelTool(style: style, title: L10n.tr("Undo"), symbol: "arrow.uturn.backward") }
             }
             Menu {
-                Picker("", selection: $model.kind) {
-                    Text(L10n.tr("All Types")).tag(nil as ClipKind?)
-                    ForEach(ClipKind.allCases, id: \.self) { kind in
-                        Label(kind.title, systemImage: kind.symbol).tag(Optional(kind))
-                    }
-                }.pickerStyle(.inline)
+                AppMenuContent(menu: typeMenu)
             } label: {
                 PanelTool(style: style, title: model.kind?.title ?? L10n.tr("All Types"),
                          symbol: model.kind?.symbol ?? "line.3.horizontal.decrease", active: model.kind != nil)

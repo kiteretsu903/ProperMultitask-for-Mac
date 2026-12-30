@@ -23,6 +23,13 @@ import SwiftUI
         func perform() { if enabled { action?() } }
     }
     var items: [Item] = []
+    private mutating func append(_ item: Item) {
+        // AppKit reserves image space for every row in a separator-delimited group.
+        if let last = items.last, !last.separator, (last.symbol == nil) != (item.symbol == nil) {
+            divider()
+        }
+        items.append(item)
+    }
     mutating func command(
         _ title: String,
         symbol: String? = nil,
@@ -31,7 +38,7 @@ import SwiftUI
         alternate: Item.Alternate? = nil,
         action: @escaping () -> Void
     ) {
-        items.append(Item(
+        append(Item(
             title: title,
             symbol: symbol,
             enabled: enabled,
@@ -42,7 +49,7 @@ import SwiftUI
     }
     mutating func divider() { items.append(Item(title:"")) }
     mutating func submenu(_ title: String, symbol: String? = nil, enabled: Bool = true, _ children: AppMenu) {
-        items.append(Item(title:title,symbol:symbol,enabled:enabled,children:children))
+        append(Item(title:title,symbol:symbol,enabled:enabled,children:children))
     }
 }
 
