@@ -10,6 +10,7 @@ enum LaunchArguments {
         var showHelp = false
         var stateDirectory: URL
         var watchdogParentPID: Int32?
+        var relaunchToAdvanced = false
         var writeStatusFile = false
         var refreshTraceURL: URL?
     }
@@ -20,6 +21,7 @@ enum LaunchArguments {
       --status-file                Write local status.json including window titles to the state directory
       --refresh-trace PATH         Write opt-in refresh diagnostics trace to PATH
       --watchdog PID               Run shortcut-lease recovery watchdog for parent PID
+      --relaunch-advanced          Wait for the state directory and open Advanced settings
       -h, --help                   Print this help and exit
     """
 
@@ -35,6 +37,7 @@ enum LaunchArguments {
         }
         var stateDirectory = defaultStateDirectory
         var watchdogParentPID: Int32?
+        var relaunchToAdvanced = false
         var writeStatusFile = false
         var refreshTraceURL: URL?
 
@@ -50,6 +53,9 @@ enum LaunchArguments {
                 }
                 stateDirectory = URL(fileURLWithPath: arguments[index + 1])
                 index += 2
+            case "--relaunch-advanced":
+                relaunchToAdvanced = true
+                index += 1
             case "--watchdog":
                 guard index + 1 < arguments.count,
                       !arguments[index + 1].isEmpty,
@@ -81,6 +87,7 @@ enum LaunchArguments {
             showHelp: false,
             stateDirectory: stateDirectory,
             watchdogParentPID: watchdogParentPID,
+            relaunchToAdvanced: relaunchToAdvanced,
             writeStatusFile: writeStatusFile,
             refreshTraceURL: refreshTraceURL
         )

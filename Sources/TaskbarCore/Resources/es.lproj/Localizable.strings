@@ -1186,7 +1186,9 @@
 "Clipboard history is unavailable. Could not access its encryption key." = "El historial del portapapeles no está disponible. No se ha podido acceder a su clave de cifrado.";
 "Some clipboard items could not be read." = "No se han podido leer algunos ítems del portapapeles.";
 "Language" = "Idioma";
-"Quit and reopen ProperMultitask to apply the new language." = "Sal de ProperMultitask y vuelve a abrirlo para aplicar el nuevo idioma.";
+"The new language takes effect when ProperMultitask reopens." = "El nuevo idioma se aplicará al volver a abrir ProperMultitask.";
+"Relaunch Now" = "Reiniciar ahora";
+"Could not reopen ProperMultitask" = "No se pudo volver a abrir ProperMultitask";
 "Start button" = "Botón de inicio";
 "Rainbow M" = "M multicolor";
 "Petals" = "Pétalos";

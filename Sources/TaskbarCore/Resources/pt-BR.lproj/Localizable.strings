@@ -1186,7 +1186,9 @@
 "Clipboard history is unavailable. Could not access its encryption key." = "O histórico da área de transferência está indisponível. Não foi possível acessar a chave de criptografia.";
 "Some clipboard items could not be read." = "Não foi possível ler alguns itens da área de transferência.";
 "Language" = "Idioma";
-"Quit and reopen ProperMultitask to apply the new language." = "Encerre e reabra o ProperMultitask para aplicar o novo idioma.";
+"The new language takes effect when ProperMultitask reopens." = "O novo idioma será aplicado quando o ProperMultitask for reaberto.";
+"Relaunch Now" = "Reiniciar agora";
+"Could not reopen ProperMultitask" = "Não foi possível reabrir o ProperMultitask";
 "Start button" = "Botão Iniciar";
 "Rainbow M" = "M multicolorido";
 "Petals" = "Pétalas";

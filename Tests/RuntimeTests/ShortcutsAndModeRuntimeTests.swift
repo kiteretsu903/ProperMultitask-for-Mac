@@ -262,6 +262,9 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
             try LaunchArguments.parse(["-psn_0_12345", "--state-dir", "/tmp/custom", "--status-file", "--refresh-trace", "/tmp/trace.jsonl", "--watchdog", "42"], defaultStateDirectory: fallback),
             .init(showHelp: false, stateDirectory: URL(fileURLWithPath: "/tmp/custom"), watchdogParentPID: 42, writeStatusFile: true, refreshTraceURL: URL(fileURLWithPath: "/tmp/trace.jsonl"))
         )
+        let relaunch = try LaunchArguments.parse(["--relaunch-advanced", "--state-dir", "/tmp/custom"], defaultStateDirectory: fallback)
+        XCTAssertTrue(relaunch.relaunchToAdvanced)
+        XCTAssertEqual(relaunch.stateDirectory.path, "/tmp/custom")
         for invalid in [["--state-dir"], ["--state-dir", "--status-file"], ["--watchdog", "0"], ["--watchdog", "abc"], ["--refresh-trace"], ["--shelf-proof"], ["--unknown-flag"]] {
             XCTAssertThrowsError(try LaunchArguments.parse(invalid, defaultStateDirectory: fallback))
         }

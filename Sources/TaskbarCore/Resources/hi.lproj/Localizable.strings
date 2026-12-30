@@ -1186,7 +1186,9 @@
 "Clipboard history is unavailable. Could not access its encryption key." = "क्लिपबोर्ड हिस्ट्री उपलब्ध नहीं है। इसकी एन्क्रिप्शन कुंजी का ऐक्सेस नहीं मिला।";
 "Some clipboard items could not be read." = "क्लिपबोर्ड के कुछ आइटम पढ़े नहीं जा सके।";
 "Language" = "भाषा";
-"Quit and reopen ProperMultitask to apply the new language." = "नई भाषा लागू करने के लिए ProperMultitask से बाहर निकलें और इसे फिर खोलें।";
+"The new language takes effect when ProperMultitask reopens." = "ProperMultitask दोबारा खोलने पर नई भाषा लागू होगी।";
+"Relaunch Now" = "अभी फिर से खोलें";
+"Could not reopen ProperMultitask" = "ProperMultitask दोबारा नहीं खुल सका";
 "Start button" = "स्टार्ट बटन";
 "Rainbow M" = "इंद्रधनुषी M";
 "Petals" = "पंखुड़ियाँ";

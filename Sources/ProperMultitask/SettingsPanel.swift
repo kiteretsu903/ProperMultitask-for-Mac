@@ -35,6 +35,7 @@ struct ShelfCategoryManagerData {
     @Published private(set) var revision = 0
     @Published var exclusionErrors: [ExclusionErrorScope: String] = [:]
     let initialLanguage: String?
+    @Published var relaunching = false
     @Published var language: String? {
         didSet { settings.language = language }
     }
@@ -1154,8 +1155,17 @@ struct ShelfCategoryManagerData {
                     }
                 }
                 .accessibilityIdentifier("app-language")
+                .disabled(model.relaunching)
                 if model.language != model.initialLanguage {
-                    note(L10n.tr("Quit and reopen ProperMultitask to apply the new language."))
+                    HStack(spacing: 8) {
+                        note(L10n.tr("The new language takes effect when ProperMultitask reopens."))
+                        Button(L10n.tr("Relaunch Now")) {
+                            model.relaunching = true
+                            NSApp.terminate(nil)
+                        }
+                        .disabled(model.relaunching)
+                        .accessibilityIdentifier("app-language-relaunch")
+                    }
                 }
             }
 

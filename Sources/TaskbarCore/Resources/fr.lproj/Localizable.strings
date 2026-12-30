@@ -1186,7 +1186,9 @@
 "Clipboard history is unavailable. Could not access its encryption key." = "L’historique du presse-papiers est indisponible. Impossible d’accéder à sa clé de chiffrement.";
 "Some clipboard items could not be read." = "Impossible de lire certains éléments du presse-papiers.";
 "Language" = "Langue";
-"Quit and reopen ProperMultitask to apply the new language." = "Quittez et rouvrez ProperMultitask pour appliquer la nouvelle langue.";
+"The new language takes effect when ProperMultitask reopens." = "La nouvelle langue sera appliquée au prochain lancement de ProperMultitask.";
+"Relaunch Now" = "Relancer maintenant";
+"Could not reopen ProperMultitask" = "Impossible de rouvrir ProperMultitask";
 "Start button" = "Bouton Démarrer";
 "Rainbow M" = "M arc-en-ciel";
 "Petals" = "Pétales";

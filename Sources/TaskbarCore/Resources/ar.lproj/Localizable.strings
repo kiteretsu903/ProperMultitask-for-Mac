@@ -1186,7 +1186,9 @@
 "Clipboard history is unavailable. Could not access its encryption key." = "سجل الحافظة غير متاح. تعذر الوصول إلى مفتاح التشفير الخاص به.";
 "Some clipboard items could not be read." = "تعذرت قراءة بعض عناصر الحافظة.";
 "Language" = "اللغة";
-"Quit and reopen ProperMultitask to apply the new language." = "أنهِ ProperMultitask ثم أعد فتحه لتطبيق اللغة الجديدة.";
+"The new language takes effect when ProperMultitask reopens." = "ستُطبّق اللغة الجديدة عند إعادة فتح ProperMultitask.";
+"Relaunch Now" = "إعادة التشغيل الآن";
+"Could not reopen ProperMultitask" = "تعذّرت إعادة فتح ProperMultitask";
 "Start button" = "زر البدء";
 "Rainbow M" = "حرف M بألوان الطيف";
 "Petals" = "بتلات";

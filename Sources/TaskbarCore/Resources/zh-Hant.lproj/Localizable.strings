@@ -1186,7 +1186,9 @@
 "Clipboard history is unavailable. Could not access its encryption key." = "無法取用加密金鑰，因此無法使用剪貼板記錄。";
 "Some clipboard items could not be read." = "無法讀取部分剪貼板項目。";
 "Language" = "語言";
-"Quit and reopen ProperMultitask to apply the new language." = "結束並重新打開 ProperMultitask 即可套用新語言。";
+"The new language takes effect when ProperMultitask reopens." = "重新啟動 ProperMultitask 後，新語言就會生效。";
+"Relaunch Now" = "立即重新啟動";
+"Could not reopen ProperMultitask" = "無法重新開啟 ProperMultitask";
 "Start button" = "開始按鈕";
 "Rainbow M" = "彩虹 M";
 "Petals" = "花瓣";

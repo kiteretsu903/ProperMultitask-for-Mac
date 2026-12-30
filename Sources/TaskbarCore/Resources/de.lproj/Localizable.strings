@@ -1186,7 +1186,9 @@
 "Clipboard history is unavailable. Could not access its encryption key." = "Der Verlauf der Zwischenablage ist nicht verfügbar. Auf den zugehörigen Verschlüsselungsschlüssel konnte nicht zugegriffen werden.";
 "Some clipboard items could not be read." = "Einige Einträge der Zwischenablage konnten nicht gelesen werden.";
 "Language" = "Sprache";
-"Quit and reopen ProperMultitask to apply the new language." = "Beende ProperMultitask und öffne die App erneut, um die Sprache zu wechseln.";
+"The new language takes effect when ProperMultitask reopens." = "Die neue Sprache wird beim nächsten Start von ProperMultitask übernommen.";
+"Relaunch Now" = "Jetzt neu starten";
+"Could not reopen ProperMultitask" = "ProperMultitask konnte nicht erneut geöffnet werden";
 "Start button" = "Starttaste";
 "Rainbow M" = "Regenbogen-M";
 "Petals" = "Blütenblätter";

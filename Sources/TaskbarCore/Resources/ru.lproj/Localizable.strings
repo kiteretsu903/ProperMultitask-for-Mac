@@ -1186,7 +1186,9 @@
 "Clipboard history is unavailable. Could not access its encryption key." = "История буфера обмена недоступна. Не удалось получить доступ к ключу шифрования.";
 "Some clipboard items could not be read." = "Не удалось прочитать некоторые объекты буфера обмена.";
 "Language" = "Язык";
-"Quit and reopen ProperMultitask to apply the new language." = "Чтобы сменить язык, завершите работу ProperMultitask и снова откройте приложение.";
+"The new language takes effect when ProperMultitask reopens." = "Язык изменится после перезапуска ProperMultitask.";
+"Relaunch Now" = "Перезапустить сейчас";
+"Could not reopen ProperMultitask" = "Не удалось снова открыть ProperMultitask";
 "Start button" = "Кнопка «Пуск»";
 "Rainbow M" = "Радужная M";
 "Petals" = "Лепестки";

@@ -1186,7 +1186,9 @@
 "Clipboard history is unavailable. Could not access its encryption key." = "암호화 키에 접근할 수 없어 클립보드 기록을 사용할 수 없습니다.";
 "Some clipboard items could not be read." = "일부 클립보드 항목을 읽을 수 없습니다.";
 "Language" = "언어";
-"Quit and reopen ProperMultitask to apply the new language." = "새 언어를 적용하려면 ProperMultitask를 종료하고 다시 여십시오.";
+"The new language takes effect when ProperMultitask reopens." = "ProperMultitask를 다시 실행하면 새 언어가 적용됩니다.";
+"Relaunch Now" = "지금 다시 실행";
+"Could not reopen ProperMultitask" = "ProperMultitask를 다시 열 수 없습니다";
 "Start button" = "시작 버튼";
 "Rainbow M" = "무지개 M";
 "Petals" = "꽃잎";

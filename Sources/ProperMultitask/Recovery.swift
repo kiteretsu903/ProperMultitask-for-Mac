@@ -5,11 +5,12 @@ import TaskbarCore
 /// The app and shortcut watchdog use the same lock to serialize state access.
 final class TaskbarInstanceLock {
     private let descriptor: Int32
-    init(directory: URL) throws {
+    init(directory: URL, waitForPreviousInstance: Bool = false) throws {
         try FileManager.default.createDirectory(at: directory,withIntermediateDirectories: true)
         let fd = Darwin.open(directory.appendingPathComponent("instance.lock").path,O_CREAT | O_RDWR | O_CLOEXEC,0o600)
         guard fd >= 0 else { throw NSError(domain:NSPOSIXErrorDomain,code:Int(errno)) }
-        guard flock(fd,LOCK_EX | LOCK_NB) == 0 else {
+        // A language relaunch starts before the previous app finishes flushing its state.
+        guard flock(fd, waitForPreviousInstance ? LOCK_EX : LOCK_EX | LOCK_NB) == 0 else {
             let error = NSError(domain:NSPOSIXErrorDomain,code:Int(errno))
             Darwin.close(fd); throw error
         }

@@ -1186,7 +1186,9 @@
 "Clipboard history is unavailable. Could not access its encryption key." = "Clipboard history is unavailable. Could not access its encryption key.";
 "Some clipboard items could not be read." = "Some clipboard items could not be read.";
 "Language" = "Language";
-"Quit and reopen ProperMultitask to apply the new language." = "Quit and reopen ProperMultitask to apply the new language.";
+"The new language takes effect when ProperMultitask reopens." = "The new language takes effect when ProperMultitask reopens.";
+"Relaunch Now" = "Relaunch Now";
+"Could not reopen ProperMultitask" = "Could not reopen ProperMultitask";
 "Start button" = "Start button";
 "Rainbow M" = "Rainbow M";
 "Petals" = "Petals";

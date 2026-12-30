@@ -18,7 +18,7 @@ if let parent = launchOptions.watchdogParentPID {
     exit(0)
 }
 let instanceLock: TaskbarInstanceLock
-do { instanceLock = try TaskbarInstanceLock(directory: directory) }
+do { instanceLock = try TaskbarInstanceLock(directory: directory, waitForPreviousInstance: launchOptions.relaunchToAdvanced) }
 catch { print("ProperMultitask could not take ownership of this state directory: \(error.localizedDescription)"); exit(1) }
 
 @MainActor final class ApplicationDelegate: NSObject, NSApplicationDelegate {
@@ -46,7 +46,9 @@ catch { print("ProperMultitask could not take ownership of this state directory:
         syncStatusBar()
         controller.start(launchedAtLogin: launchedAtLogin)
         if !launchedAtLogin {
-            if !controller.settings.taskbarEnabled && controller.settings.appPanelEnabled {
+            if launchOptions.relaunchToAdvanced {
+                controller.showSettings(page: .advanced)
+            } else if !controller.settings.taskbarEnabled && controller.settings.appPanelEnabled {
                 controller.openShelfForManualLaunch()
             } else if !controller.settings.taskbarEnabled && !controller.settings.appPanelEnabled {
                 controller.showSettings()
@@ -56,6 +58,13 @@ catch { print("ProperMultitask could not take ownership of this state directory:
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         controller?.handleAppIconReopen()
         return false
+    }
+    private func cancelTermination() {
+        terminating = false
+        controller.settingsWindow?.model.relaunching = false
+        if controller.settings.appPanelEnabled { controller.shelf.start() }
+        controller.resumeOpeningInputs()
+        NSApp.reply(toApplicationShouldTerminate: false)
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if terminating { return .terminateLater }
@@ -67,18 +76,25 @@ catch { print("ProperMultitask could not take ownership of this state directory:
             catch {
                 _ = await AppDialogController.run(AppDialog(title: L10n.tr("App Panel arrangement could not be saved"), message: error.localizedDescription,
                     actions: [.init(id: 0, title: L10n.tr("Keep App Open"))]))
-                terminating = false; if controller.settings.appPanelEnabled { controller.shelf.start() }
-                controller.resumeOpeningInputs()
-                NSApp.reply(toApplicationShouldTerminate: false); return
+                cancelTermination(); return
             }
             if let stickiesError = await controller.flushStickiesForTermination() {
                 let choice = await AppDialogController.run(AppDialog(title: L10n.tr("Stickies could not be saved"),
                     message: stickiesError,
                     actions: [.init(id: 0, title: L10n.tr("Keep App Open")), .init(id: 1, title: L10n.tr("Quit Without Saving"), destructive: true)]))
                 if choice != .action(1) {
-                    terminating = false; if controller.settings.appPanelEnabled { controller.shelf.start() }
-                    controller.resumeOpeningInputs()
-                    NSApp.reply(toApplicationShouldTerminate: false); return
+                    cancelTermination(); return
+                }
+            }
+            if controller.settingsWindow?.model.relaunching == true {
+                let next = Process()
+                next.executableURL = Bundle.main.executableURL
+                next.arguments = ["--relaunch-advanced", "--state-dir", directory.path]
+                do { try next.run() }
+                catch {
+                    _ = await AppDialogController.run(AppDialog(title: L10n.tr("Could not reopen ProperMultitask"),
+                        message: error.localizedDescription, actions: [.init(id: 0, title: L10n.tr("Keep App Open"))]))
+                    cancelTermination(); return
                 }
             }
             controller.workArea.stop()
