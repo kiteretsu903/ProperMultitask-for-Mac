@@ -99,18 +99,16 @@ import UniformTypeIdentifiers
             }
             Section(L10n.tr("Excluded Apps")) {
                 ForEach(model.options.exclusions, id: \.self) { id in
-                    HStack {
-                        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                        HStack {
                             Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 20, height: 20)
                             Text(FileManager.default.displayName(atPath: url.path))
-                        } else {
-                            Text(id)
-                        }
-                        Spacer()
-                        Button {
-                            model.options.exclusions.removeAll { $0 == id }
-                        } label: {
-                            Label(L10n.tr("Remove"), systemImage: "minus.circle").labelStyle(.iconOnly)
+                            Spacer()
+                            Button {
+                                model.options.exclusions.removeAll { $0 == id }
+                            } label: {
+                                Label(L10n.tr("Remove"), systemImage: "minus.circle").labelStyle(.iconOnly)
+                            }
                         }
                     }
                 }
