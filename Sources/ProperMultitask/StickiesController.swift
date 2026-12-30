@@ -17,6 +17,12 @@ import TaskbarCore
     override var canBecomeKey: Bool { allowKeyFocus }
     override var canBecomeMain: Bool { false }
 
+    func makeKeyForOpening() {
+        makeKey()
+        // AppKit can auto-select the first toolbar button when keyboard navigation is on.
+        if !(firstResponder is NSTextView) { makeFirstResponder(nil) }
+    }
+
     func focusSearch() {
         // Mount the SwiftUI field before forwarding the key that opened it.
         contentView?.layoutSubtreeIfNeeded()
@@ -525,7 +531,7 @@ import TaskbarCore
             if targetMode == .locked {
                 NSApp.activate(ignoringOtherApps: true)
                 p.orderFrontRegardless()
-                p.makeKey()
+                p.makeKeyForOpening()
                 pendingKeyFocusToken = p.isKeyWindow ? nil : token
             } else {
                 pendingKeyFocusToken = nil
@@ -549,7 +555,7 @@ import TaskbarCore
             if targetMode == .locked {
                 NSApp.activate(ignoringOtherApps: true)
                 p.orderFrontRegardless()
-                p.makeKey()
+                p.makeKeyForOpening()
                 restorePendingFocusIfNeeded(in: p, fallbackNoteID: openingFocusID)
             } else {
                 p.orderFrontRegardless()
@@ -564,7 +570,7 @@ import TaskbarCore
         if targetMode == .locked {
             NSApp.activate(ignoringOtherApps: true)
             p.orderFrontRegardless()
-            p.makeKey()
+            p.makeKeyForOpening()
             pendingKeyFocusToken = p.isKeyWindow ? nil : token
         } else {
             pendingKeyFocusToken = nil
@@ -592,7 +598,7 @@ import TaskbarCore
         pendingKeyFocusToken = nil
         guard mode == .locked else { return }
         if !panel.isKeyWindow, canRetry, NSApp.isActive {
-            panel.makeKey()
+            panel.makeKeyForOpening()
         }
         if panel.isKeyWindow {
             let unconsumed = sceneModel?.focusRequestRevision == openingFocusRevision &&
@@ -614,7 +620,7 @@ import TaskbarCore
         sceneModel?.isLockedOpen = true
         NSApp.activate(ignoringOtherApps: true)
         panel.orderFrontRegardless()
-        panel.makeKey()
+        panel.makeKeyForOpening()
         onPresentationChanged?()
     }
 

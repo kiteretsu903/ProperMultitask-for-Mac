@@ -135,37 +135,71 @@ struct PanelSearch: View {
     let cancel: () -> Void
     let submit: (() -> Void)?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        if expanded {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14))
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: open)
-                    .accessibilityHidden(true)
-                PanelSearchInput(control: self)
-                if let count {
-                    Text(count).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(.secondary)
+        let side = StickyStripLayout.topBarHeight
+        let icon = Image(systemName: "magnifyingglass")
+            .font(.system(size: 14, weight: .medium))
+            .frame(width: side, height: side)
+        HStack(spacing: 0) {
+            if expanded {
+                icon.contentShape(Circle()).onTapGesture(perform: open).accessibilityHidden(true)
+                    .transition(.identity)
+                HStack(spacing: 8) {
+                    PanelSearchInput(control: self)
+                    if let count {
+                        Text(count).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    Button {
+                        if query.isEmpty { cancel() } else { change("") }
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 22, height: 22)
+                    }
+                    .accessibilityLabel(query.isEmpty ? L10n.tr("Cancel") : L10n.tr("Clear search"))
                 }
-                Button {
-                    if query.isEmpty { cancel() } else { change("") }
-                } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 22, height: 22)
-                }
-                .accessibilityLabel(query.isEmpty ? L10n.tr("Cancel") : L10n.tr("Clear search"))
+                .padding(.trailing, 5)
+                .transition(.opacity)
+            } else {
+                Button(action: open) { icon }
+                    .accessibilityLabel(L10n.tr("Search"))
+                    .help(L10n.tr("Search"))
+                    .transition(.identity)
             }
-            .buttonStyle(.plain)
-            .padding(.leading, 12).padding(.trailing, 5)
-            .frame(maxWidth: 320)
-            .frame(height: StickyStripLayout.topBarHeight)
-            .background(PreviewPlate(style: style, shape: Capsule(), interactive: true, brightenedLightSurface: false))
-        } else {
-            Button(action: open) {
-                PanelTool(style: style, title: L10n.tr("Search"), symbol: "magnifyingglass")
-            }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
         }
+        .buttonStyle(PanelButtonStyle())
+        .frame(maxWidth: expanded ? 320 : side, alignment: .leading)
+        .frame(height: side)
+        .clipShape(Capsule())
+        .background(PreviewPlate(style: style, shape: Capsule(), interactive: true, brightenedLightSurface: false))
+        .animation(reduceMotion ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.24), value: expanded)
+    }
+}
+
+struct PanelButtonStyle: ButtonStyle {
+    var segmentSelected: Bool?
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let dark = scheme == .dark
+        let hover = segmentSelected == nil ? (dark ? 0.11 : 0.065) : (dark ? 0.08 : 0.05)
+        let press = segmentSelected == nil ? (dark ? 0.18 : 0.11) : (dark ? 0.16 : 0.10)
+        let highlighted = hovered && segmentSelected != true
+        let opacity = configuration.isPressed ? press : highlighted ? hover : 0
+        let duration = highlighted ? ShelfHeaderHover.enterDuration : ShelfHeaderHover.exitDuration
+        configuration.label
+            .opacity(enabled ? 1 : 0.35)
+            .overlay {
+                Capsule().fill(.primary)
+                    .opacity(enabled ? opacity : 0)
+                    .animation(reduceMotion || configuration.isPressed ? nil : .easeOut(duration: duration), value: opacity)
+                    .allowsHitTesting(false)
+            }
+            .contentShape([.interaction, .focusEffect], Capsule())
+            .onHover { hovered = $0 }
     }
 }
 
@@ -174,18 +208,16 @@ struct PanelTool: View {
     let title: String
     let symbol: String
     var active = false
-    @State private var hovered = false
-    @Environment(\.isFocused) private var focused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Image(systemName: symbol)
+            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: symbol)
             .font(.system(size: 14, weight: .medium))
             .frame(width: StickyStripLayout.topBarHeight, height: StickyStripLayout.topBarHeight)
-            .background(Color.primary.opacity(active ? 0.16 : hovered ? 0.09 : 0), in: Circle())
+            .background(Color.primary.opacity(active ? 0.16 : 0), in: Circle())
             .background(PreviewPlate(style: style, shape: Circle(), interactive: true, brightenedLightSurface: false))
-            .overlay { if focused { Circle().strokeBorder(Color.primary.opacity(0.65), lineWidth: 1.5) } }
-            .contentShape(Circle())
-            .onHover { hovered = $0 }
             .accessibilityLabel(title)
             .help(title)
     }

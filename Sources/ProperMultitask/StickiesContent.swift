@@ -748,7 +748,7 @@ private struct CardDragOffset: ViewModifier {
             Button { model.onCreateNew?() } label: {
                 PanelTool(style: model.style, title: L10n.tr("New Sticky"), symbol: "plus")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PanelButtonStyle())
             .disabled(model.loadError != nil)
             .help(L10n.tr("New Sticky (Command-N)"))
             .accessibilityIdentifier("stickies-add-button")

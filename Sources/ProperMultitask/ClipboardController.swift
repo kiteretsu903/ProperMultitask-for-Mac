@@ -452,10 +452,7 @@ import TaskbarCore
             }
         }
         p.orderFrontRegardless()
-        if locked {
-            p.makeKey()
-            p.makeFirstResponder(nil)
-        }
+        if locked { p.makeKeyForOpening() }
         onPresentationChanged?()
     }
     private var presentationPose: (opacity: Float, y: CGFloat)? {
@@ -504,8 +501,7 @@ import TaskbarCore
         locked = true
         dismissWork?.cancel()
         panel?.allowKeyFocus = true
-        panel?.makeKey()
-        panel?.makeFirstResponder(nil)
+        panel?.makeKeyForOpening()
         onPresentationChanged?()
     }
     func hide(animated: Bool = true) {

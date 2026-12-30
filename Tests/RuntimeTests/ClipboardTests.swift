@@ -387,7 +387,13 @@ final class ClipboardTests: XCTestCase {
         XCTAssertEqual(model.usage.0, 2)
         let screen = try XCTUnwrap(NSScreen.main)
         model.show(at: screen.frame, screen: screen, id: 1, hover: false)
-        model.query = "strasse"
+        let panel = try XCTUnwrap(model.panel)
+        let firstKey = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: panel.windowNumber, context: nil, characters: "s", charactersIgnoringModifiers: "s", isARepeat: false, keyCode: 1))
+        panel.sendEvent(firstKey)
+        let editor = try XCTUnwrap(panel.firstResponder as? NSTextView)
+        editor.insertText("trasse", replacementRange: editor.selectedRange())
+        XCTAssertEqual(model.query, "strasse")
         try await waitFor { model.rows.count == 1 }
         let row = try XCTUnwrap(model.rows.first)
         model.perform(row, copy: true)

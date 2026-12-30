@@ -21,6 +21,7 @@ private extension ClipKind {
     @Bindable var model: ClipboardController
     @State private var initialHeight: CGFloat?
     @State private var resizing = false
+    @Namespace private var sectionSelection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     private var style: TaskbarStyle { model.host.settings.style }
@@ -145,7 +146,8 @@ private extension ClipKind {
             }
             .layoutPriority(1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PanelButtonStyle())
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: model.deleted != nil)
         .menuStyle(.button)
         .menuIndicator(.hidden)
     }
@@ -155,8 +157,19 @@ private extension ClipKind {
             segment(false, title: L10n.tr("History"), symbol: "clock", labels: labels)
             segment(true, title: L10n.tr("Favorites"), symbol: "star", labels: labels)
         }
+        .background {
+            Group {
+                if style.usesLiquidGlass {
+                    PreviewPlate(style: style, shape: Capsule(), brightenedLightSurface: false)
+                } else {
+                    Capsule().fill(.primary.opacity(0.14))
+                }
+            }
+            .matchedGeometryEffect(id: labels, in: sectionSelection, isSource: false)
+        }
         .padding(3)
         .background(PreviewPlate(style: style, shape: Capsule(), brightenedLightSurface: false))
+        .animation(reduceMotion ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.24), value: model.favorites)
     }
 
     private func segment(_ favorites: Bool, title: String, symbol: String, labels: Bool) -> some View {
@@ -170,16 +183,12 @@ private extension ClipKind {
                 }
             }
             .frame(minWidth: 44, minHeight: StickyStripLayout.topBarHeight - 6)
-            .background {
-                if selected {
-                    if style.usesLiquidGlass {
-                        PreviewPlate(style: style, shape: Capsule(), brightenedLightSurface: false)
-                    } else {
-                        Capsule().fill(.primary.opacity(0.14))
-                    }
-                }
+        }
+        .buttonStyle(PanelButtonStyle(segmentSelected: selected))
+        .background {
+            if selected {
+                Color.clear.matchedGeometryEffect(id: labels, in: sectionSelection)
             }
-            .contentShape(Capsule())
         }
         .help(title)
         .accessibilityLabel(title)

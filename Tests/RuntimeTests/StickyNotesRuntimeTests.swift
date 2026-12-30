@@ -85,7 +85,7 @@ final class StickyNotesRuntimeTests: XCTestCase {
     }
 
     @MainActor
-    func testResizingPreservesEditorSelection() async throws {
+    func testOpeningLeavesFocusOnPanelAndResizingPreservesEditorSelection() async throws {
         _ = NSApplication.shared
         let dir = tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -102,6 +102,7 @@ final class StickyNotesRuntimeTests: XCTestCase {
         let panel = try XCTUnwrap(controller.panel)
         let chrome = try XCTUnwrap(panel.contentView as? StickiesChrome)
         chrome.layoutSubtreeIfNeeded()
+        XCTAssertTrue(panel.firstResponder === panel)
         let firstID = "sticky-editor-\(notes[0].id.uuidString)"
         let editor = try XCTUnwrap(findView(firstID, in: chrome) as? StickyMarkdownTextView)
         XCTAssertTrue(panel.makeFirstResponder(editor))
