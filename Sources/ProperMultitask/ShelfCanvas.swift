@@ -2775,6 +2775,15 @@ final class ShelfTile: NSView {
         let modifiers = event.modifierFlags.intersection([.command,.control,.option,.shift])
         let pagingKey = (!verticalList && modifiers.isEmpty && (event.keyCode == 121 || event.keyCode == 116)) ||
             (modifiers == .command && [123,124].contains(event.keyCode))
+        let activateWithSpace = event.keyCode == 49 && (keyboardFocusVisible || folderPresented)
+        if !folderPresented, !activateWithSpace, modifiers.intersection([.command,.control]).isEmpty,
+           let characters = event.characters, !characters.isEmpty,
+           characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value) }) {
+            if browseTransition.active { cancelBrowseTransition() }
+            keyboardFocusVisible = false
+            search.focus(initialEvent:event)
+            return true
+        }
         if browseTransition.active && event.keyCode != 53 {
             if event.modifierFlags.contains(.command), event.keyCode == 49 { return false }
             if !browseTransition.previewing && (pagingKey || browseTransition.nearRest) { cancelBrowseTransition() }
@@ -2796,20 +2805,13 @@ final class ShelfTile: NSView {
             keyboardFocusVisible = true
             if event.modifierFlags.contains(.shift) { window?.selectPreviousKeyView(nil) } else { window?.selectNextKeyView(nil) }; return true
         }
-        if event.keyCode == 36 || (event.keyCode == 49 && (keyboardFocusVisible || folderPresented)) {
+        if event.keyCode == 36 || event.keyCode == 76 || activateWithSpace {
             keyboardFocusVisible = true; activateFocused?(); return true
         }
         if event.keyCode == 110 || (event.keyCode == 109 && event.modifierFlags.contains(.shift)), let selected, let menu = contextMenuForItem?(selected) {
             keyboardFocusVisible = true; contextMenuPresenter.popUp(menu,at: NSPoint(x: 24,y: 90),for: self); return true
         }
-        guard [123,124,125,126,115,119].contains(event.keyCode), !items.isEmpty else {
-            if !event.modifierFlags.intersection([.command,.control]).isEmpty { return false }
-            if !folderPresented, let characters = event.characters, !characters.isEmpty,
-               characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value) }) {
-                keyboardFocusVisible = false; search.focus(initialEvent:event); return true
-            }
-            return false
-        }
+        guard [123,124,125,126,115,119].contains(event.keyCode), !items.isEmpty else { return false }
         keyboardFocusVisible = true
         let fallback = verticalList
             ? (items.indices.first { items[$0].presentation != .letterHeader } ?? 0)

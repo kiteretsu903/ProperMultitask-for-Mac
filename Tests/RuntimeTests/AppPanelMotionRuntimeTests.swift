@@ -11,6 +11,44 @@ final class AppPanelMotionRuntimeTests: XCTestCase {
         XCTAssertTrue(predicate(), message)
     }
 
+    func testTypingImmediatelyAfterSwitchingFromListStartsSearch() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var preferences = ShelfBrowsePreferences()
+        preferences.mode = .list
+        try JSONEncoder().encode(preferences).write(to: dir.appendingPathComponent("shelf-browse.json"))
+        let portal = ShelfPortal(directory: dir, catalogueProvider: ApplicationIndex(directory: dir, roots: []))
+        portal.configure(.init(), alignment: .center, animation: .scale)
+        portal.start()
+        let anchor = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 6, width: 32, height: 32)
+        portal.toggle(at: anchor, on: screen, style: .init())
+        try await waitUntil("Open") { !portal.presentationAnimating }
+        let panel = try XCTUnwrap(portal.panel)
+        for (code, text) in [(123, "\u{F702}"), (45, "n"), (34, "i")] {
+            NSApp.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: UInt16(code))))
+        }
+        XCTAssertEqual(portal.canvas?.browseMode, .categories)
+        try await waitUntil("Search receives both keys in order") { portal.canvas?.search.activeEditor?.string == "ni" }
+        try await portal.stop()
+    }
+
+    func testKeypadEnterActivatesFocusedItem() throws {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        var activations = 0
+        canvas.activateFocused = { activations += 1 }
+        let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .numericPad,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+            characters: "\u{3}", charactersIgnoringModifiers: "\u{3}", isARepeat: false, keyCode: 76))
+        _ = canvas.key(enter)
+        XCTAssertEqual(activations, 1)
+    }
+
     func testTypingStartsSearchWithoutRestoringTheEditorOnReopen() async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
