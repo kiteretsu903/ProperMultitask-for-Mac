@@ -5,9 +5,7 @@ import TaskbarCore
 @MainActor private final class ShelfSearchState: ObservableObject {
     @Published var text = ""
     @Published var focusRequest = 0
-    @Published var revealsCaret = false
     @Published var controlStyle = ShelfControlStyle.normal
-    var revealCaret: (() -> Void)?
     var focusChanged: ((Bool) -> Void)?
     var composing: (() -> Bool)?
     var editorHasText: (() -> Bool)?
@@ -29,13 +27,12 @@ import TaskbarCore
         HStack(spacing:10) {
             Image(systemName:"magnifyingglass").font(.system(size:14)).accessibilityHidden(true)
             TextField(L10n.tr("Search"),text:Binding(get:{ state.text },set:{
-                if state.text != $0 { state.revealCaret?() }
                 state.text = $0; state.changed?()
             }))
                 .font(.system(size:13)).textFieldStyle(.plain)
                 .autocorrectionDisabled(true).textContentType(nil)
                 .focused($focused).focusEffectDisabled()
-                .tint(state.revealsCaret ? Color.primary : .clear)
+                .tint(Color.primary)
                 .accessibilityIdentifier("shelf-search").accessibilityLabel(L10n.tr("Search apps"))
                 .accessibilityAddTraits(.isSearchField)
                 .onSubmit { state.submit?() }
@@ -79,7 +76,7 @@ import TaskbarCore
         }
         .padding(.leading,16).padding(.trailing,state.text.isEmpty ? 16 : 6).frame(maxWidth:.infinity,maxHeight:.infinity)
         .background {
-            if state.controlStyle == .normal && focused && state.revealsCaret {
+            if state.controlStyle == .normal && focused {
                 let shape = Capsule()
                 Group {
                     if contrast == .increased {
@@ -91,7 +88,7 @@ import TaskbarCore
                 .allowsHitTesting(false)
             }
         }
-        .onChange(of:state.focusRequest, initial:true) { _, value in if value > 0 { focused = true } }
+        .onChange(of:state.focusRequest) { focused = true }
         .onChange(of:focused) { _, value in state.focusChanged?(value) }
     }
 }
@@ -119,7 +116,6 @@ import TaskbarCore
     private var editRevision = 0
     private var selectsOnFocus = false
     private var resignObservation: NSObjectProtocol?
-    private var windowObservation: NSObjectProtocol?
     private var pendingInput: [NSEvent] = []
     var controlStyle: ShelfControlStyle {
         get { state.controlStyle }
@@ -203,14 +199,13 @@ import TaskbarCore
                 }
             }
         }
-        state.revealCaret = { [weak self] in self?.revealCaret() }
         addSubview(optics); addSubview(foreground)
         layer?.addSublayer(searchHoverLayer)
         layer?.addSublayer(clearHoverLayer)
         state.changed = { [weak self] in guard let self else { return }; self.publishEdit(self.state.text) }
         state.clear = { [weak self] in
             guard let self else { return }
-            self.text = ""; self.changed?(""); self.focus(explicit:true)
+            self.text = ""; self.changed?(""); self.focus()
         }
         state.submit = { [weak self] in guard let self, self.activeEditor?.hasMarkedText() != true else { return }; self.submit?() }
         state.escape = { [weak self] in self?.escape?() }
@@ -219,7 +214,6 @@ import TaskbarCore
         textObservation = NotificationCenter.default.addObserver(forName:NSText.didChangeNotification,object:nil,queue:.main) { [weak self] note in
             MainActor.assumeIsolated {
                 guard let self, let editor = note.object as? NSTextView, self.activeEditor === editor else { return }
-                if editor.string != self.state.text { self.revealCaret() }
                 self.publishEdit(editor.string)
             }
         }
@@ -228,7 +222,6 @@ import TaskbarCore
     deinit {
         if let textObservation { NotificationCenter.default.removeObserver(textObservation) }
         if let resignObservation { NotificationCenter.default.removeObserver(resignObservation) }
-        if let windowObservation { NotificationCenter.default.removeObserver(windowObservation) }
     }
     private func publishEdit(_ value:String) {
         // Input-system notifications and SwiftUI bindings share one revision.
@@ -247,39 +240,27 @@ import TaskbarCore
             if value.isEmpty { self.clearHoverChanged() }
         }
     }
-    func focus(explicit:Bool, initialEvent:NSEvent? = nil) {
+    func focus(initialEvent:NSEvent? = nil) {
         if let initialEvent { pendingInput.append(initialEvent) } else { pendingInput.removeAll() }
         selectsOnFocus = initialEvent == nil
-        state.revealsCaret = explicit; state.focusRequest &+= 1
+        state.focusRequest &+= 1
         foreground.layoutSubtreeIfNeeded(); deliverPendingInput()
     }
     func deliverPendingInput() {
         guard let editor = activeEditor else { return }
-        updateCaret()
         if selectsOnFocus { selectsOnFocus = false; editor.selectAll(nil) }
         let events = pendingInput; pendingInput.removeAll()
-        for event in events { editor.keyDown(with:event) }
+        for event in events where !LocalKeyEquivalentMenu.performStandardEdit(with:event,on:editor) {
+            editor.keyDown(with:event)
+        }
     }
     func cancelPendingInput() { pendingInput.removeAll(); selectsOnFocus = false }
-    func revealCaret() { state.revealsCaret = true; updateCaret() }
-    private func updateCaret() {
-        guard let editor = activeEditor else { return }
-        let color: NSColor = state.revealsCaret ? .labelColor : .clear
-        if editor.insertionPointColor != color { editor.insertionPointColor = color }
-    }
     override func viewWillMove(toWindow newWindow:NSWindow?) {
         if newWindow !== window {
             pendingInput.removeAll(); selectsOnFocus = false
             if newWindow == nil { clearPointerFeedback(animated:false) }
             if let resignObservation { NotificationCenter.default.removeObserver(resignObservation); self.resignObservation = nil }
-            if let windowObservation { NotificationCenter.default.removeObserver(windowObservation); self.windowObservation = nil }
             if let newWindow {
-                windowObservation = NotificationCenter.default.addObserver(forName:NSWindow.didUpdateNotification,object:newWindow,queue:.main) { [weak self] _ in
-                    MainActor.assumeIsolated {
-                        guard let self else { return }
-                        self.updateCaret()
-                    }
-                }
                 resignObservation = NotificationCenter.default.addObserver(forName:NSWindow.didResignKeyNotification,object:newWindow,queue:.main) { [weak self] _ in
                     MainActor.assumeIsolated { self?.pendingInput.removeAll(); self?.selectsOnFocus = false }
                 }

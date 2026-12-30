@@ -1343,7 +1343,7 @@ import TaskbarCore
         guard settings.appPanelEnabled, !openingInputSuspended, !shortcutRecording else { return }
         if shelf.intent.wantsVisible { shelf.dismiss(.escape); return }
         guard let target = shelfPresentationTarget(displayMode, retainingPanel: retainingPanel) else { return }
-        shelf.toggleFromShortcut(at: target.anchor, on: target.display.screen, style: settings.style)
+        shelf.toggle(at: target.anchor, on: target.display.screen, style: settings.style, preserveBrowsePosition: true)
     }
     func toggleShelfOnPointerDisplay() {
         guard settings.appPanelEnabled else { return }
@@ -1352,12 +1352,12 @@ import TaskbarCore
             return
         }
         guard let target = shelfPresentationTarget(.pointer) else { return }
-        shelf.toggleFromShortcut(at: target.anchor, on: target.display.screen, style: settings.style)
+        shelf.toggle(at: target.anchor, on: target.display.screen, style: settings.style, preserveBrowsePosition: true)
     }
     func openShelfForManualLaunch() {
         guard !settings.taskbarEnabled && settings.appPanelEnabled, !shelf.intent.wantsVisible,
               let target = shelfPresentationTarget(.pointer) else { return }
-        shelf.toggleFromShortcut(at: target.anchor, on: target.display.screen, style: settings.style)
+        shelf.toggle(at: target.anchor, on: target.display.screen, style: settings.style, preserveBrowsePosition: true)
     }
     func handleAppIconReopen() {
         if let onboarding { onboarding.show(); return }

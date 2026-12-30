@@ -11,6 +11,61 @@ final class AppPanelMotionRuntimeTests: XCTestCase {
         XCTAssertTrue(predicate(), message)
     }
 
+    func testTypingStartsSearchWithoutRestoringTheEditorOnReopen() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let portal = ShelfPortal(directory: dir, catalogueProvider: ApplicationIndex(directory: dir, roots: []))
+        portal.configure(.init(), alignment: .center, animation: .scale)
+        portal.start()
+        let anchor = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 6, width: 32, height: 32)
+        portal.toggle(at: anchor, on: screen, style: .init())
+        let panel = try XCTUnwrap(portal.panel)
+        XCTAssertNil(portal.canvas?.search.activeEditor)
+        for (code, character) in [(45, "n"), (34, "i")] {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: UInt16(code)))
+            NSApp.sendEvent(event)
+        }
+        try await waitUntil("Opening keystrokes reach search once and in order") {
+            !portal.presentationAnimating && portal.canvas?.search.activeEditor?.string == "ni"
+        }
+        portal.dismiss(.spaceChanged)
+        portal.toggle(at: anchor, on: screen, style: .init(), preserveBrowsePosition: true)
+        try await waitUntil("Reopened for browsing") { !portal.presentationAnimating }
+        XCTAssertNil(portal.canvas?.search.activeEditor)
+        try await portal.stop()
+    }
+
+    func testReversingDismissalLeavesSpaceAvailableForSearch() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let portal = ShelfPortal(directory: dir, catalogueProvider: ApplicationIndex(directory: dir, roots: []))
+        portal.configure(.init(), alignment: .center, animation: .scale)
+        portal.start()
+        let anchor = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 6, width: 32, height: 32)
+        func send(_ code: UInt16, _ text: String) throws {
+            let panel = try XCTUnwrap(portal.panel)
+            NSApp.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)))
+        }
+        portal.toggle(at: anchor, on: screen, style: .init())
+        try await waitUntil("Open") { !portal.presentationAnimating }
+        try send(125, "\u{F701}")
+        XCTAssertTrue(portal.canvas?.keyboardFocusVisible == true)
+        portal.dismiss(.escape)
+        portal.toggle(at: anchor, on: screen, style: .init())
+        try await waitUntil("Reopened") { !portal.presentationAnimating }
+        try send(49, " ")
+        try await waitUntil("Space starts search after reopening") { portal.canvas?.search.activeEditor?.string == " " }
+        try await portal.stop()
+    }
+
     func testReopenAfterInterruptedDismissalAndSpaceChange() async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)

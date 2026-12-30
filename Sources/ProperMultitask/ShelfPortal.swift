@@ -405,7 +405,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var centeredRevealMotion: ShelfCenteredRevealMotion?
     private var revealSubmission: DispatchWorkItem?
     private var gesturePulse: ShelfDisplayPulse?
-    private var pendingRevealFocus = false
     private struct GestureSession {
         let token: UInt
         var playback: ShelfGesturePlayback
@@ -535,9 +534,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if intent.wantsVisible {
                 revealProgress = 1; opacity = 1
                 _ = intent.presented(epoch:intent.presentationEpoch)
-                if panel?.isKeyWindow == true, canvas?.search.activeEditor == nil {
-                    canvas?.focusSearch(explicit:false)
-                }
                 flushDeferredPresentation()
             } else { finishClose(epoch:intent.presentationEpoch) }
         }
@@ -1508,7 +1504,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func finishGesture(wantsVisible:Bool, token:UInt, allowOpeningFocus: Bool = true) {
         guard let session = gestureSession, session.token == token else { return }
         let focusOpening = allowOpeningFocus && session.needsOpeningFocus
-        let hadEarlyOpeningFocus = gestureHasEarlyFocus
         traceCallback("gestureFinishBeforeNativeRest",details:["token":token,"visible":wantsVisible,
             "q":session.progress,"requested":session.playback.requestedProgress,"alpha":session.playback.visibility])
         gesturePulse?.invalidate(); gesturePulse=nil
@@ -1520,10 +1515,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             revealProgress=1; settleReveal(); revealHost?.setHeaderVisible(true)
             _=intent.presented(epoch:intent.presentationEpoch)
             if focusOpening { panel?.makeKey() }
-            if panel?.isKeyWindow == true, let canvas,
-               focusOpening || hadEarlyOpeningFocus || (!canvas.keyboardFocusVisible && canvas.search.activeEditor == nil) {
-                canvas.focusSearch(explicit:false)
-            }
             flushDeferredPresentation()
         } else {
             rememberBrowsePosition()
@@ -1548,17 +1539,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func clearDeferredOpening() {
         deferredOpeningTimeout?.cancel(); deferredOpeningTimeout = nil; deferredOpeningGesture = nil
     }
-    func toggleFromShortcut(at anchor: NSRect, on display: NSScreen, style: TaskbarStyle) {
-        toggle(at:anchor,on:display,style:style,preserveBrowsePosition:true)
-        if intent.wantsVisible {
-            pendingRevealFocus = false
-            canvas?.focusSearch(explicit:false)
-        }
-    }
     func toggle(at anchor: NSRect, on display: NSScreen, style: TaskbarStyle, preserveBrowsePosition: Bool = false) {
         if !preparingGesture { cancelGesturePresentation(notify:true) }
         guard intent.lifecycle == .running else { return }
-        pendingRevealFocus = false
         let id = (display.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
         let wasOccupied = occupied, wasVisible = intent.wantsVisible, sameDisplay = displayID == id
         let styleChanged = currentStyle != style
@@ -1571,9 +1554,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let reverseGlass = !centeredPresentation && style.usesLiquidGlass && !styleChanged && sameDisplay && genieAnimating &&
             resolvedFrame(anchor:anchor,visible:display.visibleFrame) == revealFrame
         intent.toggle(display:id,preservingContent:reverseGlass); onVisibilityChange?(intent.wantsVisible, intent.wantsVisible ? intent.display : nil); opener = anchor; currentStyle = style
+        if intent.wantsVisible { canvas?.keyboardFocusVisible = false }
         if reverseGlass {
             if intent.wantsVisible {
-                panel?.orderFrontRegardless(); panel?.makeKey(); canvas?.focusSearch(explicit:false)
+                if let canvas { panel?.makeFirstResponder(canvas.content) }
+                panel?.orderFrontRegardless(); panel?.makeKey()
                 resumeInterruptedPageIfNeeded()
             }
             publishPresence(); animateVisibility(); return
@@ -1605,6 +1590,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 if !wasOccupied && !reuseWindow { retireHiddenPresentationWindow() }
                 makePanel()
             }
+            if let canvas { panel?.makeFirstResponder(canvas.content) }
             canvas?.search.text = ""; canvas?.cancelContentMotion(); wheelInput = ShelfWheelInput()
             measureGesturePreparation("presence") { publishPresence() }
             let destination = resolvedFrame(anchor: anchor,visible: display.visibleFrame)
@@ -1642,7 +1628,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // The gesture caller places its final elastic envelope once, then
             // projects/draws. Do not start a separate reveal or field editor here.
             if preparingGesture { revealProgress = 0; return }
-            let firstPresentation = establishedRootGrid == nil
             measureGesturePreparation("project") { project() }
             if !singlePassGenie {
                 measureGesturePreparation("layout") { canvas?.layoutSubtreeIfNeeded() }
@@ -1653,10 +1638,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if !singlePassGenie {
                 measureGesturePreparation("orderAndFocus") {
                     panel?.orderFrontRegardless(); panel?.makeKey()
-                    // Glass needs a key window now. The editor can wait until
-                    // the first keystroke or settlement on a fresh flat reveal.
-                    pendingRevealFocus = firstPresentation && !usesGenieAnimation && !wasOccupied
-                    if !pendingRevealFocus { canvas?.focusSearch(explicit:false) }
                 }
                 // Prepare the material and canvas while hidden so the first
                 // draw cannot consume the start of the Scale spring.
@@ -1665,7 +1646,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     let (seed,final) = Self.revealCoordinates(opener,destination,in:revealEnvelope)
                     revealHost?.prepareScale(animation,seed:seed,final:final)
                 }
-                if prepareScale || (!pendingRevealFocus && revealHost?.isRevealing != true) {
+                if prepareScale || revealHost?.isRevealing != true {
                     measureGesturePreparation("drawAndFlush") {
                         panel?.displayIfNeeded(); CATransaction.flush()
                     }
@@ -1780,16 +1761,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // key status or accepting clicks. It is ordered out in this turn.
             panel.orderFrontRegardless(); panel.displayIfNeeded(); CATransaction.flush()
             self.hiddenContentPrepared = true
-            // Yield to any opening already queued during the first layout.
-            // Only prime an editor if the same panel is still unused.
-            if !self.usesGenieAnimation && self.establishedRootGrid == nil {
-                DispatchQueue.main.async { [weak self, weak panel] in
-                    guard let self, let panel, self.panel === panel, self.hiddenContentPrepared,
-                          self.intent.lifecycle == .running, !self.occupied, self.establishedRootGrid == nil else { return }
-                    self.canvas?.focusSearch(explicit:false)
-                    panel.makeFirstResponder(nil)
-                }
-            }
             self.recordEvent("gestureHiddenPreparation",details:["seconds":CACurrentMediaTime()-start,"catalogue":self.catalogue.count])
         }
         hiddenPreparation = work; DispatchQueue.main.async(execute:work)
@@ -1971,7 +1942,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if case .outsideInteraction = reason, wasPresented {
             lastOutsideDismissUptime = ProcessInfo.processInfo.systemUptime
         }
-        pendingRevealFocus = false
         cancelDrag(restore: true); cancelNavigation(); queryWork?.cancel()
         canvas?.browseTransition.cancel()
         canvas?.setEditingApps(false)
@@ -2067,7 +2037,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     }
                 }
                 host.animateCentered(motion)
-                if opening && self.pendingRevealFocus { self.panel?.displayIfNeeded() }
                 self.panel?.alphaValue = 1
                 motion.start = CACurrentMediaTime()
                 self.centeredRevealMotion = motion
@@ -2103,7 +2072,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 }
             }
             host.animate(motion,origin:origin,destination:destination,softFocus:self.animation.usesSoftFocus)
-            if opening && self.pendingRevealFocus { self.panel?.displayIfNeeded() }
             self.panel?.alphaValue = 1
             motion.start = CACurrentMediaTime()
             self.revealMotion = motion
@@ -2142,13 +2110,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         } else { settleReveal() }
         _ = intent.presented(epoch:epoch)
         revealHost?.setHeaderVisible(true)
-        if pendingRevealFocus {
-            pendingRevealFocus = false
-            if panel?.isKeyWindow == true, let canvas,
-               !canvas.keyboardFocusVisible, canvas.search.activeEditor == nil {
-                canvas.focusSearch(explicit:false)
-            }
-        }
         // A local event monitor runs before AppKit resolves the target. Let
         // this event arm the visible tile or submit the visible selection
         // before a pending scan can move a different app into its place.
@@ -2229,9 +2190,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 self.revealProgress = 1; self.opacity = 1
                 _ = self.intent.presented(epoch:epoch)
                 self.revealHost?.setHeaderVisible(true)
-                if self.panel?.isKeyWindow == true, self.canvas?.keyboardFocusVisible != true, self.canvas?.search.activeEditor == nil {
-                    self.canvas?.focusSearch(explicit:false)
-                }
                 self.flushDeferredPresentation()
             } else { self.finishClose(epoch:epoch) }
         }
@@ -2244,7 +2202,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             layerGenieFailed = true
             unwrapGenieSurface()
             if opening {
-                panel.orderFrontRegardless(); panel.makeKey(); canvas?.focusSearch(explicit:false)
+                panel.orderFrontRegardless(); panel.makeKey()
             }
             if currentStyle.usesLiquidGlass { animateVisibility(); return }
         }
@@ -2309,7 +2267,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self.unwrapGenieSurface()
             if opening {
                 self.panel?.orderFrontRegardless(); self.panel?.makeKey()
-                self.canvas?.focusSearch(explicit:false)
             }
             self.animateVisibility()
         }
@@ -2411,38 +2368,32 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if self.intent.wantsVisible, let canvas = self.canvas, canvas.handleEmptySearchPageKey(event) {
                 return nil
             }
-            let find = LocalKeyEquivalentMenu.command(for: event) == "f"
+            let command = LocalKeyEquivalentMenu.command(for: event)
+            if self.intent.wantsVisible, let canvas = self.canvas, self.panel?.firstResponder === canvas.content,
+               !canvas.keyboardFocusVisible, !canvas.folderPresented, !canvas.heading.editing {
+                if event.keyCode == 125 { canvas.search.moveDown?(); return nil }
+                if command == "v" { canvas.search.focus(initialEvent:event); return nil }
+            }
+            let find = command == "f"
             // SwiftUI focus may finish on the next render. Preserve an ordinary
             // initiating text packet while settling; Return still cannot launch.
             if self.presentationAnimating && event.keyCode != 53 && !(find && self.intent.wantsVisible) {
                 if [36,76].contains(event.keyCode) { return nil }
-                // The first key takes ownership, even if SwiftUI hasn't installed
-                // its editor yet. A second focus request would clear queued text.
-                let firstKey = self.pendingRevealFocus
-                self.pendingRevealFocus = false
                 if let canvas = self.canvas, canvas.search.activeEditor == nil {
                     if self.intent.wantsVisible, canvas.keyboardFocusVisible, [123,124,125,126,115,119,116,121].contains(event.keyCode) {
                         return event
-                    }
-                    if self.intent.wantsVisible, !canvas.keyboardFocusVisible, !canvas.folderPresented, !canvas.heading.editing, event.keyCode == 125 {
-                        canvas.search.moveDown?()
-                        return nil
                     }
                     if event.modifierFlags.intersection([.command,.control]).isEmpty,
                        let text = event.characters, !text.isEmpty,
                        text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value) }) {
                         canvas.keyboardFocusVisible = false
-                        canvas.search.focus(explicit:true,initialEvent:event)
-                    } else if firstKey {
-                        canvas.focusSearch(explicit:false)
-                        if canvas.search.activeEditor != nil { return event }
+                        canvas.search.focus(initialEvent:event)
                     }
                     return nil
                 }
             }
             if self.canvas?.closingFolder == true { self.canvas?.finishFolderTailForInput() }
             if find {
-                self.pendingRevealFocus = false
                 self.canvas?.focusSearch()
                 return nil
             }

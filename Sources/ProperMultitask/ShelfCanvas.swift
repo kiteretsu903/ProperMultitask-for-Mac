@@ -67,16 +67,7 @@ final class ShelfPanel: NSPanel {
             if tile.window === self { tile.mouseUp(with: event) }
             return
         }
-        let suppressCaretReveal = event.type == .keyDown && productCanvas?.suppressesSearchCaretReveal(for: event) == true
         super.sendEvent(event)
-        if !suppressCaretReveal && (event.type == .leftMouseDown || event.type == .keyDown) {
-            if let canvas = productCanvas, canvas.search.activeEditor != nil {
-                if event.type == .keyDown || canvas.search.bounds.contains(canvas.search.convert(event.locationInWindow,from:nil)) {
-                    if event.type == .leftMouseDown { canvas.keyboardFocusVisible = false }
-                    canvas.search.revealCaret()
-                }
-            }
-        }
     }
 
     override var canBecomeKey: Bool { true }
@@ -2761,9 +2752,6 @@ final class ShelfTile: NSView {
         default: return nil
         }
     }
-    func suppressesSearchCaretReveal(for event: NSEvent) -> Bool {
-        event.keyCode == 53 || event.keyCode == 125 || emptySearchPageStep(for: event) != nil
-    }
     func handleEmptySearchPageKey(_ event: NSEvent) -> Bool {
         guard let step = emptySearchPageStep(for: event) else { return false }
         cancelCategoryDensityMotion()
@@ -2808,7 +2796,7 @@ final class ShelfTile: NSView {
             keyboardFocusVisible = true
             if event.modifierFlags.contains(.shift) { window?.selectPreviousKeyView(nil) } else { window?.selectNextKeyView(nil) }; return true
         }
-        if event.keyCode == 36 || event.keyCode == 49 {
+        if event.keyCode == 36 || (event.keyCode == 49 && (keyboardFocusVisible || folderPresented)) {
             keyboardFocusVisible = true; activateFocused?(); return true
         }
         if event.keyCode == 110 || (event.keyCode == 109 && event.modifierFlags.contains(.shift)), let selected, let menu = contextMenuForItem?(selected) {
@@ -2818,7 +2806,7 @@ final class ShelfTile: NSView {
             if !event.modifierFlags.intersection([.command,.control]).isEmpty { return false }
             if !folderPresented, let characters = event.characters, !characters.isEmpty,
                characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value) }) {
-                keyboardFocusVisible = false; search.focus(explicit:true,initialEvent:event); return true
+                keyboardFocusVisible = false; search.focus(initialEvent:event); return true
             }
             return false
         }
@@ -2845,11 +2833,11 @@ final class ShelfTile: NSView {
         return true
     }
     private func showSettings() { if editingApps { setEditingApps(false) } else { openSettings?() } }
-    func focusSearch(explicit: Bool = true) {
+    func focusSearch() {
         guard !folderPresented else { return }
         cancelBrowseTransition()
         layoutSubtreeIfNeeded()
-        keyboardFocusVisible = false; search.focus(explicit:explicit)
+        keyboardFocusVisible = false; search.focus()
     }
     var composing: Bool { (window?.firstResponder as? NSTextView)?.hasMarkedText() == true }
     func beginRename(_ name:String) {
