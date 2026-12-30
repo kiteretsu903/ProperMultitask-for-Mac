@@ -17,6 +17,7 @@ if let parent = launchOptions.watchdogParentPID {
     ShortcutRecovery.watchdog(parent: parent, directory: directory)
     exit(0)
 }
+MainActor.assumeIsolated { ApplicationInstaller.installIfNeeded() }
 let instanceLock: TaskbarInstanceLock
 do { instanceLock = try TaskbarInstanceLock(directory: directory, waitForPreviousInstance: launchOptions.relaunchToAdvanced) }
 catch { print("ProperMultitask could not take ownership of this state directory: \(error.localizedDescription)"); exit(1) }

@@ -97,10 +97,20 @@ final class LocalizationTests: XCTestCase {
         return specs
     }
 
+    func testMissingTranslationUsesEnglishFormatInsteadOfTheKey() {
+        let untranslated = Bundle(for: Self.self)
+        XCTAssertEqual(L10n.fmt("Folder, %lld applications", bundle: untranslated, 3), "Folder, apps: 3")
+    }
+
     func testCatalogCompletenessParityFormatSpecifiersAndRuntimeResolution() throws {
+        let release = ProcessInfo.processInfo.environment["PROPERMULTITASK_RELEASE"] == "1"
         let resources = Self.repoRoot.appendingPathComponent("Sources/TaskbarCore/Resources")
         let folders = try FileManager.default.contentsOfDirectory(at: resources, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "lproj" }
+        if release {
+            XCTAssertEqual(folders.map { $0.deletingPathExtension().lastPathComponent }.sorted(),
+                           ["ar", "de", "en", "es", "fr", "hi", "ja", "ko", "pt-BR", "ru", "zh-Hans", "zh-Hant"])
+        }
         let enTable = try loadStrings(at: resources.appendingPathComponent("en.lproj/Localizable.strings"))
         let enInfo = try loadStrings(at: resources.appendingPathComponent("en.lproj/InfoPlist.strings"))
         let (sourceKeys, interpolated) = try extractStaticL10nKeys(from: Self.repoRoot.appendingPathComponent("Sources"))
@@ -117,7 +127,10 @@ final class LocalizationTests: XCTestCase {
                 let table = try loadStrings(at: url)
                 let label = "\(code)/\(name)"
                 XCTAssertEqual(try rawStringsKeys(at: url).count, table.count, "Duplicate keys in \(label)")
-                XCTAssertEqual(Set(table.keys).symmetricDifference(reference.keys).sorted(), [], label)
+                if release {
+                    XCTAssertEqual(Set(reference.keys).subtracting(table.keys).sorted(), [], "Missing keys in \(label)")
+                    XCTAssertEqual(Set(table.keys).subtracting(reference.keys).sorted(), [], "Obsolete keys in \(label)")
+                }
                 for (key, value) in table {
                     let context = "\(label): \(key)"
                     XCTAssertFalse(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, context)

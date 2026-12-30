@@ -50,20 +50,35 @@ def verify_build_metadata(executable):
     return {'minimum': '14.0', 'sdk': sdk, 'architectures': len(builds), 'loadCommands': output}
 
 
-def bundle_app():
+def bundle_app(sparkle, distribution):
     info = application_info('ProperMultitask', 'ProperMultitask', APP_ID, True)
+    if distribution:
+        import tomllib
+        config = tomllib.loads(Path('release.toml').read_text())['sparkle']
+        info.update(SUFeedURL=config['feed_url'], SUPublicEDKey=config['public_key'],
+                    SUEnableAutomaticChecks=True, SUEnableSystemProfiling=False,
+                    SUAllowsAutomaticUpdates=False, SUAutomaticallyUpdate=False,
+                    SUVerifyUpdateBeforeExtraction=True, SURequireSignedFeed=True,
+                    SURequireFeedBundleIdentifier=True)
     path = Path('dist') / 'ProperMultitask.app' / 'Contents' / 'Info.plist'
     resources = path.parent / 'Resources'
     if resources.exists():
         shutil.rmtree(resources)
     resources.mkdir(parents=True)
     info.update(compile_icon(resources, info['LSMinimumSystemVersion']))
+    framework = path.parent / 'Frameworks/Sparkle.framework'
+    if framework.exists():
+        shutil.rmtree(framework)
+    shutil.copytree(sparkle / 'Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework',
+                    framework, symlinks=True)
+    shutil.copy2(sparkle / 'LICENSE', resources / 'Sparkle-LICENSE.txt')
     shutil.copy2("LICENSE", resources / "LICENSE")
     shutil.copy2("Vendor/GenieWarpMesh/LICENSE", resources / "GenieWarpMesh-LICENSE.txt")
     shutil.copy2("LICENSES/Rectangle.txt", resources / "Rectangle-LICENSE.txt")
     for folder in sorted(Path('Sources/TaskbarCore/Resources').glob('*.lproj')):
         shutil.copytree(folder, resources / folder.name)
     path.write_bytes(plistlib.dumps(info))
+    return framework
 
 
 def signing_profile(identity, team):
@@ -95,7 +110,7 @@ def signing_profile(identity, team):
     return path, digest, identities[digest].startswith('Developer ID Application:')
 
 
-def sign_app(identity):
+def sign_app(identity, sparkle):
     app = Path('dist/ProperMultitask.app')
     helper = app / 'Contents/Helpers/TaskbarTrash'
     embedded = app / 'Contents/embedded.provisionprofile'
@@ -103,6 +118,7 @@ def sign_app(identity):
     helper_check = f'-R=identifier "{HELPER_ID}"'
     app_check = f'-R=identifier "{APP_ID}"'
     if identity == '-':
+        distribution = False
         embedded.unlink(missing_ok=True)
         sign.append('-')
         app_options = []
@@ -118,6 +134,11 @@ def sign_app(identity):
         app_check += (team_check + f' and entitlement["com.apple.application-identifier"] = "{team}.{APP_ID}"'
                       f' and entitlement["com.apple.developer.team-identifier"] = "{team}"')
 
+    framework = bundle_app(sparkle, distribution)
+    version = framework / 'Versions/Current'
+    for item in ('XPCServices/Installer.xpc', 'XPCServices/Downloader.xpc', 'Autoupdate', 'Updater.app'):
+        subprocess.run([*sign, version / item], check=True)
+    subprocess.run([*sign, framework], check=True)
     subprocess.run([*sign, '--identifier', HELPER_ID, helper], check=True)
     subprocess.run([*sign, *app_options, app], check=True)
     verify = ['codesign', '--verify', '--strict']
@@ -127,9 +148,9 @@ def sign_app(identity):
 
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--sign']:
-        if len(sys.argv) != 3 or not sys.argv[2]:
-            raise SystemExit('Usage: bundle.py --sign <identity>')
-        sign_app(sys.argv[2])
+        if len(sys.argv) != 4 or not sys.argv[2]:
+            raise SystemExit('Usage: bundle.py --sign <identity> <sparkle-artifact>')
+        sign_app(sys.argv[2], Path(sys.argv[3]))
     elif len(sys.argv) >= 2 and sys.argv[1] == '--verify-metadata':
         targets = sys.argv[2:]
         if not targets:
@@ -137,4 +158,4 @@ if __name__ == '__main__':
         for target in targets:
             verify_build_metadata(target)
     else:
-        bundle_app()
+        raise SystemExit('Expected --sign or --verify-metadata')

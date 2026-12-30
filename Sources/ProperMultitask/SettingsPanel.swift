@@ -432,7 +432,7 @@ struct ShelfCategoryManagerData {
                     privacyNote(L10n.tr("No analytics, tracking, or telemetry. Keystrokes, window contents, and screen captures are never logged or uploaded."))
                     privacyNote(L10n.tr("Screen Recording renders live previews in memory only, never recorded or saved to disk."))
                     privacyNote(L10n.fmt("%@ is used only for window management, Dock badges, shortcuts, and gestures.", WindowControlPermission.name))
-                    privacyNote(L10n.tr("Preferences and app lists stay local. Future optional update checks will not send user data."))
+                    privacyNote(L10n.tr("Preferences and app lists stay local. Update checks fetch release information from GitHub."))
                 }
                 .padding(.top, 10)
                 .padding(.leading, 28)
@@ -504,7 +504,7 @@ struct ShelfCategoryManagerData {
             case .gestures: Form { gestures }
             case .exclusions: Form { ExclusionsTabSections(model: model) }
             case .advanced: Form { advanced }
-            case .about: AboutView()
+            case .about: AboutView(updates: model.controller.updates)
             }
         }
         .formStyle(.grouped)

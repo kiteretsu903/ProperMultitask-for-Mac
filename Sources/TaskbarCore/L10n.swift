@@ -32,12 +32,11 @@ public enum L10n {
         return nil
     }
 
-    public static func tr(_ key: String) -> String {
-        bundle.localizedString(forKey: key, value: key, table: "Localizable")
-    }
+    private static let english = bundle(forLanguage: "en")
 
-    public static func tr(_ key: String, bundle: Bundle) -> String {
-        bundle.localizedString(forKey: key, value: key, table: "Localizable")
+    public static func tr(_ key: String, bundle: Bundle = L10n.bundle) -> String {
+        let fallback = english?.localizedString(forKey: key, value: nil, table: nil)
+        return bundle.localizedString(forKey: key, value: fallback, table: nil)
     }
 
     public static func fmt(_ key: String, _ args: CVarArg...) -> String {

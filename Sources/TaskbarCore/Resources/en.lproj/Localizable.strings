@@ -675,7 +675,6 @@
 "Point at a window and swipe with four fingers." = "Point at a window and swipe with four fingers.";
 "Point at a window and swipe with three fingers." = "Point at a window and swipe with three fingers.";
 "Pointer’s display" = "Pointer’s display";
-"Preferences and app lists stay local. Future optional update checks will not send user data." = "Preferences and app lists stay local. Future optional update checks will not send user data.";
 "Preparing…" = "Preparing…";
 "Press %@ again to show the switcher immediately." = "Press %@ again to show the switcher immediately.";
 "Press Return to copy the first visible item." = "Press Return to copy the first visible item.";
@@ -1198,3 +1197,19 @@
 "Could not read the stickies file. The original file was kept. %@" = "Could not read the stickies file. The original file was kept. %@";
 "The original layout was kept. %@" = "The original layout was kept. %@";
 "The existing layout could not be loaded and was not overwritten." = "The existing layout could not be loaded and was not overwritten.";
+"A newer version of ProperMultitask is already installed" = "A newer version of ProperMultitask is already installed";
+"Replace version %@ with %@?" = "Replace version %@ with %@?";
+"Open Installed Version" = "Open Installed Version";
+"Quit ProperMultitask to finish installing?" = "Quit ProperMultitask to finish installing?";
+"Quit and Install" = "Quit and Install";
+"Could not install ProperMultitask" = "Could not install ProperMultitask";
+"An incompatible item already exists at %@." = "An incompatible item already exists at %@.";
+"Could not verify the copied application." = "Could not verify the copied application.";
+"Could not open ProperMultitask. Open it from Applications." = "Could not open ProperMultitask. Open it from Applications.";
+"All Releases" = "All Releases";
+"Automatically check for updates" = "Automatically check for updates";
+"Check for Updates…" = "Check for Updates…";
+"Preferences and app lists stay local. Update checks fetch release information from GitHub." = "Preferences and app lists stay local. Update checks fetch release information from GitHub.";
+"Unread release notes" = "Unread release notes";
+"What’s New in %@" = "What’s New in %@";
+"What’s New…" = "What’s New…";

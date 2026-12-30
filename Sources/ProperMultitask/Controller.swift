@@ -45,6 +45,7 @@ import TaskbarCore
     let globalShortcut: GlobalShortcutManager
     private(set) var slotBadgeDisplayID: UInt32?
     let loginLaunch: LoginLaunchService
+    let updates: ReleaseUpdates?
     private(set) var launchedAtLogin = false
     private var openingInputSuspensions = Set<Notification.Name>()
     private var openingInputSuspended: Bool { !openingInputSuspensions.isEmpty }
@@ -200,6 +201,12 @@ import TaskbarCore
         shelf = ShelfPortal(directory: stateDirectory)
         stickies = StickiesController(url: stateDirectory.appendingPathComponent("stickies.json"))
         settings = Settings(suite: settingsSuite)
+        if Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil,
+           let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+            updates = ReleaseUpdates(version: version, defaults: settings.defaults)
+        } else {
+            updates = nil
+        }
         runningApps = RunningAppsController(settings: settings)
         preview = PreviewController(settings:settings)
         let snapshotConsumers = settings.taskbarEnabled || settings.windowSwitcherEnabled
@@ -219,6 +226,7 @@ import TaskbarCore
     }
     func start(launchedAtLogin: Bool = false) {
         self.launchedAtLogin = launchedAtLogin
+        updates?.start { [weak self] in self?.onStatusMenuChange?() }
         if latencyActivity == nil {
             latencyActivity = ProcessInfo.processInfo.beginActivity(
                 options: .userInitiatedAllowingIdleSystemSleep,
@@ -4099,6 +4107,12 @@ import TaskbarCore
             if !menu.items.isEmpty { menu.divider() }
         }
         menu.command(L10n.tr("About ProperMultitask"), symbol: "info.circle") { [weak self] in self?.showSettings(page: .about) }
+        if let updates {
+            if updates.hasUnreadNotes {
+                menu.command(L10n.tr("What’s New…"), symbol: "sparkles") { updates.openNotes() }
+            }
+            menu.command(L10n.tr("Check for Updates…"), symbol: "arrow.clockwise", enabled: updates.canCheck) { updates.check() }
+        }
         menu.command(L10n.tr("Settings…"),symbol:"gearshape") { [weak self] in self?.showSettings() }
         menu.divider()
         menu.command(L10n.tr("Quit ProperMultitask")) { NSApp.terminate(nil) }

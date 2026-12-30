@@ -8,6 +8,10 @@ source scripts/swift-sdk-options.sh
 extra_args=()
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --release)
+            export PROPERMULTITASK_RELEASE=1
+            shift
+            ;;
         --filter|--skip)
             extra_args+=("$1")
             if [ "$#" -gt 1 ]; then

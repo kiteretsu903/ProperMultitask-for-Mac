@@ -7,6 +7,25 @@ import XCTest
 
 @MainActor
 final class ShortcutsAndModeRuntimeTests: XCTestCase {
+    func testUnreadNotesFollowTheInstalledReleaseUntilAcknowledged() {
+        let suite = UUID().uuidString
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: suite)!
+        func install(_ version: String) -> ReleaseUpdates {
+            ReleaseUpdates(version: version, defaults: defaults)
+        }
+        XCTAssertFalse(install("1.2.0").hasUnreadNotes)
+        XCTAssertTrue(install("1.10.0").hasUnreadNotes)
+        let reopened = install("1.10.0")
+        XCTAssertTrue(reopened.hasUnreadNotes)
+        reopened.markNotesRead()
+        XCTAssertFalse(reopened.hasUnreadNotes)
+        let downgraded = install("1.2.0")
+        XCTAssertFalse(downgraded.hasUnreadNotes)
+        downgraded.markNotesRead()
+        XCTAssertFalse(install("1.10.0").hasUnreadNotes)
+    }
+
     func testLanguageOverrideAndReturnToSystem() {
         let suite = UUID().uuidString
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
@@ -254,6 +273,31 @@ final class ShortcutsAndModeRuntimeTests: XCTestCase {
         writer.submit(payload)
         await writer.flush()
         XCTAssertEqual(try Data(contentsOf: file), payload)
+    }
+
+    private func installerBundle(in directory: URL, release: String, build: String) throws -> URL {
+        let bundle = directory.appendingPathComponent("\(release)-\(build).app")
+        let contents = bundle.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let info = ["CFBundleIdentifier": "test.installer", "CFBundleShortVersionString": release, "CFBundleVersion": build]
+        try PropertyListEncoder().encode(info).write(to: contents.appendingPathComponent("Info.plist"))
+        return bundle
+    }
+
+    func testInstallerRecognizesNewerReleaseAndSameReleaseNewerBuild() throws {
+        let folder = tempDir(); defer { try? FileManager.default.removeItem(at: folder) }
+        func version(_ release: String, _ build: String) throws -> ApplicationInstaller.Version {
+            try .init(at: installerBundle(in: folder, release: release, build: build), identifier: "test.installer")
+        }
+        let installed = try version("1.10.0", "10")
+        XCTAssertGreaterThan(installed, try version("1.9.0", "12"))
+        XCTAssertGreaterThan(installed, try version("1.10.0", "9"))
+    }
+
+    func testInstallerRejectsUnrelatedDestination() throws {
+        let folder = tempDir(); defer { try? FileManager.default.removeItem(at: folder) }
+        let unrelated = try installerBundle(in: folder, release: "1.0.0", build: "1")
+        XCTAssertThrowsError(try ApplicationInstaller.Version(at: unrelated, identifier: "test.other"))
     }
 
     func testLaunchArgumentValidation() throws {

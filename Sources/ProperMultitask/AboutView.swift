@@ -4,6 +4,7 @@ import TaskbarCore
 
 @MainActor struct AboutView: View {
     static let repository = URL(string: "https://github.com/kiteretsu903/ProperMultitask-for-Mac")!
+    let updates: ReleaseUpdates?
 
     @State private var showingLicenses = false
     private let version: String? = {
@@ -22,7 +23,7 @@ import TaskbarCore
     }
 
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 16) {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable().frame(width: 120, height: 120).accessibilityHidden(true)
             VStack(spacing: 4) {
@@ -40,6 +41,20 @@ import TaskbarCore
                 }
             }
             Text(L10n.tr("Multitasking for Mac, done right."))
+            if let updates {
+                VStack(spacing: 10) {
+                    Button(L10n.tr("Check for Updates…")) { updates.check() }
+                        .disabled(!updates.canCheck)
+                    Toggle(L10n.tr("Automatically check for updates"),
+                           isOn: Binding(get: { updates.automaticChecks }, set: { updates.setAutomaticChecks($0) }))
+                        .toggleStyle(.checkbox)
+                    HStack(spacing: 16) {
+                        Button(L10n.fmt("What’s New in %@", updates.version)) { updates.openNotes() }
+                            .buttonStyle(.link)
+                        Link(L10n.tr("All Releases"), destination: ReleaseUpdates.releases)
+                    }
+                }
+            }
             Link("@kiteretsu903", destination: Self.repository.deletingLastPathComponent())
             Group {
                 if #available(macOS 26, *) {
@@ -78,7 +93,7 @@ import TaskbarCore
 
     private var licenseText: String {
         [("GenieWarpMesh", "GenieWarpMesh-LICENSE.txt"), ("Rectangle", "Rectangle-LICENSE.txt"),
-         ("ProperMultitask", "LICENSE")].map { name, file in
+         ("Sparkle", "Sparkle-LICENSE.txt"), ("ProperMultitask", "LICENSE")].map { name, file in
             do {
                 let text = try String(contentsOf: Bundle.main.resourceURL!.appending(path: file), encoding: .utf8)
                 return "\(name)\n\n\(text)"

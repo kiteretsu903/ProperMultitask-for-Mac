@@ -1,0 +1,25 @@
+[app]
+name = "ProperMultitask"
+bundle_id = "app.propermultitask.mac"
+team_id = "C2W74C8UVK"
+min_macos = "14.0"
+build_command = ["bash", "-c", "bash scripts/test.sh --release && PROPERMULTITASK_BUILD_CONFIGURATION=release bash scripts/build.sh"]
+smoke_command = ["bash", "scripts/smoke-test.sh"]
+app_path = "dist/ProperMultitask.app"
+
+[signing]
+identity_env = "PROPERMULTITASK_SIGN_IDENTITY"
+notary_profile = "notary-C2W74C8UVK"
+
+[packaging]
+output_dir = "dist"
+dmg_script = "scripts/package-dmg.sh"
+notes_template = "docs/releases/v{version}.md"
+
+[sparkle]
+public_key = "RPFFw/L5JjoFnlvGYi10Wfs1EJWNM+LpyGW/CKCvIQo="
+keychain_account = "sparkle-ed25519-propermultitask"
+feed_url = "https://kiteretsu903.github.io/ProperMultitask-for-Mac/appcast.xml"
+release_url_template = "https://github.com/kiteretsu903/ProperMultitask-for-Mac/releases/download/v{version}/{zip_name}"
+require_signed_feed = true
+require_feed_bundle_identifier = true

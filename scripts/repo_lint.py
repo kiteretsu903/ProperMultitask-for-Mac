@@ -42,6 +42,7 @@ BANNED_GHOST_SYMBOLS = ("NSCollectionView",)
 KNOWN_MINOS = "14.0"
 
 ALLOWED_DOC_FILES = {
+    ".agents/skills/public-release/SKILL.md",
     "docs/clipboard.md",
     "docs/window-switcher.md",
     "AGENTS.md",
@@ -49,7 +50,7 @@ ALLOWED_DOC_FILES = {
     "THIRD_PARTY.md",
     "Vendor/GenieWarpMesh/LOCAL_CHANGES.md",
 }
-ALLOWED_DOC_PREFIXES = ("docs/notes/",)
+ALLOWED_DOC_PREFIXES = ("docs/notes/", "docs/releases/")
 RETIRED_DOC_DIRS = ("docs/wiki", "docs/raw", "docs/archive", "docs/plans")
 MAX_AGENTS_MD_BYTES = 5000
 MAX_NOTES_TOTAL_BYTES = 12288

@@ -242,6 +242,7 @@ struct SettingsSidebarIcon: View {
                         ForEach(section.pages, id: \.self) { page in
                             let selected = navigation.page == page
                             let hasWarning = model.sidebarWarning(for: page)
+                            let unread = page == .about && model.controller.updates?.hasUnreadNotes == true
                             let dimmed = model.sidebarDimmed(for: page)
                             let showsOffBadge = model.sidebarShowsOffBadge(for: page)
                             Button { navigation.select(page) } label: {
@@ -266,7 +267,9 @@ struct SettingsSidebarIcon: View {
                                         title.frame(maxWidth: .infinity, alignment: .leading)
                                     }
 
-                                    if hasWarning {
+                                    if unread {
+                                        Circle().fill(.red).frame(width: 8, height: 8)
+                                    } else if hasWarning {
                                         Image(systemName: "exclamationmark.triangle.fill")
                                             .symbolRenderingMode(selected ? .monochrome : .multicolor)
                                             .font(.system(size: 12))
@@ -288,7 +291,8 @@ struct SettingsSidebarIcon: View {
                             .focusEffectDisabled()
                             .accessibilityIdentifier("settings-tab-" + page.rawValue)
                             .accessibilityLabel(page.title)
-                            .accessibilityValue(showsOffBadge ? L10n.tr("Off") : (hasWarning ? L10n.tr("Attention needed") : ""))
+                            .accessibilityValue(unread ? L10n.tr("Unread release notes") :
+                                                    showsOffBadge ? L10n.tr("Off") : (hasWarning ? L10n.tr("Attention needed") : ""))
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }

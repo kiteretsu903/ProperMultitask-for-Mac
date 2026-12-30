@@ -6,6 +6,7 @@ ProperMultitask is distributed under `GPL-3.0-only`. The full GNU GPL v3 text is
 | --- | --- | --- | --- |
 | [GenieWarpMesh](https://github.com/usagimaru/GenieWarpMesh), usagimaru | `5a6f2a4460dde2c487b0ac4138aa479732ee8d90` | Vendored genie mesh package with local changes documented in [Vendor/GenieWarpMesh/LOCAL_CHANGES.md](Vendor/GenieWarpMesh/LOCAL_CHANGES.md). | MIT, [Vendor/GenieWarpMesh/LICENSE](Vendor/GenieWarpMesh/LICENSE) |
 | [Rectangle](https://github.com/rxhanson/Rectangle), Ryan Hanson and contributors | `24496c1` | `WindowGestureAction` and `WindowGestureActionCategory` action catalog names, categories, and display titles aligned with Rectangle for `rectangle://` URL dispatch. | MIT, [LICENSES/Rectangle.txt](LICENSES/Rectangle.txt) |
+| [Sparkle](https://github.com/sparkle-project/Sparkle) | `2.11.0` | In-app updates via the bundled Sparkle framework. | [MIT and included licenses](https://github.com/sparkle-project/Sparkle/blob/2.11.0/LICENSE), bundled as `Sparkle-LICENSE.txt` |
 
 ## Runtime interoperability
 

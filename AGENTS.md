@@ -7,6 +7,8 @@
 - Run XCTests serially with shared SDK options: `bash scripts/test.sh` (optional target/suite filter args, e.g. `bash scripts/test.sh TaskbarCoreTests` or `bash scripts/test.sh RuntimeTests`)
 - For custom SwiftPM builds, source `scripts/swift-sdk-options.sh` and pass `"${taskbar_sdk_options[@]}"` (plus `"${taskbar_swift_sandbox_options[@]+"${taskbar_swift_sandbox_options[@]}"}"` when `PROPERMULTITASK_SANDBOXED=1`).
 
+During development edit only English in `en.lproj`. For public releases follow `.agents/skills/public-release/SKILL.md`, complete all 12 languages and run `bash scripts/test.sh --release`.
+
 ## Compatibility
 
 The app is unreleased. Never add or retain compatibility layers: replace old formats, settings, names, flags, and interfaces outright and update all callers, tests, and active docs in the same change. Retain current-version recovery for invalid or corrupt payloads without accepting older formats of our own.
