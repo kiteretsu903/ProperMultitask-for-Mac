@@ -119,6 +119,17 @@ final class WindowSwitcherTests: XCTestCase {
         XCTAssertEqual(session.items[session.selected].id,a.id)
     }
 
+    func testSelectionAnnouncementUsesVisualOrderAndWindowState() throws {
+        let current = item(1, "Browser")
+        let target = SwitcherItem(id: item(2, "Editor").id, bundle: "Editor", appName: "Editor",
+                                  title: "Draft", size: current.size, statuses: ["Minimized", "Hidden"], canPreview: false)
+        var session = try XCTUnwrap(SwitcherSession(recent: [current, target, item(3, "Browser")], current: current.id,
+            direction: 1, screen: CGSize(width: 1440, height: 900), previewHeight: Settings.defaultSwitcherHeight))
+        XCTAssertEqual(session.selectionAnnouncement, "Editor, Draft, Minimized, Hidden, " + L10n.fmt("%lld of %lld", 3, 3))
+        session.navigate(.step(1))
+        XCTAssertEqual(session.selectionAnnouncement, "Browser, 1, " + L10n.fmt("%lld of %lld", 1, 3))
+    }
+
     func testOversizedGroupWrapsWithoutDroppingWindowsAndSupportsVerticalNavigation() throws {
         let items = (0..<40).map { item(UInt32($0),$0 < 36 ? "Editor" : "Browser") }
         var session = try XCTUnwrap(SwitcherSession(recent:items,current:nil,direction:1,screen:CGSize(width:1024,height:768),previewHeight:Settings.defaultSwitcherHeight))

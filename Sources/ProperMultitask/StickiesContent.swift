@@ -298,10 +298,17 @@ private struct CardDragOffset: ViewModifier {
     let onAdjustFontSize: (Double) -> Void
     let onDelete: (() -> Void)?
 
+    private enum Tool: Hashable {
+        case color(StickyColor), pin, smaller, larger, delete
+    }
+    @FocusState private var focused: Tool?
+    @AccessibilityFocusState private var accessibilityFocused: Tool?
+
     var body: some View {
         let palette = StickyColorPalette.palette(for: note.color, dark: dark)
         let titleShape = RoundedRectangle(cornerRadius: isFloatingWindow ? StickyStripLayout.cardCornerRadius : 0, style: .continuous)
         let isPinned = note.floatingFrame != nil
+        let showingTools = hovered || focused != nil || accessibilityFocused != nil
 
         ZStack {
             titleShape.fill(Color(nsColor: palette.titleCapsule))
@@ -344,125 +351,138 @@ private struct CardDragOffset: ViewModifier {
                 }
             }
             .padding(.horizontal, 14)
-            .opacity(hovered ? 0 : 1)
-            .allowsHitTesting(!hovered)
+            .opacity(showingTools ? 0 : 1)
+            .allowsHitTesting(!showingTools)
 
+            // Mask only the drawing. Zero opacity removes the buttons from keyboard navigation.
             controls(palette: palette, isPinned: isPinned)
+                .mask { Color.white.opacity(showingTools ? 1 : 0) }
+                .allowsHitTesting(showingTools)
         }
         .frame(height: StickyStripLayout.titleBarHeight)
         .contentShape(titleShape)
     }
 
     @ViewBuilder private func controls(palette: StickyColorPalette, isPinned: Bool) -> some View {
-        if hovered {
-            let currentFontSize = note.resolvedFontSize(defaultSize: defaultFontSize)
-            let canShrink = Double(currentFontSize) > StickyNote.fontSizeRange.lowerBound + 0.05
-            let canGrow = Double(currentFontSize) < StickyNote.fontSizeRange.upperBound - 0.05
-            let trashRed = dark ? Color(nsColor: .systemRed) : Color(red: 0.82, green: 0.14, blue: 0.16)
+        let currentFontSize = note.resolvedFontSize(defaultSize: defaultFontSize)
+        let canShrink = Double(currentFontSize) > StickyNote.fontSizeRange.lowerBound + 0.05
+        let canGrow = Double(currentFontSize) < StickyNote.fontSizeRange.upperBound - 0.05
+        let trashRed = dark ? Color(nsColor: .systemRed) : Color(red: 0.82, green: 0.14, blue: 0.16)
+
+        HStack(spacing: 3) {
+            ForEach(StickyColor.allCases, id: \.self) { color in
+                let swatch = StickyColorPalette.palette(for: color, dark: dark).dot
+                Button {
+                    onColorChanged(color)
+                } label: {
+                    Circle()
+                        .fill(Color(nsColor: swatch))
+                        .frame(width: 12, height: 12)
+                        .overlay {
+                            if color == note.color {
+                                Circle()
+                                    .strokeBorder(Color(nsColor: palette.ink).opacity(0.85), lineWidth: 1.5)
+                                    .padding(-1.5)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .focused($focused, equals: .color(color))
+                .accessibilityFocused($accessibilityFocused, equals: .color(color))
+                .accessibilityLabel(color.displayName)
+                .accessibilityAddTraits(color == note.color ? .isSelected : [])
+                .accessibilityIdentifier("sticky-color-\(color.rawValue)")
+            }
+
+            Spacer(minLength: 4)
 
             HStack(spacing: 3) {
-                ForEach(StickyColor.allCases, id: \.self) { color in
-                    let swatch = StickyColorPalette.palette(for: color, dark: dark).dot
+                if !isFloatingWindow {
                     Button {
-                        onColorChanged(color)
+                        onToggleFloating()
                     } label: {
-                        Circle()
-                            .fill(Color(nsColor: swatch))
-                            .frame(width: 12, height: 12)
-                            .overlay {
-                                if color == note.color {
-                                    Circle()
-                                        .strokeBorder(Color(nsColor: palette.ink).opacity(0.85), lineWidth: 1.5)
-                                        .padding(-1.5)
-                                }
-                            }
+                        Image(systemName: isPinned ? "pin.fill" : "pin")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color(nsColor: palette.ink).opacity(isPinned ? 0.95 : 0.82))
+                            .frame(width: 20, height: 20)
+                            .background(Circle().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(color.displayName)
-                    .accessibilityIdentifier("sticky-color-\(color.rawValue)")
+                    .help(isPinned ? L10n.tr("Unpin Floating Window") : L10n.tr("Float Above Windows"))
+                    .focused($focused, equals: .pin)
+                    .accessibilityFocused($accessibilityFocused, equals: .pin)
+                    .accessibilityLabel(isPinned ? L10n.tr("Unpin Sticky") : L10n.tr("Float Sticky Window"))
+                    .accessibilityIdentifier("sticky-float-\(note.id.uuidString)")
                 }
 
-                Spacer(minLength: 4)
+                Button {
+                    onAdjustFontSize(-1)
+                } label: {
+                    Text("A-")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color(nsColor: palette.ink).opacity(canShrink ? 0.82 : 0.32))
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canShrink)
+                .help(L10n.tr("Smaller Text (Command--)"))
+                .focused($focused, equals: .smaller)
+                .accessibilityFocused($accessibilityFocused, equals: .smaller)
+                .accessibilityLabel(L10n.tr("Smaller Text"))
 
-                HStack(spacing: 3) {
-                    if !isFloatingWindow {
-                        Button {
-                            onToggleFloating()
-                        } label: {
-                            Image(systemName: isPinned ? "pin.fill" : "pin")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(Color(nsColor: palette.ink).opacity(isPinned ? 0.95 : 0.82))
-                                .frame(width: 20, height: 20)
-                                .background(Circle().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
-                        }
-                        .buttonStyle(.plain)
-                        .help(isPinned ? L10n.tr("Unpin Floating Window") : L10n.tr("Float Above Windows"))
-                        .accessibilityLabel(isPinned ? L10n.tr("Unpin Sticky") : L10n.tr("Float Sticky Window"))
-                        .accessibilityIdentifier("sticky-float-\(note.id.uuidString)")
-                    }
+                Button {
+                    onAdjustFontSize(1)
+                } label: {
+                    Text("A+")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color(nsColor: palette.ink).opacity(canGrow ? 0.82 : 0.32))
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canGrow)
+                .help(L10n.tr("Larger Text (Command-+)"))
+                .focused($focused, equals: .larger)
+                .accessibilityFocused($accessibilityFocused, equals: .larger)
+                .accessibilityLabel(L10n.tr("Larger Text"))
 
+                if isFloatingWindow {
                     Button {
-                        onAdjustFontSize(-1)
+                        onToggleFloating()
                     } label: {
-                        Text("A-")
+                        Image(systemName: "pin.slash")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color(nsColor: palette.ink).opacity(canShrink ? 0.82 : 0.32))
+                            .foregroundStyle(Color(nsColor: palette.ink).opacity(0.86))
                             .frame(width: 20, height: 20)
                             .background(Circle().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
                     }
                     .buttonStyle(.plain)
-                    .disabled(!canShrink)
-                    .help(L10n.tr("Smaller Text (Command--)"))
-                    .accessibilityLabel(L10n.tr("Smaller Text"))
-
+                    .help(L10n.tr("Unpin (Command-W)"))
+                    .focused($focused, equals: .pin)
+                    .accessibilityFocused($accessibilityFocused, equals: .pin)
+                    .accessibilityLabel(L10n.tr("Unpin Sticky"))
+                    .accessibilityIdentifier("sticky-unpin-\(note.id.uuidString)")
+                } else if let onDelete {
                     Button {
-                        onAdjustFontSize(1)
+                        onDelete()
                     } label: {
-                        Text("A+")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color(nsColor: palette.ink).opacity(canGrow ? 0.82 : 0.32))
+                        Image(systemName: "trash")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(trashRed)
                             .frame(width: 20, height: 20)
-                            .background(Circle().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
+                            .background(Circle().fill(Color.red.opacity(dark ? 0.22 : 0.14)))
                     }
                     .buttonStyle(.plain)
-                    .disabled(!canGrow)
-                    .help(L10n.tr("Larger Text (Command-+)"))
-                    .accessibilityLabel(L10n.tr("Larger Text"))
-
-                    if isFloatingWindow {
-                        Button {
-                            onToggleFloating()
-                        } label: {
-                            Image(systemName: "pin.slash")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(Color(nsColor: palette.ink).opacity(0.86))
-                                .frame(width: 20, height: 20)
-                                .background(Circle().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
-                        }
-                        .buttonStyle(.plain)
-                        .help(L10n.tr("Unpin (Command-W)"))
-                        .accessibilityLabel(L10n.tr("Unpin Sticky"))
-                        .accessibilityIdentifier("sticky-unpin-\(note.id.uuidString)")
-                    } else if let onDelete {
-                        Button {
-                            onDelete()
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(trashRed)
-                                .frame(width: 20, height: 20)
-                                .background(Circle().fill(Color.red.opacity(dark ? 0.22 : 0.14)))
-                        }
-                        .buttonStyle(.plain)
-                        .help(L10n.tr("Delete Sticky"))
-                        .accessibilityLabel(L10n.tr("Delete Sticky"))
-                        .accessibilityIdentifier("sticky-delete-\(note.id.uuidString)")
-                    }
+                    .help(L10n.tr("Delete Sticky"))
+                    .focused($focused, equals: .delete)
+                    .accessibilityFocused($accessibilityFocused, equals: .delete)
+                    .accessibilityLabel(L10n.tr("Delete Sticky"))
+                    .accessibilityIdentifier("sticky-delete-\(note.id.uuidString)")
                 }
             }
-            .padding(.horizontal, 8)
-            .transition(.opacity)
         }
+        .padding(.horizontal, 8)
     }
 }
 

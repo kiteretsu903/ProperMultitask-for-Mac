@@ -108,6 +108,16 @@ private extension ClipKind {
             }
         }
         .padding(PreviewChrome.shadowInset)
+        .onChange(of: model.locked && !model.rows.isEmpty, initial: true) { _, ready in
+            guard ready, NSWorkspace.shared.isVoiceOverEnabled, model.selected == nil,
+                  let panel = model.panel, panel.firstResponder === panel else { return }
+            let hint = model.options.copyOnly || !model.canPaste
+                ? L10n.tr("Press Return to copy the first visible item.")
+                : L10n.tr("Press Return to paste the first visible item.")
+            NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
+                .announcement: hint, .priority: NSAccessibilityPriorityLevel.medium.rawValue
+            ])
+        }
     }
 
     private var toolbar: some View {

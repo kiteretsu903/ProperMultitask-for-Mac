@@ -22,6 +22,7 @@
 "%lld apps kept a fallback category." = "Приложений, оставшихся в резервной категории: %lld.";
 "%lld apps · Click any category to review or adjust" = "Приложений: %lld · Нажмите категорию, чтобы проверить или изменить ее";
 "%lld of %lld apps" = "Приложений: %lld из %lld";
+"%lld of %lld" = "%lld из %lld";
 "%lld selected" = "Выбрано: %lld";
 "0 pt bottom gap during auto-hide." = "При автоскрытии нижний отступ составляет 0 пт.";
 "0 pt bottom gap during auto-hide. Restart Rectangle to apply." = "При автоскрытии нижний отступ составляет 0 пт. Перезапустите Rectangle, чтобы применить изменения.";
@@ -677,6 +678,8 @@
 "Preferences and app lists stay local. Future optional update checks will not send user data." = "Настройки и списки приложений остаются на Mac. В будущем при необязательной проверке обновлений данные пользователей передаваться не будут.";
 "Preparing…" = "Подготовка…";
 "Press %@ again to show the switcher immediately." = "Нажмите %@ еще раз, чтобы сразу показать переключатель.";
+"Press Return to copy the first visible item." = "Нажмите Return, чтобы скопировать первый видимый объект.";
+"Press Return to paste the first visible item." = "Нажмите Return, чтобы вставить первый видимый объект.";
 "Press Shortcut…" = "Нажмите сочетание клавиш…";
 "Prevents distorted previews when Stage Manager is active." = "Предотвращает искажения при предпросмотре, когда включен Постановщик.";
 "Prevents maximized windows from overlapping the taskbar." = "Не позволяет развернутым окнам перекрывать панель задач.";

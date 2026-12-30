@@ -239,6 +239,15 @@ struct SwitcherSession {
         }
     }
 
+    var selectionAnnouncement: String {
+        let item = items[selected]
+        var parts = [item.appName]
+        if item.title != item.appName { parts.append(item.title) }
+        parts += item.statuses
+        parts.append(L10n.fmt("%lld of %lld", selected + 1, items.count))
+        return parts.joined(separator: ", ")
+    }
+
     var openingPreviews: [WindowIdentity] {
         let plate = layout.plate(for:selected)
         let target = plate.height <= layout.viewport.height ? plate : layout.frames[selected]

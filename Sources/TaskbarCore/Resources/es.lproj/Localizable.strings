@@ -22,6 +22,7 @@
 "%lld apps kept a fallback category." = "%lld apps han conservado una categoría alternativa.";
 "%lld apps · Click any category to review or adjust" = "Apps: %lld · Haz clic en una categoría para revisarla o ajustarla";
 "%lld of %lld apps" = "Apps: %lld de %lld";
+"%lld of %lld" = "%lld de %lld";
 "%lld selected" = "Seleccionadas: %lld";
 "0 pt bottom gap during auto-hide." = "Margen inferior de 0 pt con la ocultación automática.";
 "0 pt bottom gap during auto-hide. Restart Rectangle to apply." = "Margen inferior de 0 pt con la ocultación automática. Reinicia Rectangle para aplicar el cambio.";
@@ -677,6 +678,8 @@
 "Preferences and app lists stay local. Future optional update checks will not send user data." = "Las preferencias y las listas de apps se quedan en tu Mac. Las futuras comprobaciones opcionales de actualizaciones no enviarán datos de usuario.";
 "Preparing…" = "Preparando…";
 "Press %@ again to show the switcher immediately." = "Vuelve a pulsar %@ para mostrar el selector de inmediato.";
+"Press Return to copy the first visible item." = "Pulsa Retorno para copiar el primer elemento visible.";
+"Press Return to paste the first visible item." = "Pulsa Retorno para pegar el primer elemento visible.";
 "Press Shortcut…" = "Pulsa la combinación de teclas…";
 "Prevents distorted previews when Stage Manager is active." = "Evita que las previsualizaciones se distorsionen cuando el organizador visual está activo.";
 "Prevents maximized windows from overlapping the taskbar." = "Evita que las ventanas maximizadas se superpongan a la barra de tareas.";

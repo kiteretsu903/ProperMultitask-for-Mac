@@ -22,6 +22,7 @@
 "%lld apps kept a fallback category." = "عدد التطبيقات التي احتفظت بفئة بديلة: %lld.";
 "%lld apps · Click any category to review or adjust" = "التطبيقات: %lld · انقر على أي فئة لمراجعتها أو تعديلها";
 "%lld of %lld apps" = "التطبيقات: %lld من %lld";
+"%lld of %lld" = "%lld من %lld";
 "%lld selected" = "المحدد: %lld";
 "0 pt bottom gap during auto-hide." = "المسافة السفلية 0 نقطة أثناء الإخفاء التلقائي.";
 "0 pt bottom gap during auto-hide. Restart Rectangle to apply." = "المسافة السفلية 0 نقطة أثناء الإخفاء التلقائي. أعد تشغيل Rectangle لتطبيق التغيير.";
@@ -677,6 +678,8 @@
 "Preferences and app lists stay local. Future optional update checks will not send user data." = "تبقى التفضيلات وقوائم التطبيقات على جهازك. لن ترسل عمليات التحقق الاختيارية من التحديثات مستقبلًا أي بيانات للمستخدم.";
 "Preparing…" = "جارٍ التحضير…";
 "Press %@ again to show the switcher immediately." = "اضغط على %@ مرة أخرى لإظهار المبدّل فورًا.";
+"Press Return to copy the first visible item." = "اضغط على مفتاح الرجوع لنسخ أول عنصر ظاهر.";
+"Press Return to paste the first visible item." = "اضغط على مفتاح الرجوع للصق أول عنصر ظاهر.";
 "Press Shortcut…" = "اضغط على الاختصار…";
 "Prevents distorted previews when Stage Manager is active." = "يمنع تشوّه المعاينات عند تنشيط «منظّم الواجهة».";
 "Prevents maximized windows from overlapping the taskbar." = "يمنع النوافذ المكبّرة من تغطية شريط المهام.";

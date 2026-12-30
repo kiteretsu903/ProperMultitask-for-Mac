@@ -85,6 +85,41 @@ final class StickyNotesRuntimeTests: XCTestCase {
     }
 
     @MainActor
+    func testTabCanRecolorStickyWithoutHover() async throws {
+        _ = NSApplication.shared
+        try XCTSkipUnless(NSApp.isFullKeyboardAccessEnabled, "Enable Keyboard navigation to Tab through buttons")
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("stickies.json")
+        let note = StickyNote(content: "One", color: .pink)
+        try StickyNotesDocument(notes: [note]).encode().write(to: url, options: .atomic)
+        let controller = StickiesController(url: url)
+        await controller.loadNow()
+        defer { controller.hide(animated: false) }
+        let screen = try XCTUnwrap(NSScreen.main)
+        let anchor = NSRect(x: screen.frame.midX, y: screen.frame.minY, width: 32, height: 32)
+        controller.toggle(at: anchor, on: screen, style: TaskbarStyle(), cardSize: .standard)
+        let panel = try XCTUnwrap(controller.panel)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        // Search, New Sticky, then the first color.
+        for _ in 0..<3 {
+            panel.selectNextKeyView(nil)
+            await Task.yield()
+            panel.contentView?.layoutSubtreeIfNeeded()
+        }
+        let space = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: panel.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
+        panel.sendEvent(space)
+        let deadline = CACurrentMediaTime() + 2
+        while controller.document.notes.first?.color == .pink && CACurrentMediaTime() < deadline {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        await controller.flush()
+        XCTAssertEqual(controller.document.notes.first?.color, .yellow)
+    }
+
+    @MainActor
     func testOpeningLeavesFocusOnPanelAndResizingPreservesEditorSelection() async throws {
         _ = NSApplication.shared
         let dir = tempDir()

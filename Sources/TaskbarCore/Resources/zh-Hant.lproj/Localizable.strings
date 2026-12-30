@@ -22,6 +22,7 @@
 "%lld apps kept a fallback category." = "有 %lld 個 App 仍歸在備用類別中。";
 "%lld apps · Click any category to review or adjust" = "%lld 個 App · 按一下任一類別來檢視或調整";
 "%lld of %lld apps" = "%lld 個 App，共 %lld 個";
+"%lld of %lld" = "第%lld項，共%lld項";
 "%lld selected" = "已選取 %lld 項";
 "0 pt bottom gap during auto-hide." = "自動隱藏時，底部間距為 0 點。";
 "0 pt bottom gap during auto-hide. Restart Rectangle to apply." = "自動隱藏時，底部間距為 0 點。請重新啟動 Rectangle 以套用變更。";
@@ -677,6 +678,8 @@
 "Preferences and app lists stay local. Future optional update checks will not send user data." = "偏好設定和 App 列表只會留在本機。日後提供的選用更新檢查功能也不會傳送使用者資料。";
 "Preparing…" = "正在準備⋯";
 "Press %@ again to show the switcher immediately." = "再按一次 %@ 即可立即顯示切換器。";
+"Press Return to copy the first visible item." = "按下Return鍵拷貝目前可見的第一個項目。";
+"Press Return to paste the first visible item." = "按下Return鍵貼上目前可見的第一個項目。";
 "Press Shortcut…" = "按下快速鍵⋯";
 "Prevents distorted previews when Stage Manager is active." = "防止使用「幕前調度」時預覽畫面變形。";
 "Prevents maximized windows from overlapping the taskbar." = "防止最大化的視窗與工作列重疊。";

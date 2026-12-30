@@ -611,6 +611,7 @@ import TaskbarCore
     func key(_ event: NSEvent) -> Bool {
         guard locked, let panel else { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags.contains([.control, .option]) { return false }
         let cmd = flags.contains(.command)
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if let editor = panel.firstResponder as? NSTextView {
@@ -620,6 +621,16 @@ import TaskbarCore
                 return true
             }
             if event.keyCode != 36 && event.keyCode != 76 { return false }
+        } else if panel.firstResponder !== panel {
+            if event.keyCode == 49 { return false }
+            if event.keyCode == 36 || event.keyCode == 76 {
+                // SwiftUI buttons and menus use Space for keyboard activation on macOS.
+                guard let space = NSEvent.keyEvent(with: .keyDown, location: event.locationInWindow, modifierFlags: flags,
+                    timestamp: event.timestamp, windowNumber: panel.windowNumber, context: nil, characters: " ",
+                    charactersIgnoringModifiers: " ", isARepeat: event.isARepeat, keyCode: 49) else { return false }
+                panel.firstResponder?.keyDown(with: space)
+                return true
+            }
         }
         if event.keyCode == 53 {
             escape()
@@ -643,14 +654,16 @@ import TaskbarCore
         }
         if let row = current ?? visibleRows.first ?? rows.first, let index = rows.firstIndex(where: { $0.id == row.id }) {
             switch event.keyCode {
+            case 115, 119:
+                panel.makeFirstResponder(nil)
+                reload(event.keyCode == 115 ? .home : .last)
             case 123, 124:
+                panel.makeFirstResponder(nil)
                 let step = selected == nil ? 0 : (event.keyCode == 123 ? -1 : 1)
                 let next = min(max(0, index + step), rows.count - 1)
                 pageAnchor = nil
                 selected = rows[next].id
                 if previewing { loadAdjacentPage(next..<(next + 1)) }
-            case 115: reload(.home)
-            case 119: reload(.last)
             case 49:
                 selected = row.id
                 previewing.toggle()

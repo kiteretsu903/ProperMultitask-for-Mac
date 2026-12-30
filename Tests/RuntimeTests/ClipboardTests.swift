@@ -353,6 +353,57 @@ final class ClipboardTests: XCTestCase {
         XCTAssertFalse(model.visible)
     }
 
+    @MainActor func testClipboardKeyboardActions() async throws {
+        _ = NSApplication.shared
+        let board = NSPasteboard.withUniqueName()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "app.clipboard.test." + UUID().uuidString
+        let host = TaskbarController(stateDirectory: dir, settingsSuite: suite)
+        host.settings.clipboardActivated = true
+        host.settings.clipboardOptions = try PropertyListEncoder().encode(ClipboardOptions(copyOnly: true))
+        host.clipboard = ClipboardController(host: host, loadKey: { _ in testKey })
+        let model = host.clipboard
+        model.monitor = ClipboardMonitor(model, board: board)
+        defer {
+            model.stop()
+            board.releaseGlobally()
+            host.settings.defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        for text in ["Older", "Newest"] {
+            let item = ClipPayload(items: [["public.utf8-plain-text": Data(text.utf8)]])
+            try await model.store.capture(item, app: "Notes", bundle: "", time: Date(), options: .init())
+        }
+        let screen = try XCTUnwrap(NSScreen.main)
+        model.show(at: screen.frame, screen: screen, id: 1, hover: false)
+        let panel = try XCTUnwrap(model.panel)
+        func press(_ key: UInt16, _ chars: String) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: key))
+            panel.sendEvent(event)
+        }
+        let deadline = CACurrentMediaTime() + 3
+        while model.visibleRows.isEmpty && CACurrentMediaTime() < deadline { try await Task.sleep(for: .milliseconds(15)) }
+        XCTAssertNil(model.selected)
+        if NSApp.isFullKeyboardAccessEnabled {
+            for (key, chars) in [(UInt16(36), "\r"), (49, " ")] {
+                try press(48, "\t")
+                await Task.yield()
+                panel.contentView?.layoutSubtreeIfNeeded()
+                try press(key, chars)
+                while !model.searching && model.visible && CACurrentMediaTime() < deadline { try await Task.sleep(for: .milliseconds(15)) }
+                XCTAssertTrue(model.searching)
+                XCTAssertFalse(model.previewing)
+                model.closeSearch()
+                panel.contentView?.layoutSubtreeIfNeeded()
+            }
+        }
+        try press(36, "\r")
+        while model.visible && CACurrentMediaTime() < deadline { try await Task.sleep(for: .milliseconds(15)) }
+        XCTAssertEqual(board.string(forType: .string), "Newest")
+        await model.pendingWrite?.value
+    }
+
     @MainActor func testMonitorCaptureSearchAndCopyOnPrivatePasteboard() async throws {
         let board = NSPasteboard.withUniqueName()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

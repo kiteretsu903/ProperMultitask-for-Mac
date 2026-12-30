@@ -9,7 +9,15 @@ import TaskbarCore
     private(set) var shortcut: KeyCombo = .commandTabSwitcher
     private var needsSurfaceSeed = true
     private(set) var recent: [SwitcherID] = []
-    private var session: SwitcherSession?
+    private var session: SwitcherSession? {
+        didSet {
+            // Selection starts before the delayed panel appears. Let VoiceOver interrupt stale speech.
+            guard let session, session.selected != oldValue?.selected, NSWorkspace.shared.isVoiceOverEnabled else { return }
+            NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
+                .announcement: session.selectionAnnouncement, .priority: NSAccessibilityPriorityLevel.high.rawValue
+            ])
+        }
+    }
     private var overlay: SwitcherPanel?
     private var pending: DispatchWorkItem?
     private(set) var failed = false

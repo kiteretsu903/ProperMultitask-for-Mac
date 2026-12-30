@@ -22,6 +22,7 @@
 "%lld apps kept a fallback category." = "%lld 个应用保留了默认分类。";
 "%lld apps · Click any category to review or adjust" = "%lld 个应用 · 点击任意分类可查看或调整";
 "%lld of %lld apps" = "%lld / %lld 个应用";
+"%lld of %lld" = "第%lld项，共%lld项";
 "%lld selected" = "已选 %lld 项";
 "0 pt bottom gap during auto-hide." = "自动隐藏任务栏期间底部间距为 0 pt。";
 "0 pt bottom gap during auto-hide. Restart Rectangle to apply." = "自动隐藏任务栏期间底部间距为 0 pt。请重启 Rectangle 以生效。";
@@ -677,6 +678,8 @@
 "Preferences and app lists stay local. Future optional update checks will not send user data." = "偏好设置与应用列表仅保存在本地。未来可选的更新检查也不会发送用户数据。";
 "Preparing…" = "正在准备…";
 "Press %@ again to show the switcher immediately." = "再次按下 %@ 键，立即显示窗口切换器。";
+"Press Return to copy the first visible item." = "按回车键复制当前可见的第一项。";
+"Press Return to paste the first visible item." = "按回车键粘贴当前可见的第一项。";
 "Press Shortcut…" = "请按下快捷键…";
 "Prevents distorted previews when Stage Manager is active." = "防止开启台前调度时窗口预览出现变形。";
 "Prevents maximized windows from overlapping the taskbar." = "防止最大化窗口遮挡任务栏。";

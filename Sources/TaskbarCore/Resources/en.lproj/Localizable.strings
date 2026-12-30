@@ -22,6 +22,7 @@
 "%lld apps kept a fallback category." = "%lld apps kept a fallback category.";
 "%lld apps · Click any category to review or adjust" = "%lld apps · Click any category to review or adjust";
 "%lld of %lld apps" = "%lld of %lld apps";
+"%lld of %lld" = "%lld of %lld";
 "%lld selected" = "%lld selected";
 "0 pt bottom gap during auto-hide." = "0 pt bottom gap during auto-hide.";
 "0 pt bottom gap during auto-hide. Restart Rectangle to apply." = "0 pt bottom gap during auto-hide. Restart Rectangle to apply.";
@@ -677,6 +678,8 @@
 "Preferences and app lists stay local. Future optional update checks will not send user data." = "Preferences and app lists stay local. Future optional update checks will not send user data.";
 "Preparing…" = "Preparing…";
 "Press %@ again to show the switcher immediately." = "Press %@ again to show the switcher immediately.";
+"Press Return to copy the first visible item." = "Press Return to copy the first visible item.";
+"Press Return to paste the first visible item." = "Press Return to paste the first visible item.";
 "Press Shortcut…" = "Press Shortcut…";
 "Prevents distorted previews when Stage Manager is active." = "Prevents distorted previews when Stage Manager is active.";
 "Prevents maximized windows from overlapping the taskbar." = "Prevents maximized windows from overlapping the taskbar.";

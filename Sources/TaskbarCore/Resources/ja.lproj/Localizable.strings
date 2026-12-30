@@ -22,6 +22,7 @@
 "%lld apps kept a fallback category." = "%lld個のアプリは仮のカテゴリのままです。";
 "%lld apps · Click any category to review or adjust" = "アプリ%lld個 · カテゴリをクリックして確認または調整";
 "%lld of %lld apps" = "アプリ%lld / %lld個";
+"%lld of %lld" = "全%2$lld件中%1$lld件目";
 "%lld selected" = "%lld件を選択中";
 "0 pt bottom gap during auto-hide." = "自動的に隠すときの下の余白は0 ptです。";
 "0 pt bottom gap during auto-hide. Restart Rectangle to apply." = "自動的に隠すときの下の余白は0 ptです。反映するにはRectangleを再起動してください。";
@@ -677,6 +678,8 @@
 "Preferences and app lists stay local. Future optional update checks will not send user data." = "設定とアプリのリストはこのMac内にのみ保存されます。今後、任意でアップデートを確認できるようになっても、ユーザデータは送信されません。";
 "Preparing…" = "準備中…";
 "Press %@ again to show the switcher immediately." = "もう一度%@を押すと、すぐにウインドウ切り替えが表示されます。";
+"Press Return to copy the first visible item." = "Returnキーで表示中の最初の項目をコピーします。";
+"Press Return to paste the first visible item." = "Returnキーで表示中の最初の項目をペーストします。";
 "Press Shortcut…" = "ショートカットを押す…";
 "Prevents distorted previews when Stage Manager is active." = "ステージマネージャ使用中のプレビューの歪みを防ぎます。";
 "Prevents maximized windows from overlapping the taskbar." = "最大化したウインドウがタスクバーに重ならないようにします。";
