@@ -1149,6 +1149,8 @@
 "Image" = "图片";
 "Images" = "图片";
 "Clipboard requires Taskbar." = "剪贴板需要启用任务栏。";
+"Open Clipboard to reuse copied text, images, and files." = "打开剪贴板，找回复制过的文本、图片和文件。";
+"Turn on Clipboard History to reuse copied text, images, and files." = "开启剪贴板历史记录，随时找回复制过的文本、图片和文件。";
 "Keep History" = "保留时间";
 "Link" = "链接";
 "No matching items" = "没有匹配的内容";

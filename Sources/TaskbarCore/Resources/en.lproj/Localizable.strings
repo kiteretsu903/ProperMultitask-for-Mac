@@ -1149,6 +1149,8 @@
 "Image" = "Image";
 "Images" = "Images";
 "Clipboard requires Taskbar." = "Clipboard requires Taskbar.";
+"Open Clipboard to reuse copied text, images, and files." = "Open Clipboard to reuse copied text, images, and files.";
+"Turn on Clipboard History to reuse copied text, images, and files." = "Turn on Clipboard History to reuse copied text, images, and files.";
 "Keep History" = "Keep History";
 "Link" = "Link";
 "No matching items" = "No matching items";

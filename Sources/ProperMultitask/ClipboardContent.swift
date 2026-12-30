@@ -288,6 +288,7 @@ private struct ClipPageOffset: NSViewRepresentable {
 
 @MainActor struct ClipboardSample: View {
     let model: ClipboardController
+    var highlightLink = false
 
     var body: some View {
         let options = model.options
@@ -296,6 +297,13 @@ private struct ClipPageOffset: NSViewRepresentable {
             HStack(spacing: 0) {
                 sample(1, "com.apple.Notes", L10n.tr("Weekend trip\n\n09:30  Coffee at the station\n10:15  Train to the coast\n\nPack a jacket and the camera."))
                 sample(2, "com.apple.Safari", "https://www.apple.com/mac/")
+                    .background {
+                        if highlightLink {
+                            let shape = RoundedRectangle(cornerRadius: StickyStripLayout.cardCornerRadius + PreviewLayout.selectionInset,
+                                                         style: .continuous)
+                            SwitcherHighlight(shape: shape, style: style)
+                        }
+                    }
                 sample(3, "com.apple.TextEdit", "#526EB9")
             }
             .allowsHitTesting(false)

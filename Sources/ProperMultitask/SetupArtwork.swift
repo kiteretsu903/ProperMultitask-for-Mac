@@ -95,7 +95,7 @@ struct SetupArtwork: View {
 }
 
 private enum Highlight: Int, CaseIterable {
-    case taskbar, panel, switcher, gestures
+    case taskbar, panel, switcher, gestures, clipboard
 
     var page: SettingsPage {
         switch self {
@@ -103,12 +103,13 @@ private enum Highlight: Int, CaseIterable {
         case .panel: .launchpad
         case .switcher: .switcher
         case .gestures: .gestures
+        case .clipboard: .clipboard
         }
     }
 
     var key: ReferenceWritableKeyPath<Settings, Bool> {
         switch self {
-        case .taskbar: \.taskbarEnabled
+        case .taskbar, .clipboard: \.taskbarEnabled
         case .panel: \.appPanelEnabled
         case .switcher: \.windowSwitcherEnabled
         case .gestures: \.windowGesturesEnabled
@@ -122,7 +123,7 @@ struct ModuleChoices: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            ForEach(Highlight.allCases, id: \.self) { module in
+            ForEach(Highlight.allCases.filter { $0.page.isModule }, id: \.self) { module in
                 if module != .taskbar { Divider() }
                 let unavailable = module == .gestures ? gestureUnavailableReason : nil
                 HStack(spacing: 10) {
@@ -152,6 +153,7 @@ struct Highlights: View {
     @State private var selected = Highlight.taskbar
     @State private var automatic = true
     @State private var advanced = false
+    @State private var pointingAtLink = false
 
     private var settings: Settings { model.settings }
     private var shortcut: String {
@@ -160,6 +162,7 @@ struct Highlights: View {
 
     private var detail: String {
         if selected == .gestures, let gestureUnavailableReason { return gestureUnavailableReason }
+        if selected == .clipboard && !settings.taskbarEnabled { return L10n.tr("Clipboard requires Taskbar.") }
         guard settings[keyPath: selected.key] else { return L10n.fmt("%@ is turned off.", selected.page.title) }
         switch selected {
         case .taskbar: return L10n.tr("Hover over a taskbar button to preview its window.")
@@ -177,6 +180,10 @@ struct Highlights: View {
             return settings.windowGestureSettings.fingers == 3
                 ? L10n.tr("Point at a window and swipe with three fingers.")
                 : L10n.tr("Point at a window and swipe with four fingers.")
+        case .clipboard:
+            return model.controller.clipboard.options.enabled
+                ? L10n.tr("Open Clipboard to reuse copied text, images, and files.")
+                : L10n.tr("Turn on Clipboard History to reuse copied text, images, and files.")
         }
     }
 
@@ -197,12 +204,22 @@ struct Highlights: View {
         }.task(id: customizing ? nil : selected) {
             guard !customizing else { return }
             advanced = false
+            pointingAtLink = false
             do {
                 repeat {
                     try await Task.sleep(for: .seconds(1.2))
                     withAnimation(.smooth(duration: 0.55)) { advanced = true }
-                    try await Task.sleep(for: .seconds(2.6))
-                    withAnimation(.smooth(duration: 0.45)) { advanced = false }
+                    if selected == .clipboard {
+                        try await Task.sleep(for: .seconds(1))
+                        withAnimation(.smooth(duration: 0.4)) { pointingAtLink = true }
+                        try await Task.sleep(for: .seconds(1.6))
+                    } else {
+                        try await Task.sleep(for: .seconds(2.6))
+                    }
+                    withAnimation(.smooth(duration: 0.45)) {
+                        advanced = false
+                        pointingAtLink = false
+                    }
                     try await Task.sleep(for: .seconds(1.2))
                     if automatic {
                         let items = Highlight.allCases
@@ -276,6 +293,38 @@ struct Highlights: View {
             .padding(.horizontal, 13).frame(height: 32)
             .background(.black.opacity(0.52), in: Capsule())
             .offset(x: changed ? -32 : 32, y: 109)
+        case .clipboard:
+            let bar = settings.barStyle
+            let clipboard = model.controller.clipboard
+            let width = 3 * clipboard.cardStride + 2 * StickyStripLayout.chromeInset
+            let height = (clipboard.options.height ?? clipboard.options.width)
+                + 2 * (PreviewLayout.selectionInset + StickyStripLayout.chromeInset)
+            GeometryReader { proxy in
+                let scale = min((proxy.size.width - 32) / width, (proxy.size.height - bar.metrics.barHeight - 32) / height)
+                VStack(spacing: 8) {
+                    ZStack {
+                        FinderSample(height: 154, layout: .documents)
+                            .shadow(radius: 6, y: 4)
+                            .opacity(changed ? 0 : 1)
+                        ClipboardSample(model: clipboard, highlightLink: pointingAtLink)
+                            .frame(width: width, height: height)
+                            .scaleEffect(scale * (changed ? 1 : 0.94), anchor: .bottom)
+                            .frame(width: width * scale, height: height * scale, alignment: .bottom)
+                            .opacity(changed ? 1 : 0)
+                            .animation(.smooth(duration: 0.32).delay(changed ? 0.5 : 0), value: changed)
+                    }
+                    BarButtonSample(style: bar, button: .clipboard, title: "", width: bar.metrics.controlHeight, selected: changed)
+                        .frame(width: bar.metrics.controlHeight, height: bar.metrics.controlHeight)
+                        .padding(.horizontal, 36).frame(height: bar.metrics.barHeight)
+                        .background(TaskbarBackdropMaterial(style: bar))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay {
+                            DemoPointer().offset(x: changed ? 0 : 104, y: pointingAtLink ? -74 : (changed ? 0 : -36))
+                        }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .environment(\.colorScheme, bar.dark ? .dark : .light)
+            }
         }
     }
 }
