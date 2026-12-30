@@ -55,6 +55,16 @@ final class AppPanelRuntimeTests: XCTestCase {
         reopened.search.text = "brow"
         reopened.search.changed?("brow")
         try await waitUntil("First search result") { reopened.selected == "test.browser" }
+        portal.dismiss(.escape)
+        portal.toggle(at: anchor, on: screen, style: .init())
+        try await waitUntil("After search") { !portal.presentationAnimating }
+        let current = try XCTUnwrap(portal.canvas)
+        let window = try XCTUnwrap(current.window)
+        let tab = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48))
+        window.sendEvent(tab)
+        XCTAssertFalse(window.firstResponder === current.content, "Tab should leave the replaced search grid")
         try await portal.stop()
     }
 

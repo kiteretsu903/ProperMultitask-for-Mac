@@ -2803,6 +2803,8 @@ final class ShelfTile: NSView {
         }
         if event.keyCode == 48 {
             keyboardFocusVisible = false
+            // Replacing the search grid can leave the new document outside the window's key loop.
+            if content.nextKeyView == nil { window?.recalculateKeyViewLoop() }
             if event.modifierFlags.contains(.shift) { window?.selectPreviousKeyView(nil) } else { window?.selectNextKeyView(nil) }; return true
         }
         if event.keyCode == 36 || event.keyCode == 76 || activateWithSpace {
