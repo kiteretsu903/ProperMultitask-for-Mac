@@ -490,7 +490,7 @@ struct ShelfCategoryManagerData {
             case .previews: Form { previews }
             case .launchpad: Form { launchpad }
             case .runningApps: Form { runningApps }
-            case .clipboard: ClipboardSettings(model:model.controller.clipboard)
+            case .clipboard: ClipboardSettings(panel: model)
             case .stickies: Form { stickies }
             case .switcher: Form { SwitcherSettingsSections(model: model) }
             case .shortcuts: Form { ShortcutsSettingsSections(model: model) }
@@ -1301,7 +1301,7 @@ struct ShelfCategoryManagerData {
 
                 Section {
                     toggle(L10n.tr("Pinch gesture (4 or 5 fingers)"), \Settings.shelfGestureEnabled, id: "shelf-gesture-enabled")
-                    Picker(L10n.tr("Open on"), selection: model.binding(\Settings.shelfGestureDisplay)) {
+                    Picker(L10n.tr("Open on display"), selection: model.binding(\Settings.shelfGestureDisplay)) {
                         ForEach(ShelfGestureDisplay.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     .disabled(!settings.shelfGestureEnabled)
@@ -1510,7 +1510,7 @@ struct ShelfCategoryManagerData {
                     HStack {
                         Text(L10n.tr("Toggle Running Apps"))
                         Spacer()
-                        Text(model.controller.globalShortcut.runningAppsSummaryStatus)
+                        Text(model.controller.globalShortcut.shortcutTitle(for: .toggleRunningApps))
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.trailing)
                     }

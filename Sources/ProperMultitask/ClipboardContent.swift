@@ -59,7 +59,7 @@ private extension ClipKind {
                     Button(L10n.tr("Resume Recording")) { model.options.pausedUntil = nil }
                 }
                 if model.previewing, let row = model.current {
-                    ClipCard(model: model, row: row, full: true).id(row.id)
+                    ClipCard(model: model, row: row, mode: .full).id(row.id)
                 } else if model.keyUnavailable {
                     Color.clear
                 } else if model.rows.isEmpty && model.loading {
@@ -193,7 +193,7 @@ private extension ClipKind {
                 LazyHStack(spacing: 0) {
                     ForEach(model.rows) { row in
                         let selected = model.selected == row.id
-                        ClipCard(model: model, row: row, full: false)
+                        ClipCard(model: model, row: row, mode: .strip)
                             .frame(width: model.options.width)
                             .padding(PreviewLayout.selectionInset)
                             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -286,10 +286,54 @@ private struct ClipPageOffset: NSViewRepresentable {
     }
 }
 
+@MainActor struct ClipboardSample: View {
+    let model: ClipboardController
+
+    var body: some View {
+        let options = model.options
+        let style = model.host.settings.style
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                sample(1, "com.apple.Notes", L10n.tr("Weekend trip\n\n09:30  Coffee at the station\n10:15  Train to the coast\n\nPack a jacket and the camera."))
+                sample(2, "com.apple.Safari", "https://www.apple.com/mac/")
+                sample(3, "com.apple.TextEdit", "#526EB9")
+            }
+            .allowsHitTesting(false)
+        }
+        .scrollIndicators(.hidden)
+        .frame(height: (options.height ?? options.width) + 2 * PreviewLayout.selectionInset)
+        .padding(StickyStripLayout.chromeInset)
+        .background {
+            let radius = StickyStripLayout.cardCornerRadius + StickyStripLayout.chromeInset
+            PreviewPlate(style: style, shape: RoundedRectangle(cornerRadius: radius), brightenedLightSurface: false)
+        }
+        .environment(\.colorScheme, style.dark ? .dark : .light)
+        .accessibilityHidden(true)
+    }
+
+    private func sample(_ number: Int, _ bundle: String, _ text: String) -> some View {
+        let payload = ClipPayload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)]])
+        let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
+            .map { FileManager.default.displayName(atPath: $0.path) } ?? ""
+        let row = payload.record(id: bundle, app: app, bundle: bundle, time: .now.addingTimeInterval(-60 * Double(number)))
+        return ClipCard(model: model, row: row, mode: .sample(number, payload))
+            .frame(width: model.options.width)
+            .padding(PreviewLayout.selectionInset)
+    }
+}
+
 @MainActor private struct ClipCard: View {
+    enum Mode {
+        case strip, full, sample(Int, ClipPayload)
+    }
+
     let model: ClipboardController
     let row: ClipRecord
-    let full: Bool
+    let mode: Mode
+    private var full: Bool {
+        if case .full = mode { return true }
+        return false
+    }
     @State private var hovered = false
     @State private var matches: (source: Text?, content: Text?) = (nil, nil)
     @State private var files: [URL] = []
@@ -351,23 +395,33 @@ private struct ClipPageOffset: NSViewRepresentable {
                     Text(row.time.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                if !full { ClipShortcut(model: model, id: row.id) }
-                if full {
+                switch mode {
+                case .strip: ClipShortcut(model: model, id: row.id)
+                case .sample(let number, _): Text("⌘\(number)")
+                case .full:
                     Button(L10n.tr("Copy")) { model.perform(row, copy: true) }.disabled(unavailable)
                     Button(L10n.tr("Paste")) { model.perform(row, copy: false) }.disabled(unavailable || !model.canPaste)
                 }
             }.font(.system(size: 12)).foregroundStyle(.secondary).padding(.horizontal, 10).frame(height: 30)
         }
-    }
-
-    var body: some View {
-        cardBody
         .background(Color(nsColor: .textBackgroundColor))
         .clipShape(shape)
         .overlay(shape.strokeBorder(.primary.opacity(0.10), lineWidth: 0.5).allowsHitTesting(false))
         .overlay {
             if pressed { shape.fill(Color.black.opacity(0.10)).allowsHitTesting(false) }
         }
+    }
+
+    var body: some View {
+        if case .sample = mode {
+            cardBody
+        } else {
+            interactiveCard
+        }
+    }
+
+    private var interactiveCard: some View {
+        cardBody
         .accessibilityElement(children: .contain)
         .accessibilityLabel((model.options.source ? row.app + ", " : "") + row.kind.title)
         .accessibilityAction { model.perform(row, copy: model.options.copyOnly) }
@@ -504,6 +558,11 @@ private struct ClipPageOffset: NSViewRepresentable {
         if let formatted { return Text(formatted) }
         return Text(full ? row.text : String(row.text.prefix(500)))
     }
+    private var contentPayload: ClipPayload? {
+        if case .sample(_, let sample) = mode { return sample }
+        return payload
+    }
+
     @ViewBuilder private var content: some View {
         if row.kind == .color, let color = NSColor.clipColor(row.text) {
             Color(nsColor: color).overlay {
@@ -547,10 +606,10 @@ private struct ClipPageOffset: NSViewRepresentable {
             }
         } else if full {
             ScrollView { snippet.textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding() }
-        } else if row.kind == .link, let link = payload?.link {
+        } else if row.kind == .link, let link = contentPayload?.link {
             VStack(alignment: .leading, spacing: 8) {
                 Text(link.host ?? "").font(.headline)
-                (matches.content ?? Text(payload?.string(ClipPayload.titleType) ?? link.absoluteString)).lineLimit(4)
+                (matches.content ?? Text(contentPayload?.string(ClipPayload.titleType) ?? link.absoluteString)).lineLimit(4)
             }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
         } else {
             snippet.font(.system(size: row.text.prefix(32).count < 32 ? 17 : 14))

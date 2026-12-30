@@ -625,7 +625,8 @@
 "Open Settings…" = "打开设置…";
 "Open System Settings" = "打开系统设置";
 "Open Trackpad Settings" = "打开“触控板”设置";
-"Open on" = "打开位置";
+"Open on" = "打开方式";
+"Open on display" = "打开位置";
 "Optional" = "可选";
 "Optional. Preview windows in the taskbar and Window Switcher." = "可选。在任务栏和窗口切换器中预览窗口。";
 "Options" = "选项";
@@ -1122,7 +1123,7 @@
 "Clear History…" = "清除历史记录…";
 "Clear all clipboard data, including favorites?" = "清除所有剪贴板数据，包括收藏？";
 "Clear clipboard history and keep favorites?" = "清除剪贴板历史记录并保留收藏？";
-"Click Action" = "点击操作";
+"Default action" = "默认操作";
 "Clipboard" = "剪贴板";
 "Clipboard Settings…" = "剪贴板设置…";
 "Clipboard access is disabled in System Settings." = "系统设置已禁止访问剪贴板。";
@@ -1147,12 +1148,11 @@
 "Clipboard history is encrypted and stored on this Mac." = "剪贴板历史经过加密，仅保存在这台Mac上。";
 "Image" = "图片";
 "Images" = "图片";
-"Just now" = "刚刚";
+"Clipboard requires Taskbar." = "剪贴板需要启用任务栏。";
 "Keep History" = "保留时间";
 "Link" = "链接";
 "No matching items" = "没有匹配的内容";
 "Open Link" = "打开链接";
-"Open on Hover" = "悬停时打开";
 "Paste" = "粘贴";
 "Paste as Plain Text" = "粘贴为纯文本";
 "Pause Recording" = "暂停记录";
@@ -1165,7 +1165,7 @@
 "Select a star to keep an item here." = "点按星标即可收藏。";
 "Show Copy Time" = "显示复制时间";
 "Show Source App" = "显示来源应用";
-"Show in Taskbar" = "在任务栏中显示";
+"Show Clipboard button" = "显示“剪贴板”按钮";
 "Storage" = "存储空间";
 "Storage Limit" = "存储上限";
 "Text" = "文本";

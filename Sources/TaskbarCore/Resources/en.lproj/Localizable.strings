@@ -626,6 +626,7 @@
 "Open System Settings" = "Open System Settings";
 "Open Trackpad Settings" = "Open Trackpad Settings";
 "Open on" = "Open on";
+"Open on display" = "Open on display";
 "Optional" = "Optional";
 "Optional. Preview windows in the taskbar and Window Switcher." = "Optional. Preview windows in the taskbar and Window Switcher.";
 "Options" = "Options";
@@ -1122,7 +1123,7 @@
 "Clear History…" = "Clear History…";
 "Clear all clipboard data, including favorites?" = "Clear all clipboard data, including favorites?";
 "Clear clipboard history and keep favorites?" = "Clear clipboard history and keep favorites?";
-"Click Action" = "Click Action";
+"Default action" = "Default action";
 "Clipboard" = "Clipboard";
 "Clipboard Settings…" = "Clipboard Settings…";
 "Clipboard access is disabled in System Settings." = "Clipboard access is disabled in System Settings.";
@@ -1147,12 +1148,11 @@
 "Clipboard history is encrypted and stored on this Mac." = "Clipboard history is encrypted and stored on this Mac.";
 "Image" = "Image";
 "Images" = "Images";
-"Just now" = "Just now";
+"Clipboard requires Taskbar." = "Clipboard requires Taskbar.";
 "Keep History" = "Keep History";
 "Link" = "Link";
 "No matching items" = "No matching items";
 "Open Link" = "Open Link";
-"Open on Hover" = "Open on Hover";
 "Paste" = "Paste";
 "Paste as Plain Text" = "Paste as Plain Text";
 "Pause Recording" = "Pause Recording";
@@ -1165,7 +1165,7 @@
 "Select a star to keep an item here." = "Select a star to keep an item here.";
 "Show Copy Time" = "Show Copy Time";
 "Show Source App" = "Show Source App";
-"Show in Taskbar" = "Show in Taskbar";
+"Show Clipboard button" = "Show Clipboard button";
 "Storage" = "Storage";
 "Storage Limit" = "Storage Limit";
 "Text" = "Text";

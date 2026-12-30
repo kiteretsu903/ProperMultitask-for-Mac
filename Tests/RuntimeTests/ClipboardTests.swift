@@ -3,6 +3,7 @@ import CryptoKit
 import os
 import Security
 import SQLite3
+import SwiftUI
 import XCTest
 
 @testable import ProperMultitask
@@ -511,11 +512,14 @@ extension ClipboardTests {
         XCTAssertTrue(panel.canBecomeKey)
         let saved = host.settings.clipboardOptions
         let original = panel.frame.height
+        let originalSample = NSHostingView(rootView: ClipboardSample(model: model)).fittingSize.height
         model.resize(cardHeight: model.options.width + 40)
         XCTAssertEqual(panel.frame.height, original + 40, accuracy: 1)
         XCTAssertEqual(host.settings.clipboardOptions, saved)
         model.options.height = model.options.width + 40
         XCTAssertEqual(panel.frame.height, original + 40, accuracy: 1)
+        let resizedSample = NSHostingView(rootView: ClipboardSample(model: model)).fittingSize.height
+        XCTAssertEqual(resizedSample - originalSample, panel.frame.height - original, accuracy: 1)
         XCTAssertNotEqual(host.settings.clipboardOptions, saved)
         XCTAssertNil(panel.searchField)
         let typed = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,

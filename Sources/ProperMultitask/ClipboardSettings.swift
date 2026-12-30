@@ -4,40 +4,82 @@ import TaskbarCore
 import UniformTypeIdentifiers
 
 @MainActor struct ClipboardSettings: View {
-    @Bindable var model: ClipboardController
+    @ObservedObject var panel: SettingsPanelModel
+
     var body: some View {
+        @Bindable var model = panel.controller.clipboard
         Form {
-            Section {
-                HStack(spacing: 10) {
-                    sample("Safari", "apple.com", "safari.fill", .blue)
-                    sample(L10n.tr("Text"), "Aa", "note.text", .orange)
-                    sample(L10n.tr("Color"), "#526EB9", "paintpalette.fill", .purple)
-                }
-                .padding(12)
-                .background(PreviewPlate(style: model.host.settings.style, shape: RoundedRectangle(cornerRadius: 24)))
-                Toggle(L10n.tr("Enable Clipboard History"), isOn: $model.options.enabled)
-                Text(L10n.tr("Clipboard history is encrypted and stored on this Mac.")).foregroundStyle(.secondary)
-                Toggle(L10n.tr("Show in Taskbar"), isOn: $model.options.button)
-                Toggle(L10n.tr("Open on Hover"), isOn: $model.options.hover)
-                Picker(L10n.tr("Click Action"), selection: $model.options.copyOnly) {
-                    Text(L10n.tr("Paste")).tag(false)
-                    Text(L10n.tr("Copy")).tag(true)
-                }
-                Button(L10n.tr("Shortcuts")) { model.host.showSettings(page: .shortcuts) }
-                if model.options.pausedUntil != nil {
-                    Button(L10n.tr("Resume Recording")) { model.options.pausedUntil = nil }
-                }
-                if !WindowControlPermission.granted {
-                    Button(L10n.tr("Enable direct paste in Accessibility…")) { SettingsWindow.openWindowControlSettings() }
+            if !panel.settings.taskbarEnabled {
+                ModuleDisabledBanner(
+                    title: L10n.tr("Clipboard requires Taskbar."),
+                    detail: L10n.tr("Your existing settings are preserved and restored when you turn Taskbar back on."),
+                    actionTitle: L10n.tr("Enable Taskbar"),
+                    id: "enable-taskbar-module"
+                ) {
+                    panel.settings.taskbarEnabled = true
+                    panel.refresh()
                 }
             }
-            Section(L10n.tr("Appearance")) {
+
+            Section {
+                Toggle(isOn: $model.options.enabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.tr("Enable Clipboard History"))
+                        Text(L10n.tr("Clipboard history is encrypted and stored on this Mac."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .disabled(!panel.settings.taskbarEnabled && !model.options.enabled)
+
+                Group {
+                    if model.options.pausedUntil != nil {
+                        Button(L10n.tr("Resume Recording")) { model.options.pausedUntil = nil }
+                    }
+                    Toggle(L10n.tr("Show Clipboard button"), isOn: $model.options.button)
+                    Picker(L10n.tr("Open on"), selection: $model.options.hover) {
+                        ForEach(PopoverOpenTrigger.allCases, id: \.self) { Text($0.title).tag($0 == .hover) }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(!model.options.button)
+                    .accessibilityIdentifier("clipboard-open-trigger")
+
+                    Picker(L10n.tr("Default action"), selection: $model.options.copyOnly) {
+                        Text(L10n.tr("Paste")).tag(false)
+                        Text(L10n.tr("Copy")).tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("clipboard-default-action")
+                    if !WindowControlPermission.granted {
+                        Button(L10n.tr("Enable direct paste in Accessibility…")) { SettingsWindow.openWindowControlSettings() }
+                    }
+                }
+                .disabled(!panel.settings.taskbarEnabled)
+            } header: {
+                Text(L10n.tr("Clipboard")).font(.headline)
+            }
+
+            Section {
+                LabeledContent(L10n.tr("Toggle Clipboard"), value: panel.controller.globalShortcut.shortcutTitle(for: .toggleClipboard))
+                Button(L10n.tr("Configure in Shortcuts…")) { panel.owner?.navigation.select(.shortcuts) }
+            } header: {
+                Text(L10n.tr("Shortcuts")).font(.headline)
+            }
+
+            Section {
                 Picker(L10n.tr("Card size"), selection: $model.options.size) {
                     ForEach(StickyCardSize.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                Toggle(L10n.tr("Use App Colors"), isOn: $model.options.colors)
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("clipboard-card-size")
+                ClipboardSample(model: model)
                 Toggle(L10n.tr("Show Source App"), isOn: $model.options.source)
+                Toggle(L10n.tr("Use App Colors"), isOn: $model.options.colors)
+                    .disabled(!model.options.source)
                 Toggle(L10n.tr("Show Copy Time"), isOn: $model.options.time)
+            } header: {
+                Text(L10n.tr("Appearance")).font(.headline)
             }
             Section(L10n.tr("History")) {
                 Toggle(L10n.tr("Text and Links"), isOn: $model.options.text)
@@ -102,13 +144,5 @@ import UniformTypeIdentifiers
 
     private func bytes(_ value: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
-    }
-    private func sample(_ title: String, _ text: String, _ symbol: String, _ tint: Color) -> some View {
-        VStack(alignment: .leading) {
-            Label(title, systemImage: symbol).foregroundStyle(model.options.colors ? tint : .primary)
-                .opacity(model.options.source ? 1 : 0)
-            Text(text).font(.headline).frame(maxWidth: .infinity, minHeight: model.options.width / 5)
-            if model.options.time { Text(L10n.tr("Just now")).font(.caption).foregroundStyle(.secondary) }
-        }.padding(10).background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
     }
 }

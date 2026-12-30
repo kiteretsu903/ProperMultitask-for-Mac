@@ -275,8 +275,8 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         }.joined(separator: ", ")
     }
 
-    var runningAppsSummaryStatus: String {
-        guard let combo = requestedSettings.bindings[.toggleRunningApps] else {
+    func shortcutTitle(for action: ShortcutAction) -> String {
+        guard let combo = requestedSettings.bindings[action] else {
             return L10n.tr("Not set")
         }
         return keyboardLayout.title(for: combo)
