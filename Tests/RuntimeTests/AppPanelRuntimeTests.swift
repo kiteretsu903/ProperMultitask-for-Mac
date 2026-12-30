@@ -59,6 +59,41 @@ final class AppPanelRuntimeTests: XCTestCase {
     }
 
     @MainActor
+    func testSearchSubmissionStaysOnTheVisiblePageAfterBadgeRefresh() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let root = dir.appendingPathComponent("Applications")
+        var urls = [String: URL]()
+        for i in 0..<24 {
+            urls["test.\(i)"] = try makeAppBundle(in: root, id: "test.\(i)", name: "Result \(i)")
+        }
+        var launched: URL?
+        let portal = ShelfPortal(directory: dir, catalogueProvider: ApplicationIndex(directory: dir, roots: [root]),
+                                 applicationLauncher: { url, done in launched = url; done(nil) })
+        portal.configure(.init(density: .spacious, width: 760, height: 570), alignment: .center, animation: .scale)
+        portal.start()
+        try await waitUntil("Loaded results") { portal.categoryApplications.count == urls.count }
+        let anchor = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY, width: 30, height: 30)
+        portal.toggle(at: anchor, on: screen, style: .init())
+        try await waitUntil("Open") { !portal.presentationAnimating }
+        let canvas = try XCTUnwrap(portal.canvas)
+        canvas.search.text = "result"
+        canvas.search.changed?("result")
+        try await waitUntil("Paged search") { canvas.searching && canvas.pages > 1 }
+        canvas.pageIndicators.state.choose(1)
+        try await waitUntil("Page two") { canvas.settledPage == 1 }
+        let visible = canvas.pageLayout.geometry.indices(on: 1).map { canvas.items[$0].id }
+        let selected = try XCTUnwrap(canvas.selected)
+        XCTAssertTrue(visible.contains(selected))
+        portal.updateNotificationBadges([selected: "1"])
+        canvas.search.submit?()
+        XCTAssertEqual(try XCTUnwrap(launched), try XCTUnwrap(urls[selected]))
+        try await portal.stop()
+    }
+
+    @MainActor
     func testDragTransactionCommitCancelAndReload() async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)

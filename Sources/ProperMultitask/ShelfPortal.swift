@@ -2635,7 +2635,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let follow = followingSelection || canvas.keyboardFocusVisible
         let page = (follow ? canvas.selected.flatMap { id in contentProjection.items.firstIndex { $0.id == id }.map { canvas.pageLayout.geometry.page(for: $0) } } : nil) ?? intent.target
         intent.navigate(to: page,pages: canvas.pages,visual: Double(page)); intent.settle(epoch: intent.navigationEpoch); syncNavigation()
-        if !follow, !canvas.verticalList, canvas.selected != nil {
+        if !follow, intent.query.isEmpty, !canvas.verticalList, canvas.selected != nil {
             let selectedOnPage = canvas.selected
                 .flatMap { id in contentProjection.items.firstIndex { $0.id == id } }
                 .map { canvas.pageLayout.geometry.page(for: $0) == intent.page } ?? false
@@ -2954,7 +2954,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let selected = canvas.selected, let current = contentProjection.items.firstIndex(where: { $0.id == selected }),
            canvas.pageLayout.geometry.page(for: current) != intent.target {
             let next = canvas.pageLayout.geometry.closestItem(on: intent.target,to: current)
-            canvas.select(canvas.keyboardFocusVisible ? next.map { contentProjection.items[$0].id } : nil)
+            canvas.select(canvas.keyboardFocusVisible || !intent.query.isEmpty ? next.map { contentProjection.items[$0].id } : nil)
         }
         canvas.targetPage = intent.target; canvas.updatePages()
         if abs(to-from) < 0.001 {
@@ -2984,7 +2984,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         intent.offset = current.position; pageMotion = current
     }
     private func syncNavigation() {
-        canvas?.targetPage = intent.target; canvas?.settledPage = intent.page; canvas?.setOffset(intent.offset); canvas?.updatePages()
+        guard let canvas else { return }
+        canvas.targetPage = intent.target; canvas.settledPage = intent.page; canvas.setOffset(intent.offset); canvas.updatePages()
+        if !intent.query.isEmpty {
+            let results = canvas.pageLayout.geometry.indices(on: intent.target)
+            if let first = results.first, !results.contains(where: { canvas.items[$0].id == canvas.selected }) {
+                canvas.select(canvas.items[first].id)
+            }
+        }
     }
     private func wheel(_ event:NSEvent) -> Bool {
         guard intent.wantsVisible, let canvas else { return true }

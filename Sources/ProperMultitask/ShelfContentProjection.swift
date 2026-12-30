@@ -104,8 +104,9 @@ struct ShelfContentProjection {
                 a.1 == b.1 ? (applications[a.0]?.name ?? a.0).localizedStandardCompare(applications[b.0]?.name ?? b.0) == .orderedAscending : a.1 < b.1
             }.map { $0.0 }
         }
-        let selectable = list ? ids.filter { !$0.hasPrefix("section:") } : ids
-        self.selection = selection.flatMap { selectable.contains($0) ? $0 : nil } ?? (query.isEmpty ? nil : selectable.first)
+        if let selection, !(list && selection.hasPrefix("section:")), ids.contains(selection) {
+            self.selection = selection
+        }
         for id in ids {
             if list, id == ShelfLibrary.mostUsedSectionID {
                 items.append(ShelfTileContent(id:id,name:ShelfLibrary.mostUsedHeaderTitle,detail:"",folder:false,
