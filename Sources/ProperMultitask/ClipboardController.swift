@@ -448,7 +448,7 @@ import TaskbarCore
                 }
             } else {
                 HoverPopoverMotion.animatePresentation(
-                    on: view.layer, fromOpacity: interrupted?.opacity ?? 0, fromY: interrupted?.y ?? -10, opening: true)
+                    on: view.layer, fromOpacity: interrupted?.opacity ?? 0, fromY: interrupted?.y ?? -HoverPopoverMotion.travel, opening: true)
             }
         }
         p.orderFrontRegardless()

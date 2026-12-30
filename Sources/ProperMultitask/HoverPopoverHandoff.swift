@@ -86,6 +86,7 @@ struct HoverPopoverPose: Equatable {
 
 enum HoverPopoverMotion {
     static let anchorGap: CGFloat = 8
+    static let travel: CGFloat = 4
     static let openDuration: TimeInterval = 0.20
     static let closeDuration: TimeInterval = 0.16
     static let openTiming = CAMediaTimingFunction(controlPoints: 1.0 / 3, 1, 2.0 / 3, 1)
@@ -139,7 +140,7 @@ enum HoverPopoverMotion {
         let duration = opening ? openDuration : closeDuration
         let timing = opening ? openTiming : closeTiming
         let toOpacity: Float = opening ? 1 : 0
-        let toY: CGFloat = opening ? 0 : -8
+        let toY: CGFloat = opening ? 0 : -travel
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.removeAnimation(forKey: "stickies-opacity")

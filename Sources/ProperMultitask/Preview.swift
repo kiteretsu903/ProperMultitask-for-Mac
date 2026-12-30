@@ -622,7 +622,7 @@ enum PreviewAction: CaseIterable, Hashable {
         old.ignoresMouseEvents = true
         guard animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { old.orderOut(nil); return }
         retiring.append(old); isDismissing = true
-        animate(old,to: old.frame.offsetBy(dx: 0,dy: -8),alpha: 0,
+        animate(old,to: old.frame.offsetBy(dx: 0,dy: -HoverPopoverMotion.travel),alpha: 0,
                 curve: HoverPopoverMotion.closeCurve) { [weak self] in
             old.orderOut(nil)
             self?.retiring.removeAll { $0 === old }
@@ -1038,7 +1038,7 @@ enum PreviewAction: CaseIterable, Hashable {
         chrome.clearCrossHandoffContentFade()
         p.contentView = chrome
         chrome.needsLayout = true; chrome.layoutSubtreeIfNeeded()
-        p.alphaValue = 0; p.setFrame(finalFrame.offsetBy(dx: 0,dy: -10),display: false)
+        p.alphaValue = 0; p.setFrame(finalFrame.offsetBy(dx: 0,dy: -HoverPopoverMotion.travel),display: false)
         p.orderFrontRegardless(); isPresenting = true
         animate(p,to: finalFrame,alpha: 1,
                 curve: HoverPopoverMotion.openCurve) { [weak self] in

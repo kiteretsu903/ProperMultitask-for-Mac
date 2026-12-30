@@ -559,7 +559,7 @@ import TaskbarCore
         }
 
         let startOpacity: Float = interruptedPose?.opacity ?? 0
-        let startY: CGFloat = interruptedPose?.translationY ?? -10
+        let startY: CGFloat = interruptedPose?.translationY ?? -HoverPopoverMotion.travel
         contentChrome.setPresentationPose(opacity: startOpacity, translationY: startY)
         if targetMode == .locked {
             NSApp.activate(ignoringOtherApps: true)
@@ -683,7 +683,7 @@ import TaskbarCore
                 let sx = liveFrame.width / max(1, dest.width)
                 let sy = liveFrame.height / max(1, dest.height)
                 let startPos = NSPoint(x: liveFrame.minX - panel.frame.minX, y: liveFrame.minY - panel.frame.minY)
-                let endPos = NSPoint(x: startPos.x, y: startPos.y - 8)
+                let endPos = NSPoint(x: startPos.x, y: startPos.y - HoverPopoverMotion.travel)
                 let frozenScale = CATransform3DMakeScale(sx, sy, 1)
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
