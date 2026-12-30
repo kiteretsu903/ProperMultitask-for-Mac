@@ -22,7 +22,8 @@ struct RunningAppsLayout: Equatable {
     static let cardPadding: CGFloat = 8
     static let cardHeaderHeight: CGFloat = 20
     static let cardHeaderBottomSpacing: CGFloat = 4
-    static let rowHeight: CGFloat = 34
+    static let rowContour = ConcentricCapsule(iconSide: 24, padding: 5)
+    static let rowHeight = rowContour.span
     static let rowVerticalSpacing: CGFloat = 2
     static let gridHorizontalSpacing: CGFloat = 4
     static let sectionSpacing: CGFloat = 10
@@ -339,7 +340,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             .resizable()
             .interpolation(.high)
             .aspectRatio(contentMode: .fit)
-            .frame(width: 24, height: 24)
+            .frame(width: RunningAppsLayout.rowContour.iconSide, height: RunningAppsLayout.rowContour.iconSide)
             .opacity(entry.section == .background ? 0.72 : 1)
             .accessibilityHidden(true)
     }
@@ -382,7 +383,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     }
 
     var body: some View {
-        let rowShape = RoundedRectangle(cornerRadius: RunningAppsLayout.cardCornerRadius - RunningAppsLayout.cardPadding, style: .continuous)
+        let rowShape = SwitcherShape(contour: RunningAppsLayout.rowContour)
         HStack(spacing: 6) {
             Button {
                 model.onOpenApp?(entry)
@@ -416,7 +417,8 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                     .transition(.opacity)
             }
         }
-        .padding(.horizontal, 6)
+        .padding(.leading, RunningAppsLayout.rowContour.padding)
+        .padding(.trailing, 6)
         .frame(height: RunningAppsLayout.rowHeight)
         .background {
             if rowHovered {
