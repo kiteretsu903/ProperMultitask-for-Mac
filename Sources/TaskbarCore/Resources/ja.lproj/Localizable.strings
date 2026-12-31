@@ -675,7 +675,6 @@
 "Point at a window and swipe with four fingers." = "ウインドウにポインタを合わせて4本指でスワイプします。";
 "Point at a window and swipe with three fingers." = "ウインドウにポインタを合わせて3本指でスワイプします。";
 "Pointer’s display" = "ポインタのあるディスプレイ";
-"Preferences and app lists stay local. Future optional update checks will not send user data." = "設定とアプリのリストはこのMac内にのみ保存されます。今後、任意でアップデートを確認できるようになっても、ユーザデータは送信されません。";
 "Preparing…" = "準備中…";
 "Press %@ again to show the switcher immediately." = "もう一度%@を押すと、すぐにウインドウ切り替えが表示されます。";
 "Press Return to copy the first visible item." = "Returnキーで表示中の最初の項目をコピーします。";
@@ -1198,3 +1197,19 @@
 "Could not read the stickies file. The original file was kept. %@" = "付箋ファイルを読み取れませんでした。元のファイルは保持されています。%@";
 "The original layout was kept. %@" = "元の配置は保持されています。%@";
 "The existing layout could not be loaded and was not overwritten." = "既存の配置を読み込めなかったため、上書きしませんでした。";
+"A newer version of ProperMultitask is already installed" = "新しいバージョンのProperMultitaskがすでにインストールされています";
+"Replace version %@ with %@?" = "バージョン%@を%@に置き換えますか？";
+"Open Installed Version" = "インストール済みのバージョンを開く";
+"Quit ProperMultitask to finish installing?" = "インストールを完了するためにProperMultitaskを終了しますか？";
+"Quit and Install" = "終了してインストール";
+"Could not install ProperMultitask" = "ProperMultitaskをインストールできませんでした";
+"An incompatible item already exists at %@." = "%@には互換性のない項目がすでにあります。";
+"Could not verify the copied application." = "コピーしたアプリを検証できませんでした。";
+"Could not open ProperMultitask. Open it from Applications." = "ProperMultitaskを開けませんでした。「アプリケーション」フォルダから開いてください。";
+"All Releases" = "すべてのバージョン";
+"Automatically check for updates" = "アップデートを自動的に確認";
+"Check for Updates…" = "アップデートを確認…";
+"Preferences and app lists stay local. Update checks fetch release information from GitHub." = "設定とアプリのリストはこのMacにのみ保存されます。アップデートの確認時にGitHubからリリース情報を取得します。";
+"Unread release notes" = "未読のリリースノート";
+"What’s New in %@" = "%@の新機能";
+"What’s New…" = "新機能…";

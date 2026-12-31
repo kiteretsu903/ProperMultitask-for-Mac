@@ -675,7 +675,6 @@
 "Point at a window and swipe with four fingers." = "Наведите указатель на окно и смахните четырьмя пальцами.";
 "Point at a window and swipe with three fingers." = "Наведите указатель на окно и смахните тремя пальцами.";
 "Pointer’s display" = "Дисплей с указателем";
-"Preferences and app lists stay local. Future optional update checks will not send user data." = "Настройки и списки приложений остаются на Mac. В будущем при необязательной проверке обновлений данные пользователей передаваться не будут.";
 "Preparing…" = "Подготовка…";
 "Press %@ again to show the switcher immediately." = "Нажмите %@ еще раз, чтобы сразу показать переключатель.";
 "Press Return to copy the first visible item." = "Нажмите Return, чтобы скопировать первый видимый объект.";
@@ -1198,3 +1197,19 @@
 "Could not read the stickies file. The original file was kept. %@" = "Не удалось прочитать файл стикеров. Исходный файл сохранён без изменений. %@";
 "The original layout was kept. %@" = "Исходное расположение сохранено без изменений. %@";
 "The existing layout could not be loaded and was not overwritten." = "Не удалось загрузить текущее расположение. Оно не было перезаписано.";
+"A newer version of ProperMultitask is already installed" = "Уже установлена более новая версия ProperMultitask";
+"Replace version %@ with %@?" = "Заменить версию %@ на %@?";
+"Open Installed Version" = "Открыть установленную версию";
+"Quit ProperMultitask to finish installing?" = "Завершить работу ProperMultitask, чтобы закончить установку?";
+"Quit and Install" = "Завершить и установить";
+"Could not install ProperMultitask" = "Не удалось установить ProperMultitask";
+"An incompatible item already exists at %@." = "Здесь уже есть несовместимый объект.\n%@";
+"Could not verify the copied application." = "Не удалось проверить скопированное приложение.";
+"Could not open ProperMultitask. Open it from Applications." = "Не удалось открыть ProperMultitask. Откройте приложение из папки «Программы».";
+"All Releases" = "Все версии";
+"Automatically check for updates" = "Автоматически проверять наличие обновлений";
+"Check for Updates…" = "Проверить наличие обновлений…";
+"Preferences and app lists stay local. Update checks fetch release information from GitHub." = "Настройки и списки приложений хранятся только на этом Mac. При проверке обновлений приложение получает сведения о версиях с GitHub.";
+"Unread release notes" = "Непрочитанные примечания к выпуску";
+"What’s New in %@" = "Что нового в версии %@";
+"What’s New…" = "Что нового…";

@@ -675,7 +675,6 @@
 "Point at a window and swipe with four fingers." = "將指標移到視窗上，然後用四指滑動。";
 "Point at a window and swipe with three fingers." = "將指標移到視窗上，然後用三指滑動。";
 "Pointer’s display" = "指標所在的顯示器";
-"Preferences and app lists stay local. Future optional update checks will not send user data." = "偏好設定和 App 列表只會留在本機。日後提供的選用更新檢查功能也不會傳送使用者資料。";
 "Preparing…" = "正在準備⋯";
 "Press %@ again to show the switcher immediately." = "再按一次 %@ 即可立即顯示切換器。";
 "Press Return to copy the first visible item." = "按下Return鍵拷貝目前可見的第一個項目。";
@@ -1198,3 +1197,19 @@
 "Could not read the stickies file. The original file was kept. %@" = "無法讀取便條紙檔案，已保留原始檔案。%@";
 "The original layout was kept. %@" = "已保留原有佈局。%@";
 "The existing layout could not be loaded and was not overwritten." = "無法載入現有佈局，未覆寫原始檔案。";
+"A newer version of ProperMultitask is already installed" = "已安裝較新版本的 ProperMultitask";
+"Replace version %@ with %@?" = "要將版本 %@ 換成 %@ 嗎？";
+"Open Installed Version" = "打開已安裝的版本";
+"Quit ProperMultitask to finish installing?" = "要結束 ProperMultitask 以完成安裝嗎？";
+"Quit and Install" = "結束並安裝";
+"Could not install ProperMultitask" = "無法安裝 ProperMultitask";
+"An incompatible item already exists at %@." = "%@ 已有不相容的項目。";
+"Could not verify the copied application." = "無法驗證拷貝的 App。";
+"Could not open ProperMultitask. Open it from Applications." = "無法打開 ProperMultitask。請從「應用程式」檔案夾打開。";
+"All Releases" = "所有版本";
+"Automatically check for updates" = "自動檢查更新";
+"Check for Updates…" = "檢查更新…";
+"Preferences and app lists stay local. Update checks fetch release information from GitHub." = "偏好設定和 App 列表只會儲存在本機。檢查更新時會從 GitHub 取得版本資訊。";
+"Unread release notes" = "未讀的版本說明";
+"What’s New in %@" = "%@ 版的新功能";
+"What’s New…" = "新功能…";

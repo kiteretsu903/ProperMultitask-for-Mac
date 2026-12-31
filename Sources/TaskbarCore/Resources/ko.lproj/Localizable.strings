@@ -675,7 +675,6 @@
 "Point at a window and swipe with four fingers." = "윈도우에 포인터를 놓고 네 손가락으로 쓸어넘기십시오.";
 "Point at a window and swipe with three fingers." = "윈도우에 포인터를 놓고 세 손가락으로 쓸어넘기십시오.";
 "Pointer’s display" = "포인터가 있는 디스플레이";
-"Preferences and app lists stay local. Future optional update checks will not send user data." = "환경설정과 앱 목록은 이 Mac에만 보관됩니다. 향후 선택적으로 업데이트를 확인할 때도 사용자 데이터를 전송하지 않습니다.";
 "Preparing…" = "준비 중…";
 "Press %@ again to show the switcher immediately." = "%@ 키를 다시 누르면 전환기가 즉시 표시됩니다.";
 "Press Return to copy the first visible item." = "Return 키를 눌러 화면에 보이는 첫 번째 항목을 복사합니다.";
@@ -1198,3 +1197,19 @@
 "Could not read the stickies file. The original file was kept. %@" = "스티커 파일을 읽을 수 없습니다. 원본 파일은 그대로 유지됩니다. %@";
 "The original layout was kept. %@" = "기존 배치를 유지했습니다. %@";
 "The existing layout could not be loaded and was not overwritten." = "기존 배치를 불러올 수 없어 덮어쓰지 않았습니다.";
+"A newer version of ProperMultitask is already installed" = "더 최신 버전의 ProperMultitask가 이미 설치되어 있습니다";
+"Replace version %@ with %@?" = "%@ 버전을 %@ 버전으로 대치하시겠습니까?";
+"Open Installed Version" = "설치된 버전 열기";
+"Quit ProperMultitask to finish installing?" = "설치를 완료하기 위해 ProperMultitask를 종료하시겠습니까?";
+"Quit and Install" = "종료 및 설치";
+"Could not install ProperMultitask" = "ProperMultitask를 설치할 수 없습니다";
+"An incompatible item already exists at %@." = "%@에 호환되지 않는 항목이 이미 있습니다.";
+"Could not verify the copied application." = "복사한 앱을 확인할 수 없습니다.";
+"Could not open ProperMultitask. Open it from Applications." = "ProperMultitask를 열 수 없습니다. 응용 프로그램 폴더에서 열어 보십시오.";
+"All Releases" = "모든 버전";
+"Automatically check for updates" = "자동으로 업데이트 확인";
+"Check for Updates…" = "업데이트 확인…";
+"Preferences and app lists stay local. Update checks fetch release information from GitHub." = "설정과 앱 목록은 이 Mac에만 저장됩니다. 업데이트를 확인할 때 GitHub에서 릴리즈 정보를 가져옵니다.";
+"Unread release notes" = "읽지 않은 릴리즈 노트";
+"What’s New in %@" = "%@ 버전의 새로운 기능";
+"What’s New…" = "새로운 기능…";

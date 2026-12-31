@@ -675,7 +675,6 @@
 "Point at a window and swipe with four fingers." = "Aponte para uma janela e deslize quatro dedos.";
 "Point at a window and swipe with three fingers." = "Aponte para uma janela e deslize três dedos.";
 "Pointer’s display" = "Tela do cursor";
-"Preferences and app lists stay local. Future optional update checks will not send user data." = "As preferências e listas de apps ficam no Mac. Futuras verificações opcionais de atualizações não enviarão dados do usuário.";
 "Preparing…" = "Preparando…";
 "Press %@ again to show the switcher immediately." = "Pressione %@ novamente para mostrar o seletor imediatamente.";
 "Press Return to copy the first visible item." = "Pressione Return para copiar o primeiro item visível.";
@@ -1198,3 +1197,19 @@
 "Could not read the stickies file. The original file was kept. %@" = "Não foi possível ler o arquivo de notas adesivas. O arquivo original foi mantido. %@";
 "The original layout was kept. %@" = "A disposição original foi mantida. %@";
 "The existing layout could not be loaded and was not overwritten." = "Não foi possível carregar a disposição existente. Ela não foi sobrescrita.";
+"A newer version of ProperMultitask is already installed" = "Uma versão mais recente do ProperMultitask já está instalada";
+"Replace version %@ with %@?" = "Substituir a versão %@ pela versão %@?";
+"Open Installed Version" = "Abrir Versão Instalada";
+"Quit ProperMultitask to finish installing?" = "Deseja encerrar o ProperMultitask para concluir a instalação?";
+"Quit and Install" = "Encerrar e Instalar";
+"Could not install ProperMultitask" = "Não foi possível instalar o ProperMultitask";
+"An incompatible item already exists at %@." = "Já existe um item incompatível neste local.\n%@";
+"Could not verify the copied application." = "Não foi possível verificar o app copiado.";
+"Could not open ProperMultitask. Open it from Applications." = "Não foi possível abrir o ProperMultitask. Abra o app pela pasta Aplicativos.";
+"All Releases" = "Todas as Versões";
+"Automatically check for updates" = "Buscar atualizações automaticamente";
+"Check for Updates…" = "Buscar Atualizações…";
+"Preferences and app lists stay local. Update checks fetch release information from GitHub." = "As preferências e as listas de apps ficam apenas no Mac. Ao buscar atualizações, o app obtém informações sobre as versões no GitHub.";
+"Unread release notes" = "Notas de versão não lidas";
+"What’s New in %@" = "Novidades da versão %@";
+"What’s New…" = "Novidades…";

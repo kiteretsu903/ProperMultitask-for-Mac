@@ -675,7 +675,6 @@
 "Point at a window and swipe with four fingers." = "أشر إلى نافذة واسحب بأربعة أصابع.";
 "Point at a window and swipe with three fingers." = "أشر إلى نافذة واسحب بثلاثة أصابع.";
 "Pointer’s display" = "الشاشة التي عليها المؤشر";
-"Preferences and app lists stay local. Future optional update checks will not send user data." = "تبقى التفضيلات وقوائم التطبيقات على جهازك. لن ترسل عمليات التحقق الاختيارية من التحديثات مستقبلًا أي بيانات للمستخدم.";
 "Preparing…" = "جارٍ التحضير…";
 "Press %@ again to show the switcher immediately." = "اضغط على %@ مرة أخرى لإظهار المبدّل فورًا.";
 "Press Return to copy the first visible item." = "اضغط على مفتاح الرجوع لنسخ أول عنصر ظاهر.";
@@ -1198,3 +1197,19 @@
 "Could not read the stickies file. The original file was kept. %@" = "تعذرت قراءة ملف الملاحظات اللاصقة. تم الاحتفاظ بالملف الأصلي. %@";
 "The original layout was kept. %@" = "تم الاحتفاظ بالترتيب الأصلي. %@";
 "The existing layout could not be loaded and was not overwritten." = "تعذر تحميل الترتيب الحالي، لذا لم يتم استبداله.";
+"A newer version of ProperMultitask is already installed" = "هناك إصدار أحدث من ProperMultitask مثبّت بالفعل";
+"Replace version %@ with %@?" = "هل تريد استبدال الإصدار ⁦%@⁩ بالإصدار ⁦%@⁩؟";
+"Open Installed Version" = "فتح الإصدار المثبّت";
+"Quit ProperMultitask to finish installing?" = "هل تريد إنهاء ProperMultitask لإكمال التثبيت؟";
+"Quit and Install" = "إنهاء وتثبيت";
+"Could not install ProperMultitask" = "تعذّر تثبيت ProperMultitask";
+"An incompatible item already exists at %@." = "يوجد عنصر غير متوافق في هذا الموقع.\n⁦%@⁩";
+"Could not verify the copied application." = "تعذّر التحقق من التطبيق المنسوخ.";
+"Could not open ProperMultitask. Open it from Applications." = "تعذّر فتح ProperMultitask. افتحه من مجلد «التطبيقات».";
+"All Releases" = "كل الإصدارات";
+"Automatically check for updates" = "التحقق من وجود تحديثات تلقائيًا";
+"Check for Updates…" = "التحقق من وجود تحديثات…";
+"Preferences and app lists stay local. Update checks fetch release information from GitHub." = "تبقى التفضيلات وقوائم التطبيقات على جهاز Mac فقط. عند التحقق من وجود تحديثات، يجلب التطبيق معلومات الإصدارات من GitHub.";
+"Unread release notes" = "ملاحظات إصدار غير مقروءة";
+"What’s New in %@" = "ما الجديد في الإصدار ⁦%@⁩";
+"What’s New…" = "ما الجديد…";

@@ -675,7 +675,6 @@
 "Point at a window and swipe with four fingers." = "Zeige auf ein Fenster und streiche mit vier Fingern.";
 "Point at a window and swipe with three fingers." = "Zeige auf ein Fenster und streiche mit drei Fingern.";
 "Pointer’s display" = "Bildschirm mit dem Zeiger";
-"Preferences and app lists stay local. Future optional update checks will not send user data." = "Einstellungen und App-Listen bleiben auf deinem Mac. Bei künftigen optionalen Updateprüfungen werden keine Benutzerdaten gesendet.";
 "Preparing…" = "Wird vorbereitet …";
 "Press %@ again to show the switcher immediately." = "Drücke erneut %@, um den Fensterwechsler sofort einzublenden.";
 "Press Return to copy the first visible item." = "Drücke die Eingabetaste, um das erste sichtbare Objekt zu kopieren.";
@@ -1198,3 +1197,19 @@
 "Could not read the stickies file. The original file was kept. %@" = "Die Notizzetteldatei konnte nicht gelesen werden. Die Originaldatei wurde beibehalten. %@";
 "The original layout was kept. %@" = "Die ursprüngliche Anordnung wurde beibehalten. %@";
 "The existing layout could not be loaded and was not overwritten." = "Die vorhandene Anordnung konnte nicht geladen werden und wurde nicht überschrieben.";
+"A newer version of ProperMultitask is already installed" = "Eine neuere Version von ProperMultitask ist bereits installiert";
+"Replace version %@ with %@?" = "Version %@ durch %@ ersetzen?";
+"Open Installed Version" = "Installierte Version öffnen";
+"Quit ProperMultitask to finish installing?" = "ProperMultitask beenden, um die Installation abzuschließen?";
+"Quit and Install" = "Beenden und installieren";
+"Could not install ProperMultitask" = "ProperMultitask konnte nicht installiert werden";
+"An incompatible item already exists at %@." = "An diesem Ort befindet sich bereits ein inkompatibles Objekt.\n%@";
+"Could not verify the copied application." = "Die kopierte App konnte nicht überprüft werden.";
+"Could not open ProperMultitask. Open it from Applications." = "ProperMultitask konnte nicht geöffnet werden. Öffne die App im Ordner „Programme“.";
+"All Releases" = "Alle Versionen";
+"Automatically check for updates" = "Automatisch nach Updates suchen";
+"Check for Updates…" = "Nach Updates suchen…";
+"Preferences and app lists stay local. Update checks fetch release information from GitHub." = "Einstellungen und App-Listen bleiben auf deinem Mac. Bei der Suche nach Updates werden Versionsinformationen von GitHub abgerufen.";
+"Unread release notes" = "Ungelesene Versionshinweise";
+"What’s New in %@" = "Neuerungen in %@";
+"What’s New…" = "Neuerungen…";

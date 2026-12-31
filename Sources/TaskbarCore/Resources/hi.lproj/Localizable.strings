@@ -675,7 +675,6 @@
 "Point at a window and swipe with four fingers." = "विंडो पर पॉइंटर रखें और चार उँगलियों से स्वाइप करें।";
 "Point at a window and swipe with three fingers." = "विंडो पर पॉइंटर रखें और तीन उँगलियों से स्वाइप करें।";
 "Pointer’s display" = "पॉइंटर वाला डिस्प्ले";
-"Preferences and app lists stay local. Future optional update checks will not send user data." = "प्राथमिकताएँ और ऐप की सूचियाँ इसी Mac पर रहती हैं। भविष्य में अपडेट की वैकल्पिक जाँच के दौरान यूज़र डेटा नहीं भेजा जाएगा।";
 "Preparing…" = "तैयारी हो रही है…";
 "Press %@ again to show the switcher immediately." = "स्विचर तुरंत दिखाने के लिए %@ फिर दबाएँ।";
 "Press Return to copy the first visible item." = "पहला दिखाई देने वाला आइटम कॉपी करने के लिए Return दबाएँ।";
@@ -1198,3 +1197,19 @@
 "Could not read the stickies file. The original file was kept. %@" = "स्टिकी नोट्स की फ़ाइल नहीं पढ़ी जा सकी। मूल फ़ाइल सुरक्षित रखी गई है। %@";
 "The original layout was kept. %@" = "मूल लेआउट सुरक्षित रखा गया है। %@";
 "The existing layout could not be loaded and was not overwritten." = "मौजूदा लेआउट लोड नहीं हो सका, इसलिए उसे बदला नहीं गया।";
+"A newer version of ProperMultitask is already installed" = "ProperMultitask का नया संस्करण पहले से इंस्टॉल है";
+"Replace version %@ with %@?" = "क्या आप संस्करण %@ की जगह %@ इंस्टॉल करना चाहते हैं?";
+"Open Installed Version" = "इंस्टॉल किया गया संस्करण खोलें";
+"Quit ProperMultitask to finish installing?" = "इंस्टॉलेशन पूरा करने के लिए ProperMultitask से बाहर निकलें?";
+"Quit and Install" = "बाहर निकलें और इंस्टॉल करें";
+"Could not install ProperMultitask" = "ProperMultitask इंस्टॉल नहीं हो सका";
+"An incompatible item already exists at %@." = "%@ पर पहले से एक असंगत आइटम मौजूद है।";
+"Could not verify the copied application." = "कॉपी किए गए ऐप की पुष्टि नहीं हो सकी।";
+"Could not open ProperMultitask. Open it from Applications." = "ProperMultitask नहीं खुल सका। इसे “ऐप्लिकेशन” फ़ोल्डर से खोलें।";
+"All Releases" = "सभी संस्करण";
+"Automatically check for updates" = "अपडेट अपने आप जाँचें";
+"Check for Updates…" = "अपडेट जाँचें…";
+"Preferences and app lists stay local. Update checks fetch release information from GitHub." = "प्राथमिकताएँ और ऐप की सूचियाँ केवल इसी Mac पर रहती हैं। अपडेट की जाँच करते समय GitHub से संस्करणों की जानकारी ली जाती है।";
+"Unread release notes" = "रिलीज़ नोट्स जो अभी नहीं पढ़े गए हैं";
+"What’s New in %@" = "%@ में नया क्या है";
+"What’s New…" = "नया क्या है…";
