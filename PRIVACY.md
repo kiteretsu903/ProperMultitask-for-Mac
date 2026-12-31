@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Effective December 30, 2026
+Effective December 31, 2026
 
 ProperMultitask for Mac works without an account. It has no ads and sends us no usage analytics.
 
@@ -25,6 +25,10 @@ Stickies and settings are stored locally. The app doesn’t upload your notes or
 ProperMultitask uses Sparkle to check for updates on GitHub. These checks are on by default and share your IP address with GitHub. See [GitHub’s privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 You can turn off **Automatically check for updates** in About.
+
+## Website
+
+We use [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/get-started/rum-beacon/) to see how often people visit our website and how quickly pages load.
 
 ## Contact
 
