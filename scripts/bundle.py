@@ -15,8 +15,8 @@ HELPER_ID = 'app.propermultitask.trash'
 
 def application_info(name, executable, bundle_id, accessory):
     info = dict(CFBundleName=name, CFBundleDisplayName=name, CFBundleExecutable=executable,
-                CFBundleIdentifier=bundle_id, CFBundlePackageType='APPL', CFBundleVersion='1',
-                CFBundleShortVersionString='0.1.0', LSMinimumSystemVersion='14.0',
+                CFBundleIdentifier=bundle_id, CFBundlePackageType='APPL', CFBundleVersion='2',
+                CFBundleShortVersionString='1.0.1', LSMinimumSystemVersion='14.0',
                 NSHighResolutionCapable=True, LSUIElement=accessory,
                 NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac=True,
                 NSScreenCaptureUsageDescription='Capture window snapshots for taskbar previews.')

@@ -2,6 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 contents=dist/ProperMultitask.app/Contents
+for executable in "$contents/MacOS/ProperMultitask" "$contents/Helpers/TaskbarTrash"; do
+    test "$(lipo -archs "$executable")" = arm64
+done
 "$contents/MacOS/ProperMultitask" --help
 test -x "$contents/Helpers/TaskbarTrash"
 test -s "$contents/embedded.provisionprofile"
