@@ -1069,10 +1069,7 @@ final class RunningAppsMonitor {
 
         var dispatchedAny = false
         if !verifiedTargets.isEmpty || force {
-            if LaunchServicesBackgroundAPI.shared.killExitedApp(asnRef: liveTarget.asnRef, force: force),
-               !verifiedTargets.isEmpty {
-                dispatchedAny = true
-            }
+            dispatchedAny = LaunchServicesBackgroundAPI.shared.killExitedApp(asnRef: liveTarget.asnRef, force: force)
         }
         if !verifiedTargets.isEmpty {
             if terminateVerifiedSameUIDProcesses(verifiedTargets, force: force) {
