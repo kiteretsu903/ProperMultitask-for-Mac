@@ -61,7 +61,7 @@ Hover over an app on the taskbar to preview its open windows. Click a thumbnail 
 
 ## Installation
 
-Requires a Mac with Apple silicon running macOS 14 or later. On macOS 14, window gestures require Rectangle.
+Requires a Mac with Apple silicon running macOS 14 or later. Liquid Glass requires macOS 26 or later. On macOS 14, window gestures require Rectangle.
 
 Open the downloaded `.dmg` and double-click ProperMultitask. It installs itself in Applications.
 
