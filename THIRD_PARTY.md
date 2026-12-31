@@ -11,3 +11,7 @@ ProperMultitask is distributed under `GPL-3.0-only`. The full GNU GPL v3 text is
 ## Runtime interoperability
 
 Runtime interoperability with an installed Rectangle app (`com.knollsoft.Rectangle` preferences and `rectangle://` URL actions) uses macOS defaults and URL scheme dispatch without importing Rectangle's window manager implementation.
+
+## Screenshot artwork
+
+[Porcelain](https://unsplash.com/photos/abstract-flowing-shapes-in-pastel-colors-lKEvGdP0Oig), [Apricot](https://unsplash.com/photos/abstract-pastel-render-NwQdzE6uvoE), and [Lagoon](https://unsplash.com/photos/curved-teal-paper-abstract-shapes-848z7lbCjoo) by Pawel Czerwinski appear in the README and social preview under the [Unsplash License](https://unsplash.com/license).

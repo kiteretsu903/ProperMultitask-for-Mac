@@ -14,7 +14,7 @@
   <a href="https://proper-multitask.com/features/">All Features</a>
 </p>
 
-![Three photos open in Preview, each with its own thumbnail above the taskbar](docs/images/window-previews.webp)
+![Three abstract images open in Preview, each with its own thumbnail above the taskbar](docs/images/window-previews.webp)
 
 Hover over an app on the taskbar to preview its open windows. Click a thumbnail to switch to that window.
 
@@ -47,7 +47,7 @@ Hover over an app on the taskbar to preview its open windows. Click a thumbnail 
   </tr>
   <tr>
     <td valign="top">
-      <img src="docs/images/clipboard.webp" alt="A link, a photo and a note in clipboard history">
+      <img src="docs/images/clipboard.webp" alt="A link, an image and a note in clipboard history">
       <br><strong>Clipboard</strong><br>
       Search and paste earlier clips. Clipboard history is off by default and encrypted on your Mac.
     </td>
