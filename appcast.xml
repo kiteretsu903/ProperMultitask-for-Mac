@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0">
+  <channel>
+    <title>ProperMultitask Updates</title>
+    <link>https://kiteretsu903.github.io/ProperMultitask-for-Mac/appcast.xml</link>
+    <description>Signed release feed for ProperMultitask.</description>
+    <language>en</language>
+    <sparkle:bundleIdentifier>app.propermultitask.mac</sparkle:bundleIdentifier>
+    <item>
+      <title>Version 1.0.1</title>
+      <pubDate>Thu, 31 Dec 2026 07:51:57 GMT</pubDate>
+      <sparkle:version>2</sparkle:version>
+      <sparkle:shortVersionString>1.0.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p><strong>First public release</strong></p><p>ProperMultitask brings a taskbar and app launcher to your Mac.</p><ul><li>Preview open windows and switch directly to the one you want.</li><li>Find and organize apps with App Panel.</li><li>Arrange windows with customizable trackpad gestures.</li><li>Manage running apps, including those without open windows.</li><li>Search clipboard history and pin sticky notes.</li></ul><p>Available in 12 languages.</p><p>Requires macOS 14 or later and Apple silicon. Liquid Glass requires macOS 26 or later.</p>]]></description>
+      <enclosure url="https://github.com/kiteretsu903/ProperMultitask-for-Mac/releases/download/v1.0.1/ProperMultitask-v1.0.1.zip" length="10477225" type="application/octet-stream" sparkle:edSignature="I6/nUE204HnbKSuKb8U2TYhglJTgkW8L3f/BZxNlgeM2bdbo6hKh5fYCy2VTqJ2OAftzkxyJHU7NiZqrR6qwCg=="></enclosure>
+    </item>
+  </channel>
+</rss><!-- sparkle-signatures:
+edSignature: Wx+sG9Z540DipZKktJB6q8TAD1+9voH4qNijhhl4NzZND2YhAA4t2qFiLPfhojKCaN8ANfOsA1M67M7P5npKAw==
+length: 1958
+-->
