@@ -46,7 +46,9 @@ ALLOWED_DOC_FILES = {
     "docs/clipboard.md",
     "docs/window-switcher.md",
     "AGENTS.md",
+    "PRIVACY.md",
     "README.md",
+    "SECURITY.md",
     "THIRD_PARTY.md",
     "Vendor/GenieWarpMesh/LOCAL_CHANGES.md",
 }
