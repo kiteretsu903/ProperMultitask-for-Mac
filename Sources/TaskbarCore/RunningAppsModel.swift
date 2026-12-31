@@ -467,7 +467,7 @@ public enum RunningAppsGrouping {
         backgroundApps: [ExitedBackgroundApp],
         hasWindowAccess: Bool,
         excludedQuitAllBundleIDs: Set<String>,
-        quittingProcesses: [Int32: TimeInterval] = [:],
+        quittingProcesses: [Int32: RunningAppEntry] = [:],
         stoppingBackgroundIDs: Set<String> = [],
         postExitStops: [Int32: PendingBackgroundStop] = [:]
     ) -> RunningAppsSnapshot {
@@ -501,7 +501,7 @@ public enum RunningAppsGrouping {
             }
 
             // After force quit, the kernel can drop the launch time before Workspace drops the row.
-            if let start = quittingProcesses[app.pid], app.processStartTime == nil || start == app.processStartTime { continue }
+            if let start = quittingProcesses[app.pid]?.processStartTime, app.processStartTime == nil || start == app.processStartTime { continue }
             let isFinder = isFinderBundleID(app.bundleID)
             let summary = hasWindowAccess ? (windowsByPID[app.pid] ?? AppWindowSummary(totalCount: 0)) : AppWindowSummary(totalCount: 0)
             let isConfirmedWindowless = hasWindowAccess && verifiedWindowPIDs.contains(app.pid) && summary.totalCount == 0 && !isFinder
@@ -540,9 +540,11 @@ public enum RunningAppsGrouping {
             guard !isExcludedSystemBundleID(bg.bundleID), !isFinderBundleID(bg.bundleID) else { continue }
             let entryID = backgroundEntryID(asn: bg.asn, bundleID: bg.bundleID, bundlePath: bg.bundlePath)
             guard seenBackgroundIDs.insert(entryID).inserted, !stoppingBackgroundIDs.contains(entryID) else { continue }
-            if let pid = bg.exitedPID, let stop = postExitStops[pid],
-               stop.matchesIdentity(of: bg) {
-                continue
+            if let pid = bg.exitedPID {
+                if let quit = quittingProcesses[pid],
+                   bg.matches(pid: pid, bundleID: quit.bundleID, bundlePath: quit.bundlePath) { continue }
+                if let stop = postExitStops[pid],
+                   bg.matches(pid: stop.pid, bundleID: stop.bundleID, bundlePath: stop.bundlePath) { continue }
             }
 
             if let exitedPID = bg.exitedPID, seenLivePIDs.contains(exitedPID) {
@@ -666,7 +668,7 @@ public struct PendingBackgroundStop: Equatable, Sendable {
         _ candidate: ExitedBackgroundApp,
         liveRegularApps: [LiveRunningApp]
     ) -> Bool {
-        guard matchesIdentity(of: candidate),
+        guard candidate.matches(pid: pid, bundleID: bundleID, bundlePath: bundlePath),
               !liveRegularApps.contains(where: { $0.pid == pid }) else { return false }
         let eligibility = RunningAppsGrouping.build(
             liveApps: liveRegularApps,
@@ -678,20 +680,22 @@ public struct PendingBackgroundStop: Equatable, Sendable {
         )
         return !eligibility.background.isEmpty
     }
+}
 
-    fileprivate func matchesIdentity(of candidate: ExitedBackgroundApp) -> Bool {
+extension ExitedBackgroundApp {
+    fileprivate func matches(pid: Int32, bundleID: String, bundlePath: String?) -> Bool {
         guard pid > 0,
-              candidate.exitedPID == pid,
+              exitedPID == pid,
               !RunningAppsGrouping.isFinderBundleID(bundleID),
-              !RunningAppsGrouping.isFinderBundleID(candidate.bundleID),
-              !RunningAppsGrouping.isExcludedSystemBundleID(candidate.bundleID) else {
+              !RunningAppsGrouping.isFinderBundleID(self.bundleID),
+              !RunningAppsGrouping.isExcludedSystemBundleID(self.bundleID) else {
             return false
         }
 
         let targetBundleID = bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let candidateBundleID = candidate.bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let candidateBundleID = self.bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let targetPath = Self.normalizedPath(bundlePath)
-        let candidatePath = Self.normalizedPath(candidate.bundlePath)
+        let candidatePath = Self.normalizedPath(self.bundlePath)
 
         if !targetBundleID.isEmpty && !candidateBundleID.isEmpty {
             guard targetBundleID == candidateBundleID else { return false }

@@ -216,7 +216,7 @@ final class RunningAppsMonitor {
     private var postExitStopWorkItems: [UUID: DispatchWorkItem] = [:]
     private var backgroundApps: [ExitedBackgroundApp] = []
     private var backgroundASNRefs: [String: AnyObject] = [:]
-    private var quittingProcesses: [Int32: TimeInterval] = [:]
+    private var quittingProcesses: [Int32: (entry: RunningAppEntry, deadline: DispatchTime)] = [:]
     private var postExitStops: [Int32: PendingBackgroundStop] = [:]
     private var stoppingBackgroundIDs: Set<String> = []
     private var stopVerificationWorkItems: [String: DispatchWorkItem] = [:]
@@ -381,13 +381,6 @@ final class RunningAppsMonitor {
             iconCache.removeAll(keepingCapacity: true)
         }
 
-        // A refresh can see the helper before the termination notification starts cleanup.
-        var hiddenBackgroundStops = postExitStops
-        for (pid, start) in quittingProcesses {
-            if let stop = pendingBackgroundStops.entriesByPID[pid], stop.processStartTime == start {
-                hiddenBackgroundStops[pid] = stop
-            }
-        }
         return RunningAppsGrouping.build(
             liveApps: liveApps,
             windowsByPID: windowsByPID,
@@ -395,9 +388,9 @@ final class RunningAppsMonitor {
             backgroundApps: backgroundApps,
             hasWindowAccess: hasWindowAccess,
             excludedQuitAllBundleIDs: excludedQuitAllBundleIDs,
-            quittingProcesses: quittingProcesses,
+            quittingProcesses: quittingProcesses.mapValues(\.entry),
             stoppingBackgroundIDs: stoppingBackgroundIDs,
-            postExitStops: hiddenBackgroundStops
+            postExitStops: postExitStops
         )
     }
 
@@ -409,10 +402,11 @@ final class RunningAppsMonitor {
         }
         backgroundRefreshInFlight = true
         backgroundQueue.async { [weak self] in
+            let started = DispatchTime.now()
             let queried = LaunchServicesBackgroundAPI.shared.queryExitedForegroundApps(prefilter: true)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self?.finishBackgroundRefresh(queried)
+                    self?.finishBackgroundRefresh(queried, started: started)
                 }
             }
         }
@@ -532,23 +526,31 @@ final class RunningAppsMonitor {
         guard !entry.isFinder, entry.canQuit,
               let app = verifiedRunningApp(for: entry) else { return }
         if quitRunningApplication(app, force: force, stopBackgroundAfterExit: stopBackgroundAfterExit) {
-            hideQuittingApps([entry])
+            trackQuittingApps([entry])
+            onChange?()
         }
     }
 
-    private func hideQuittingApps(_ entries: [RunningAppEntry]) {
+    private func trackQuittingApps(_ entries: [RunningAppEntry]) {
+        let deadline = DispatchTime.now() + 5
         for entry in entries {
-            if let pid = entry.pid { quittingProcesses[pid] = entry.processStartTime }
+            if let pid = entry.pid { quittingProcesses[pid] = (entry, deadline) }
         }
-        onChange?()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: deadline) { [weak self] in
             guard let self, !self.stopped else { return }
-            for entry in entries {
-                if let pid = entry.pid, self.quittingProcesses[pid] == entry.processStartTime {
+            let previousCount = self.quittingProcesses.count
+            var needsRefresh = false
+            for (pid, quit) in self.quittingProcesses where quit.deadline == deadline {
+                // Show a cancelled quit immediately. For an exited app, wait for fresh helper data.
+                if self.active, LaunchServicesBackgroundAPI.shared.isSupported,
+                   ProcessLaunch.kernelTime(pid) != quit.entry.processStartTime {
+                    needsRefresh = true
+                } else {
                     self.quittingProcesses.removeValue(forKey: pid)
                 }
             }
-            if self.active { self.onChange?() }
+            if needsRefresh { self.refreshBackgroundApps() }
+            if self.active, previousCount != self.quittingProcesses.count { self.onChange?() }
         }
     }
 
@@ -621,7 +623,7 @@ final class RunningAppsMonitor {
                 allExitedBackground: liveBackground.map(\.record),
                 force: force
             )
-            let verifyDelays: [TimeInterval] = dispatchedStop ? [0.25, 0.40, 0.55, 0.80] : [0.15]
+            let verifyDelays: [TimeInterval] = dispatchedStop ? [0.25, 0.40, 0.55, 0.80, 3.0] : [0.15]
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self?.scheduleBackgroundStopVerification(
@@ -642,7 +644,10 @@ final class RunningAppsMonitor {
                 accepted.append(target)
             }
         }
-        if !accepted.isEmpty { hideQuittingApps(accepted) }
+        if !accepted.isEmpty {
+            trackQuittingApps(accepted)
+            onChange?()
+        }
     }
 
     func openBackgroundActivitySettings() {
@@ -686,6 +691,12 @@ final class RunningAppsMonitor {
 
     private func handleWorkspaceNotification(_ note: Notification) {
         guard !stopped, active else { return }
+        // A slow quit can leave its helpers winding down past the original deadline.
+        if note.name == NSWorkspace.didTerminateApplicationNotification,
+           let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+           let quit = quittingProcesses[app.processIdentifier], LaunchServicesBackgroundAPI.shared.isSupported {
+            trackQuittingApps([quit.entry])
+        }
         if note.name == NSWorkspace.didLaunchApplicationNotification ||
             note.name == NSWorkspace.didTerminateApplicationNotification {
             refreshBackgroundApps()
@@ -871,13 +882,15 @@ final class RunningAppsMonitor {
         }
     }
 
-    private func finishBackgroundRefresh(_ queried: [LaunchServicesBackgroundAPI.QueriedBackgroundApp]) {
+    private func finishBackgroundRefresh(_ queried: [LaunchServicesBackgroundAPI.QueriedBackgroundApp], started: DispatchTime) {
         guard !stopped, active else {
             backgroundRefreshInFlight = false
             return
         }
         backgroundRefreshInFlight = false
-        applyBackgroundRefreshResult(queried)
+        let previousCount = quittingProcesses.count
+        quittingProcesses = quittingProcesses.filter { $0.value.deadline > started }
+        applyBackgroundRefreshResult(queried, visibilityChanged: previousCount != quittingProcesses.count)
 
         if backgroundRefreshPending {
             backgroundRefreshPending = false
