@@ -2,6 +2,8 @@
 
 A native Swift/AppKit taskbar with window buttons, snapshot previews and an App Panel launcher. The deployment target is macOS 14+.
 
+[Privacy Policy](PRIVACY.md) and [Security](SECURITY.md) cover data storage, permissions, and how to report a vulnerability privately.
+
 ## Features
 
 - Per-display taskbars with current-desktop filtering, grouping, ordering, elastic capsule widths with icon-only fallback and overflow, auto-hide and fullscreen handling.
