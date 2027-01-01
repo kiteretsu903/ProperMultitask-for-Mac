@@ -85,6 +85,13 @@ final class TaskButton: NSView, NSDraggingSource {
     private(set) var shortcutBadgeNumber: Int?
     private(set) var style = TaskbarStyle()
     private var controlSurface: ControlSurface?
+    var reorderCutoutPath: CGPath {
+        if let controlSurface { return controlSurface.reorderCutoutPath() }
+        let rect = bounds.insetBy(dx: 0.75, dy: 0.75)
+        guard rect.width > 0, rect.height > 0 else { return CGPath(rect: .zero, transform: nil) }
+        let radius = min(rect.width, rect.height) / 2
+        return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    }
     var clicked: (() -> Void)?
     var middleClicked: (() -> Void)?
     var enter: (() -> Void)?
@@ -281,11 +288,10 @@ final class TaskbarBackground: NSView {
                         group: Bool) {
         let row = buttons.filter { $0.reorderItem != nil && ($0.pinnedBundleID != nil) == (source.pinnedBundleID != nil) }
         guard let first = row.first, let last = row.last else { return }
+        let movingButtons = row.filter { $0 === source || (group && $0.reorderItem?.app == source.reorderItem?.app) }
         var block = source.frame
-        if group {
-            for button in row where button.reorderItem?.app == source.reorderItem?.app {
-                block = block.union(button.frame)
-            }
+        for button in movingButtons {
+            block = block.union(button.frame)
         }
         let dragOffset = max(first.frame.minX-block.minX,min(last.frame.maxX-block.maxX,x-source.frame.minX))
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -297,10 +303,15 @@ final class TaskbarBackground: NSView {
             button.layer?.mask = nil
         }
         previewButtons = row
-        // Keep neighboring labels from showing through the moving material.
+        // Keep neighboring labels from showing through the moving material without
+        // clipping corners or group gaps outside the moving capsule contours.
         let cutout = CGMutablePath()
         cutout.addRect(bounds.insetBy(dx:-bounds.width,dy:-bounds.height))
-        cutout.addRect(CGRect(x:0,y:-bounds.height,width:block.width,height:3*bounds.height))
+        for movingButton in movingButtons {
+            let transform = CGAffineTransform(translationX: movingButton.frame.minX - block.minX,
+                                              y: block.maxY - movingButton.frame.maxY)
+            cutout.addPath(movingButton.reorderCutoutPath, transform: transform)
+        }
         let stride = block.width + style.metrics.spacing
         for button in row {
             guard let layer = button.layer else { continue }
@@ -318,7 +329,7 @@ final class TaskbarBackground: NSView {
             let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
             mask.fillRule = .evenOdd
             mask.path = cutout
-            mask.position = CGPoint(x:block.minX+dragOffset-button.frame.minX,y:0)
+            mask.position = CGPoint(x:block.minX+dragOffset-button.frame.minX,y:button.frame.maxY-block.maxY)
             mask.transform = CATransform3DMakeTranslation(-shift,0,0)
             layer.mask = mask
             guard layer.transform.m41 != shift else { continue }

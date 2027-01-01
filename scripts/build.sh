@@ -17,5 +17,5 @@ cp "$build_dir/TaskbarTrash" 'dist/ProperMultitask.app/Contents/Helpers/TaskbarT
 mv 'dist/ProperMultitask.app/Contents/Helpers/TaskbarTrash.new' 'dist/ProperMultitask.app/Contents/Helpers/TaskbarTrash'
 cp "$build_dir/ProperMultitask" 'dist/ProperMultitask.app/Contents/MacOS/ProperMultitask.new'
 mv 'dist/ProperMultitask.app/Contents/MacOS/ProperMultitask.new' 'dist/ProperMultitask.app/Contents/MacOS/ProperMultitask'
-python3 scripts/bundle.py --sign "${PROPERMULTITASK_SIGN_IDENTITY:-Apple Development}" "$taskbar_scratch/artifacts/sparkle/Sparkle"
+python3 scripts/bundle.py --sign ${PROPERMULTITASK_SIGN_IDENTITY:+"$PROPERMULTITASK_SIGN_IDENTITY"} "$taskbar_scratch/artifacts/sparkle/Sparkle"
 python3 scripts/bundle.py --verify-metadata 'dist/ProperMultitask.app/Contents/MacOS/ProperMultitask' 'dist/ProperMultitask.app/Contents/Helpers/TaskbarTrash'

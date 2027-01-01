@@ -570,6 +570,15 @@ struct TaskbarPlateShape: Shape {
     private var needsEdgeFadeMask = false
     private var edgeFadeStart: CGFloat = 0
     private(set) var outline: CGPath = CGPath(rect: .zero, transform: nil)
+    func reorderCutoutPath(inset: CGFloat = 0.75) -> CGPath {
+        let rect = CGRect(origin: .zero, size: bounds.size).insetBy(dx: inset, dy: inset)
+        guard rect.width > 0, rect.height > 0 else { return CGPath(rect: .zero, transform: nil) }
+        if let geometry = outlineGeometry {
+            return geometry.contour.inset(by: inset).path(in: rect)
+        }
+        let radius = min(rect.width, rect.height) / 2
+        return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    }
     override var isFlipped: Bool { true }
     init(frame: NSRect, onActivate: @escaping () -> Void) {
         foreground = NSHostingView(rootView:TaskbarControlForeground(state:state))

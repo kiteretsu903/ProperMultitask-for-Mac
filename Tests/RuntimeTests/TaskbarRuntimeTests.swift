@@ -133,4 +133,49 @@ import XCTest
             XCTAssertFalse(titles.contains(L10n.fmt("Force Quit %@", finderName)))
         }
     }
+
+    func testReorderPreviewCutoutFollowsMovingCapsuleContoursAndPreservesGroupGaps() throws {
+        _ = NSApplication.shared
+        let style = TaskbarStyle(layout: .continuous, dark: false, size: .m, renderingMode: .liquidGlass)
+        let background = TaskbarBackground(frame: NSRect(x: 0, y: 0, width: 420, height: style.metrics.barHeight))
+        background.configure(style)
+
+        let h = style.metrics.controlHeight
+        let gap = style.metrics.spacing
+        let y = (style.metrics.barHeight - h) / 2
+        func makeButton(_ id: String, app: String, x: CGFloat, width: CGFloat) -> TaskButton {
+            let b = TaskButton()
+            b.wantsLayer = true
+            b.frame = NSRect(x: x, y: y, width: width, height: h)
+            b.reorderItem = LayoutItem(app: app, windows: [id])
+            b.text = app
+            b.setAccessibilityIdentifier(id)
+            b.applyStyle(style)
+            background.controls.addSubview(b)
+            return b
+        }
+
+        let first = makeButton("a1", app: "AppA", x: 10, width: 100)
+        let second = makeButton("a2", app: "AppA", x: 110 + gap, width: 80)
+        let neighbor = makeButton("b1", app: "AppB", x: 190 + 2 * gap, width: 120)
+        let buttons = [first, second, neighbor]
+
+        background.previewReorder(source: first, buttons: buttons, x: first.frame.minX + 40, boundary: 0, group: false)
+        let singleMask = try XCTUnwrap(neighbor.layer?.mask as? CAShapeLayer)
+        let singlePath = try XCTUnwrap(singleMask.path)
+        XCTAssertTrue(singlePath.contains(CGPoint(x: 2, y: 2), using: .evenOdd))
+        XCTAssertTrue(singlePath.contains(CGPoint(x: first.bounds.width - 2, y: 2), using: .evenOdd))
+        XCTAssertFalse(singlePath.contains(CGPoint(x: first.bounds.midX, y: 2), using: .evenOdd))
+        XCTAssertFalse(singlePath.contains(CGPoint(x: first.bounds.midX, y: first.bounds.midY), using: .evenOdd))
+
+        background.previewReorder(source: first, buttons: buttons, x: first.frame.minX + 30, boundary: 0, group: true)
+        let groupMask = try XCTUnwrap(neighbor.layer?.mask as? CAShapeLayer)
+        let groupPath = try XCTUnwrap(groupMask.path)
+        XCTAssertFalse(groupPath.contains(CGPoint(x: first.bounds.midX, y: first.bounds.midY), using: .evenOdd))
+        XCTAssertFalse(groupPath.contains(CGPoint(x: first.bounds.width + gap + second.bounds.midX, y: second.bounds.midY), using: .evenOdd))
+        XCTAssertTrue(groupPath.contains(CGPoint(x: first.bounds.width + gap / 2, y: first.bounds.midY), using: .evenOdd))
+
+        _ = background.endReorderPreview()
+        XCTAssertNil(neighbor.layer?.mask)
+    }
 }

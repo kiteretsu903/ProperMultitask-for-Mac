@@ -15,8 +15,8 @@ HELPER_ID = 'app.propermultitask.trash'
 
 def application_info(name, executable, bundle_id, accessory):
     info = dict(CFBundleName=name, CFBundleDisplayName=name, CFBundleExecutable=executable,
-                CFBundleIdentifier=bundle_id, CFBundlePackageType='APPL', CFBundleVersion='2',
-                CFBundleShortVersionString='1.0.1', LSMinimumSystemVersion='14.0',
+                CFBundleIdentifier=bundle_id, CFBundlePackageType='APPL', CFBundleVersion='3',
+                CFBundleShortVersionString='1.0.2', LSMinimumSystemVersion='14.0',
                 NSHighResolutionCapable=True, LSUIElement=accessory,
                 NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac=True,
                 NSScreenCaptureUsageDescription='Capture window snapshots for taskbar previews.')
@@ -111,6 +111,11 @@ def signing_profile(identity, team):
 
 
 def sign_app(identity, sparkle):
+    daily = identity is None
+    if daily:
+        identity = subprocess.check_output(
+            ['git', 'config', '--get', '--default', 'Apple Development', 'propermultitask.signingIdentity'],
+            text=True).strip()
     app = Path('dist/ProperMultitask.app')
     helper = app / 'Contents/Helpers/TaskbarTrash'
     embedded = app / 'Contents/embedded.provisionprofile'
@@ -134,7 +139,7 @@ def sign_app(identity, sparkle):
         app_check += (team_check + f' and entitlement["com.apple.application-identifier"] = "{team}.{APP_ID}"'
                       f' and entitlement["com.apple.developer.team-identifier"] = "{team}"')
 
-    framework = bundle_app(sparkle, distribution)
+    framework = bundle_app(sparkle, distribution and not daily)
     version = framework / 'Versions/Current'
     for item in ('XPCServices/Installer.xpc', 'XPCServices/Downloader.xpc', 'Autoupdate', 'Updater.app'):
         subprocess.run([*sign, version / item], check=True)
@@ -148,9 +153,9 @@ def sign_app(identity, sparkle):
 
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--sign']:
-        if len(sys.argv) != 4 or not sys.argv[2]:
-            raise SystemExit('Usage: bundle.py --sign <identity> <sparkle-artifact>')
-        sign_app(sys.argv[2], Path(sys.argv[3]))
+        if len(sys.argv) not in (3, 4) or not sys.argv[2]:
+            raise SystemExit('Usage: bundle.py --sign [identity] <sparkle-artifact>')
+        sign_app(sys.argv[2] if len(sys.argv) == 4 else None, Path(sys.argv[-1]))
     elif len(sys.argv) >= 2 and sys.argv[1] == '--verify-metadata':
         targets = sys.argv[2:]
         if not targets:

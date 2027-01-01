@@ -22,6 +22,9 @@ private extension ClipKind {
     @State private var initialHeight: CGFloat?
     @Namespace private var sectionSelection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     private var style: TaskbarStyle { model.host.settings.style }
 
     var body: some View {
@@ -163,27 +166,51 @@ private extension ClipKind {
     }
 
     private func sections(labels: Bool) -> some View {
-        HStack(spacing: 2) {
+        let dark = colorScheme == .dark
+        let ink = dark ? Color.white : Color.black
+        return HStack(spacing: 2) {
             segment(false, title: L10n.tr("History"), symbol: "clock", labels: labels)
             segment(true, title: L10n.tr("Favorites"), symbol: "star", labels: labels)
         }
         .background {
             Group {
                 if style.usesLiquidGlass {
-                    PreviewPlate(style: style, shape: Capsule(), brightenedLightSurface: false)
+                    let opacity = reduceTransparency ? (dark ? 0.22 : 0.13) : (dark ? 0.15 : 0.085)
+                    Capsule().fill(ink.opacity(opacity))
                 } else {
-                    Capsule().fill(.primary.opacity(0.14))
+                    Capsule()
+                        .fill(Color.white.opacity(dark ? 0.17 : 0.9))
+                        .shadow(color: dark ? .clear : .black.opacity(0.13), radius: 1, y: 0.5)
                 }
             }
             .matchedGeometryEffect(id: labels, in: sectionSelection, isSource: false)
+            .allowsHitTesting(false)
         }
         .padding(3)
-        .background(PreviewPlate(style: style, shape: Capsule(), brightenedLightSurface: false))
+        .background {
+            if style.usesLiquidGlass {
+                PreviewPlate(style: style, shape: Capsule(), interactive: true, brightenedLightSurface: false)
+            } else {
+                Capsule()
+                    .fill(reduceTransparency ? Color(nsColor: .windowBackgroundColor) : Color.black.opacity(dark ? 0.20 : 0.055))
+                    .overlay {
+                        if reduceTransparency || contrast == .increased {
+                            Capsule().strokeBorder(contrast == .increased ? Color.primary.opacity(0.6) : Color(nsColor: .separatorColor), lineWidth: 1)
+                        } else {
+                            Capsule().strokeBorder(ink.opacity(0.14), lineWidth: 0.5)
+                        }
+                    }
+            }
+        }
         .animation(reduceMotion ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.24), value: model.favorites)
     }
 
     private func segment(_ favorites: Bool, title: String, symbol: String, labels: Bool) -> some View {
         let selected = model.favorites == favorites
+        let dark = colorScheme == .dark
+        let foreground: Color = style.usesLiquidGlass
+            ? (dark ? Color.white.opacity(0.92) : Color.black.opacity(0.85))
+            : (selected ? .primary : .secondary)
         return Button { model.favorites = favorites } label: {
             HStack(spacing: 0) {
                 if labels {
@@ -192,6 +219,7 @@ private extension ClipKind {
                     Image(systemName: selected ? symbol + ".fill" : symbol).font(.system(size: 14, weight: .medium))
                 }
             }
+            .foregroundStyle(foreground)
             .frame(minWidth: 44, minHeight: StickyStripLayout.topBarHeight - 6)
         }
         .buttonStyle(PanelButtonStyle(segmentSelected: selected))

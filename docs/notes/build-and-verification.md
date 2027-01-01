@@ -6,8 +6,8 @@ Non-derivable build, signing, and native-verification constraints.
 
 - Deployment target (`minos 14.0`) and build SDK (`xcrun --sdk macosx --show-sdk-version`) are separate values. AppKit control rendering (including Liquid Glass chrome) depends on the linked SDK in `LC_BUILD_VERSION`, not merely runtime OS version or signature; plain `swift build` without shared SDK options stamps the wrong SDK and falls back to compatibility rendering.
 - Rebuild and re-verify both main executable and Trash helper `LC_BUILD_VERSION` (via `scripts/build.sh` / `scripts/bundle.py`) before comparing measurements across changes.
-- Daily builds default to Apple Development even with release optimization. Keep the same identity for TCC continuity. Back up state and quit cooperatively before swapping bundles.
-- Set `PROPERMULTITASK_SIGN_IDENTITY` to a certificate fingerprint or full name to pin it, `Developer ID Application` for timestamped distribution, or `-` for ad-hoc tests. Both Apple signing modes need a matching Xcode profile for the app's private Data Protection Keychain group. Ad-hoc builds lack that access.
+- Daily builds use `git config --local propermultitask.signingIdentity <fingerprint>` or default to Apple Development. Keep identity stable for TCC. Back up data and quit before replacing the app.
+- `PROPERMULTITASK_SIGN_IDENTITY` overrides this. Explicit Developer ID enables Sparkle. Both certificate types need a matching Xcode profile for the private Data Protection Keychain group. Ad-hoc (`-`) lacks access.
 
 ## Runtime Tests, TCC, and Observation Boundaries
 
