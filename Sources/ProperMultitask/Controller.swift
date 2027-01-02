@@ -2839,11 +2839,11 @@ import TaskbarCore
                 b.icon = appIcons[TaskbarAppIdentity(app.identity)] ?? TaskbarIconCache.fallbackApplicationIcon
                 b.compactContent = layout.collapsedToIcons || settings.taskbarAppDisplayOverrides[item.app] == .iconOnly
                 b.text = b.compactContent ? "" : app.name
-                b.selected = app.focused
+                b.fallbackBundleID = app.bundleID
+                b.selected = selectedForFeedback(app)
                 b.setAccessibilityIdentifier(key)
                 b.setAccessibilityLabel(app.name)
                 b.toolTip = app.name
-                b.isFallbackApp = true
                 b.clicked = { [weak self] in self?.activateFallbackApp(app) }
                 if b.superview == nil { panel.background.controls.addSubview(b) }
                 panel.buttons.append(b); x += layout.widths[i]*scale+gap
@@ -2857,7 +2857,8 @@ import TaskbarCore
                 let key = "pinned-\(bundleID)"
                 let b = reusable.removeValue(forKey: key) ?? TaskButton()
                 b.frame = NSRect(x: x,y: buttonY,width: layout.widths[i]*scale,height: buttonHeight)
-                let owner = fallbackApps[bundleID]?.identity ?? otherDesktopMembers.first?.identity
+                let fallbackApp = fallbackApps[bundleID]
+                let owner = fallbackApp?.identity ?? otherDesktopMembers.first?.identity
                 b.icon = owner.flatMap { appIcons[TaskbarAppIdentity($0)] } ?? pinnedIcon(for: bundleID) ?? TaskbarIconCache.fallbackApplicationIcon
                 b.text = ""; b.count = 1; b.notificationBadge = badge
                 b.isMergedApp = false; b.compactContent = true
@@ -2865,7 +2866,8 @@ import TaskbarCore
                 b.reorderItem = item
                 b.targetTokens = otherDesktopMembers.map(\.token)
                 configureReorderCallbacks(for: b)
-                b.selected = fallbackApps[bundleID]?.focused == true
+                b.fallbackBundleID = fallbackApp?.bundleID
+                b.selected = selectedForFeedback(fallbackApp)
                 let (appName, running) = pinnedAppStatus(for: bundleID)
                 b.showsRunningIndicator = running
                 b.setAccessibilityLabel(running ? L10n.fmt("%@, running", appName) : appName)
@@ -2927,6 +2929,7 @@ import TaskbarCore
                     previewAnchorButton = nil
                     preview.hide()
                 }
+                stub.fallbackBundleID = nil
                 b = stub
                 if let oldPosition = previousPositions.removeValue(forKey: "pinned-\(window.bundleID)") {
                     previousPositions[key] = oldPosition
@@ -3708,6 +3711,11 @@ import TaskbarCore
         previewDismissTimer = timer
         RunLoop.main.add(timer,forMode: .common)
     }
+    private func selectedForFeedback(_ app: WindowServerApp?) -> Bool {
+        // A pending window activation supersedes the last observed frontmost app.
+        if case .focused = focusFeedback { return false }
+        return app?.focused == true
+    }
     func selectedForFeedback(_ members: [TrackedWindow]) -> Bool {
         switch focusFeedback {
         case .focused(let id): return members.contains { $0.identity == id }
@@ -3726,7 +3734,10 @@ import TaskbarCore
         let revision = focusFeedbackRevision
         for panel in panels.values {
             for button in panel.buttons {
-                // App-only pins get their highlight from WindowServer, not AX window feedback.
+                if let bundleID = button.fallbackBundleID {
+                    button.setWindowStateFeedback(selected: selectedForFeedback(fallback.apps[bundleID]))
+                    continue
+                }
                 guard let item = button.reorderItem, !item.windows.isEmpty else { continue }
                 let members = item.windows.compactMap { token in windows.first { $0.token == token } }
                 button.setWindowStateFeedback(selected: selectedForFeedback(members))

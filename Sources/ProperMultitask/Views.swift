@@ -7,8 +7,8 @@ final class TaskButton: NSView, NSDraggingSource {
     var isEnabled = true { didSet { if !isEnabled { cancelPointerPress() }; controlSurface?.update(button:self) } }
     private(set) var isHighlighted = false
     static let reorderType = NSPasteboard.PasteboardType("app.propermultitask.window-order")
-    var isFallbackApp = false
-    var hasShortcutSlot: Bool { reorderItem != nil || isFallbackApp }
+    var fallbackBundleID: String?
+    var hasShortcutSlot: Bool { reorderItem != nil || fallbackBundleID != nil }
     var reorderItem: LayoutItem? {
         didSet { if oldValue != reorderItem { cancelPointerPress() } }
     }

@@ -173,6 +173,34 @@ final class WindowAndDesktopRuntimeTests: XCTestCase {
         }
     }
 
+    @MainActor func testFocusRequestSelectsOnlyTargetUntilFallbackIsConfirmedAgain() throws {
+        var f = FallbackFixture()
+        try f.admit()
+        try withController { c in
+            let display = try XCTUnwrap(DisplayState.read().first { $0.geometry.id == CGMainDisplayID() })
+            let target = TrackedWindow(identity: .init(pid: 31, launched: 1, windowID: 9),
+                appName: "Target", bundleID: "test.target", title: "Document", frame: display.geometry.frame,
+                spaces: [10], minimized: false, appHidden: false, focused: false)
+            c.displays = [display]
+            c.windows = [target]
+            c.fallback = f.state
+            let bar = c.makePanel(display: display)
+            c.panels[display.geometry.id] = bar
+            for pins in [[], ["test.fixture"]] {
+                c.settings.pinnedTaskbarApps = pins
+                c.renderPanel(bar, on: display, space: 10, preparing: true)
+                let app = try XCTUnwrap(bar.buttons.first { $0.targetTokens.isEmpty })
+                XCTAssertTrue(app.selected)
+                let revision = c.presentFocusFeedback(.focused(target.identity))
+                XCTAssertEqual(bar.buttons.filter(\.selected).map(\.targetTokens), [[target.token]])
+                c.renderPanel(bar, on: display, space: 10, preparing: true)
+                XCTAssertEqual(bar.buttons.filter(\.selected).map(\.targetTokens), [[target.token]])
+                c.expireFocusFeedback(revision: revision)
+                XCTAssertEqual(bar.buttons.filter(\.selected), [app])
+            }
+        }
+    }
+
     func testTransparentOverlayDoesNotMaskDocumentOrBecomeAnApp() throws {
         var f = FallbackFixture()
         let document = f.scan.fallbackSurfaces[42]!
