@@ -394,6 +394,12 @@ final class Settings {
         get { defaults.object(forKey: "shelfShowMostUsed") as? Bool ?? true }
         set { defaults.set(newValue,forKey: "shelfShowMostUsed"); changed?() }
     }
+    #if EXPERIMENTAL_DIAGNOSTICS
+    var logWindowServerFallback: Bool {
+        get { defaults.object(forKey: "logWindowServerFallback") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "logWindowServerFallback") }
+    }
+    #endif
     var taskbarNotificationBadges: Bool {
         get { defaults.object(forKey: "taskbarNotificationBadges") as? Bool ?? false }
         set { defaults.set(newValue,forKey: "taskbarNotificationBadges"); changed?() }

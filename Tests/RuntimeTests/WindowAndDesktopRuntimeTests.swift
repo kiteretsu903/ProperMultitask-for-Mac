@@ -84,6 +84,53 @@ final class WindowAndDesktopRuntimeTests: XCTestCase {
         }
     }
 
+    #if EXPERIMENTAL_DIAGNOSTICS
+    @MainActor func testFallbackLogPersistsTransitionsAndRespectsLoggingSwitch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "fallback-log-" + UUID().uuidString
+        let settings = Settings(suite: suite)
+        defer {
+            settings.defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var f = FallbackFixture()
+        try f.admit()
+        let apps = f.state.apps
+        let log = FallbackLog(directory: directory, settings: settings)
+        log.recordChanges(from: [:], to: apps, scan: f.scan)
+        f.scan.frontPID = 31
+        f.observe()
+        f.update(3)
+        log.recordChanges(from: apps, to: f.state.apps, scan: f.scan)
+        f.scan.failedWindowLists = []
+        f.scan.successfulPIDs = [42]
+        log.recordChanges(from: f.state.apps, to: [:], scan: f.scan)
+        log.enabled = false
+        await log.flush()
+        XCTAssertNil(log.errorMessage)
+
+        let reopened = FallbackLog(directory: directory, settings: Settings(suite: suite))
+        XCTAssertFalse(reopened.enabled)
+        reopened.load()
+        reopened.recordChanges(from: [:], to: apps, scan: f.scan)
+        reopened.end(apps, reason: .disabled)
+        await reopened.flush()
+        let history = try XCTUnwrap(reopened.history)
+        XCTAssertEqual(history.events.map(\.kind), [.started, .recovered])
+        XCTAssertNotNil(history.events.last?.duration)
+        XCTAssertEqual(history.starts, 1)
+        XCTAssertEqual(history.recoveries, 1)
+        XCTAssertEqual(history.apps, ["test.fixture"])
+
+        reopened.clear()
+        await reopened.flush()
+        let cleared = FallbackLog(directory: directory, settings: settings)
+        cleared.load()
+        await cleared.flush()
+        XCTAssertEqual(cleared.history?.events.count, 0)
+    }
+    #endif
+
     func testFallbackWaitsForStableForegroundAndRejectsStaleCapture() throws {
         var f = FallbackFixture()
         XCTAssertNil(f.update(0))

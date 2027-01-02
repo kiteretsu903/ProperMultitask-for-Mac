@@ -149,6 +149,9 @@ struct TaskbarControlPresentation: Equatable {
     let pressed: Bool
     let hovered: Bool
     let countHovered: Bool
+    #if EXPERIMENTAL_DIAGNOSTICS
+    var showsFallbackDot = false
+    #endif
     var isOrb: Bool { style.isVista && identifier == "taskbar-app-shelf" }
     var selectionVisible: Bool { selected && !launcher && style.selectionStrength > 0 }
     // The two hosts can change schemes while the last button snapshot is still on screen.
@@ -321,6 +324,13 @@ struct TaskbarPlateShape: Shape {
                     }
                 }.foregroundStyle(style.dark ? Color.white : .black)
                     .frame(width:geometry.icon.width,height:geometry.icon.height)
+                    #if EXPERIMENTAL_DIAGNOSTICS
+                    .overlay(alignment: .bottomTrailing) {
+                        if value.showsFallbackDot {
+                            FallbackDot().padding(geometry.icon.width * 0.08)
+                        }
+                    }
+                    #endif
                     .position(x:geometry.icon.midX,y:geometry.icon.midY)
             }
             if geometry.title.width > 0 {
@@ -660,7 +670,7 @@ struct TaskbarPlateShape: Shape {
             }
         }
         let glassHover = button.style.usesLiquidGlass && !button.style.isVista && !geometry.isStandaloneIcon && PointerLight.enabled(button.style)
-        let value = TaskbarControlPresentation(geometry:geometry,style:button.style,
+        var value = TaskbarControlPresentation(geometry:geometry,style:button.style,
             icon:button.icon,
             template:button.icon?.isTemplate == true || button.isLaunchpadGrid,text:button.text,count:button.count,
             showsSingleCount:button.showsSingleCount,
@@ -670,6 +680,9 @@ struct TaskbarPlateShape: Shape {
             showsRunningIndicator:button.showsRunningIndicator,
             pressed:button.isHighlighted,hovered:button.fileDragActive || (button.hovered && !glassHover),
             countHovered:!geometry.badge.isEmpty && (button.hovered || button.fileDragActive))
+        #if EXPERIMENTAL_DIAGNOSTICS
+        value.showsFallbackDot = button.fallbackBundleID != nil
+        #endif
         if Self.needsOpticsHost(value: value, geometry: geometry) {
             let host = ensureOptics()
             host.frame = bounds

@@ -668,6 +668,9 @@ struct ShelfCategoryManagerData {
     private var general: some View {
         let windowManagementActive = settings.taskbarEnabled || settings.windowSwitcherEnabled || settings.windowGesturesEnabled
         return Group {
+            #if EXPERIMENTAL_DIAGNOSTICS
+            FallbackLogSection(log: model.controller.fallbackLog)
+            #endif
             Section {
                 moduleRow(
                     page: .taskbar,

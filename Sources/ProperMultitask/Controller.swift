@@ -84,6 +84,9 @@ import TaskbarCore
     var displays: [DisplayState] = []
     var windows: [TrackedWindow] = []
     var fallback = WindowServerFallback()
+    #if EXPERIMENTAL_DIAGNOSTICS
+    lazy var fallbackLog = FallbackLog(directory: stateDirectory, settings: settings)
+    #endif
     private(set) var appIcons: [TaskbarAppIdentity:NSImage] = [:]
     private var pinnedIcons: [String:NSImage] = [:]
     var onStatusMenuChange: (() -> Void)?
@@ -838,6 +841,9 @@ import TaskbarCore
         hasRenderedInitialScan = false
     }
     private func disableTaskbarSurface() {
+        #if EXPERIMENTAL_DIAGNOSTICS
+        if !fallback.apps.isEmpty { fallbackLog.end(fallback.apps, reason: .disabled) }
+        #endif
         fallback = WindowServerFallback()
         cancelPendingHover()
         preview.hide(animated: false)
@@ -1762,6 +1768,9 @@ import TaskbarCore
             if settings.windowGesturesEnabled { windowGesture.refreshEngineStateIfChanged() }
             settingsWindow?.updateStatus()
             service.resetObservers()
+            #if EXPERIMENTAL_DIAGNOSTICS
+            if !fallback.apps.isEmpty { fallbackLog.end(fallback.apps, reason: .accessLost) }
+            #endif
             fallback = WindowServerFallback()
             verifiedWindowLaunches.removeAll()
             if settings.taskbarEnabled {
@@ -2003,6 +2012,11 @@ import TaskbarCore
                 }
             }
         }
+        #if EXPERIMENTAL_DIAGNOSTICS
+        if previousFallback != fallback.apps {
+            fallbackLog.recordChanges(from: previousFallback, to: fallback.apps, scan: result)
+        }
+        #endif
         let nextByIdentity = Dictionary(uniqueKeysWithValues: next.map { ($0.identity,$0) })
         let changedWindows = (Array(previousByIdentity.values)+next).filter {
             previousByIdentity[$0.identity] != nextByIdentity[$0.identity]
@@ -3872,6 +3886,10 @@ import TaskbarCore
         await stickies.flushForTermination()
     }
     func flushPendingStateWrites() async {
+        #if EXPERIMENTAL_DIAGNOSTICS
+        if !fallback.apps.isEmpty { fallbackLog.end(fallback.apps, reason: .shutdown) }
+        await fallbackLog.flush()
+        #endif
         // Persist the latest order after any older queued snapshots before exiting.
         orderWriter.submit(windowOrder)
         await orderWriter.flush()
