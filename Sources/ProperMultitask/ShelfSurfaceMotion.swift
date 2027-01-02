@@ -4,11 +4,19 @@ import SwiftUI
 @MainActor struct ShelfFolderMotion {
     struct Pose {
         let position, size, image, background: Double
+
+        func frame(from source:CGRect,to target:CGRect) -> CGRect {
+            let width = source.width+(target.width-source.width)*size
+            let height = source.height+(target.height-source.height)*size
+            return CGRect(x:source.midX+(target.midX-source.midX)*position-width/2,
+                          y:source.midY+(target.midY-source.midY)*position-height/2,
+                          width:width,height:height)
+        }
     }
     let start: CFTimeInterval
     let duration: Double
     let interactiveAt: CFTimeInterval
-    fileprivate let poses: [Pose]
+    let poses: [Pose]
 
     init(closing:Bool, reduced:Bool, previous:Self?) {
         let length = reduced ? 0.10 : ShelfSpring.duration(closing:closing)
@@ -55,7 +63,7 @@ import SwiftUI
         animate(layer,key,values:poses.map(value))
     }
 
-    fileprivate func animate(_ layer:CALayer,_ key:String,values:[Any]) {
+    func animate(_ layer:CALayer,_ key:String,values:[Any]) {
         let animation = ShelfSpring.track(key,values:values,duration:duration)
         animation.beginTime = layer.convertTime(start,from:nil)
         animation.fillMode = .both; animation.isRemovedOnCompletion = false
@@ -64,14 +72,9 @@ import SwiftUI
     }
 
     func animatePlate(_ layer:CALayer,from source:CGRect,to target:CGRect) {
-        animate(layer,"position") {
-            NSValue(point:CGPoint(x:source.midX+(target.midX-source.midX)*$0.position,
-                                  y:source.midY+(target.midY-source.midY)*$0.position))
-        }
-        animate(layer,"bounds") {
-            NSValue(rect:CGRect(x:0,y:0,width:source.width+(target.width-source.width)*$0.size,
-                                height:source.height+(target.height-source.height)*$0.size))
-        }
+        let frames = poses.map { $0.frame(from:source,to:target) }
+        animate(layer,"position",values:frames.map { NSValue(point:CGPoint(x:$0.midX,y:$0.midY)) })
+        animate(layer,"bounds",values:frames.map { NSValue(rect:CGRect(origin:.zero,size:$0.size)) })
     }
 
     func animatePath(_ material:ShelfFolderMaterial,on layer:CALayer,from source:CGSize,to target:CGSize) {
@@ -302,7 +305,7 @@ import SwiftUI
     }
 
     // Carry both resting shadows with the rim, preserving their fixed outsets.
-    // The settled panel has no drop shadow. Size also tracks mid-flight reversals.
+    // Fade the tile shadows as the panel shadow takes over, including mid-flight reversals.
     func animateShadows(of plate:ShelfFolderPlate,to frame:CGRect,motion:ShelfFolderMotion) {
         guard let host = plate.layer.superlayer else { return }
         func attach(_ shadow:CALayer, pad:CGFloat, opacity:Double) {

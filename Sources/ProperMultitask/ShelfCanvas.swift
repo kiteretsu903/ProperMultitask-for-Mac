@@ -905,6 +905,8 @@ final class ShelfTile: NSView {
     let parkedBrowseHost = ShelfDragOverlay()
     private(set) var browseStage = ShelfBrowseStage()
     private let folderPlateHost = ShelfDragOverlay()
+    private let folderShadow = CALayer()
+    private let folderShadowMask = CAShapeLayer()
     private let unanchoredPlate = CALayer()
     private var expandedPlate: ShelfFolderPlate?
     var folderPlate: CALayer { expandedPlate?.layer ?? unanchoredPlate }
@@ -1497,6 +1499,12 @@ final class ShelfTile: NSView {
         folderForegroundClip.wantsLayer = true
         folderPlateHost.wantsLayer = true
         folderPlateHost.isHidden = true
+        folderShadow.shadowOpacity = 0.15
+        folderShadow.shadowRadius = 22
+        folderShadow.shadowOffset = CGSize(width:0,height:6)
+        folderShadowMask.fillRule = .evenOdd
+        folderShadow.mask = folderShadowMask
+        folderPlateHost.layer!.addSublayer(folderShadow)
         unanchoredPlate.cornerCurve = .continuous
         unanchoredPlate.cornerRadius = ShelfFolderMaterial.expandedRadius
         unanchoredPlate.borderWidth = ShelfFolderPlateStyle.lineWidth
@@ -2426,10 +2434,17 @@ final class ShelfTile: NSView {
                 if let material = expandedPlate.material {
                     motion.animatePath(material,on:folderPlate,from:anchor.size,to:folderFrame.size)
                 }
+                let paths = motion.poses.map { pose in
+                    folderShadowPath(in:pose.frame(from:anchor,to:folderFrame),progress:pose.size)
+                }
+                motion.animate(folderShadow,"shadowPath",values:paths)
+                motion.animate(folderShadowMask,"path",values:paths.map(folderShadowExterior))
+                motion.animate(folderShadow,"opacity") { $0.size }
                 folderMorph.animateShadows(of:expandedPlate,to:folderFrame,motion:motion)
             }
         } else {
             expandedPlate?.keepThumbnailDuringFade()
+            motion.animate(folderShadow,"opacity") { $0.position }
             motion.animate(folderPlate,"opacity") { $0.position }
         }
         if !reduced { folderMorph?.animate(in:self,motion:motion) }
@@ -2654,6 +2669,8 @@ final class ShelfTile: NSView {
         }
         expandedPlate?.endFade()
         folderPlate.removeAllAnimations()
+        folderShadow.removeAllAnimations()
+        folderShadowMask.removeAllAnimations()
         folderMorph?.endMotion()
         pointerLightCache = nil
         contentMotionEnd?.cancel(); contentMotionEnd = nil; folderMotion = nil; closingFolder = false
@@ -2943,6 +2960,17 @@ final class ShelfTile: NSView {
         // A release can arrive before AppKit retargets the newly exposed content.
         return drop(sender)
     }
+    private func folderShadowPath(in rect:CGRect,progress:CGFloat) -> CGPath {
+        if let material = expandedPlate?.material { return material.path(in:rect,progress:progress) }
+        if let tile = folderMorph?.sourceTile { return tile.folderContour.path(in:rect) }
+        return RoundedRectangle(cornerRadius:ShelfFolderMaterial.expandedRadius).path(in:rect).cgPath
+    }
+    private func folderShadowExterior(_ contour:CGPath) -> CGPath {
+        let path = CGMutablePath()
+        path.addRect(folderShadow.bounds)
+        path.addPath(contour)
+        return path
+    }
     private func updateFolderPlate() {
         let tile = folderPresented ? folderMorph?.sourceTile : nil
         let plate = tile?.visual.state.folderPlate(liquidGlass:rendersLiquidGlass)
@@ -2961,6 +2989,14 @@ final class ShelfTile: NSView {
                             opaque:NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
                             scale:window?.backingScaleFactor ?? 2,appearance:effectiveAppearance)
             plate.expand(in:folderPlateHost.layer!,frame:folderFrame)
+        }
+        if folderPresented {
+            folderShadow.frame = folderPlateHost.bounds
+            folderShadowMask.frame = folderShadow.bounds
+            folderShadowMask.contentsScale = window?.backingScaleFactor ?? 2
+            let path = folderShadowPath(in:folderFrame,progress:1)
+            folderShadow.shadowPath = path
+            folderShadowMask.path = folderShadowExterior(path)
         }
         CATransaction.commit()
     }
