@@ -8,6 +8,7 @@ struct DesktopPanelKey: Hashable {
 
 struct DesktopPanelContent: Equatable {
     let windows: [TrackedWindow]
+    let fallbackApps: [String:WindowServerApp]
     let icons: [ObjectIdentifier?]
     let style: TaskbarStyle
     let alignment: TaskbarAlignment
@@ -173,6 +174,7 @@ extension TaskbarController {
                 // desktops stay hidden until their next active scan classifies them.
                 guard cache.panels[key]?.fullscreenActive != true else { continue }
                 let snapshot = DesktopPanelContent(windows: current,
+                    fallbackApps: visibleFallbackApps(on: display,space: space),
                     icons: current.map { appIcons[TaskbarAppIdentity($0.identity)].map(ObjectIdentifier.init) },
                     style: settings.barStyle,alignment: settings.barAlignment,buttonWidth: settings.buttonWidth,
                     appPanelEnabled: settings.appPanelEnabled,

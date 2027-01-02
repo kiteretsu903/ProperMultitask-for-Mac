@@ -138,6 +138,8 @@ struct WindowScan {
     var lifecycleOnly = false
     var scannedPIDs: Set<Int32>? = nil // nil is a complete inventory, never an empty local result.
     var excludedCandidates: [WindowIdentity:String] = [:]
+    var failedWindowLists: Set<Int32> = []
+    var fallbackSurfaces: [Int32:[WindowServerApp]] = [:]
     var pendingAXPIDs: Set<Int32> = []
     var withheldWindowPIDs: Set<Int32> = []
 }
@@ -242,7 +244,7 @@ final class WindowService {
     private var admission = WindowAdmission()
     private var eligibilityHistory = WindowEligibilityHistory()
     private let contentAdmission = LockedContentAdmission()
-    @MainActor private var contentBroker: ContentCaptureBroker?
+    @MainActor lazy var contentBroker = ContentCaptureBroker()
     @MainActor private var contentRetries: [WindowIdentity:DispatchWorkItem] = [:]
     @MainActor private var contentStopped = false
     private var observerGeneration: UInt64 = 0
@@ -320,7 +322,7 @@ final class WindowService {
         return ids
     }
 
-    func scan(pids requestedPIDs: Set<Int32>? = nil, _ completion: @escaping (WindowScan) -> Void) {
+    func scan(pids requestedPIDs: Set<Int32>?, fallback: WindowServerFallback, _ completion: @escaping (WindowScan) -> Void) {
         let enqueued = ProcessInfo.processInfo.systemUptime
         let filter = onlyPID
         let generation = observerGeneration
@@ -362,6 +364,7 @@ final class WindowService {
             let visibleOrdinaryPIDs = Set((surfaces ?? []).compactMap { surface in
                 surface.ordinary && WindowEligibility.hasMinimumSize(surface.frame.size) ? surface.pid : nil
             })
+            var failedWindowLists = Set<Int32>()
             var successful = Set<Int32>(), withheld = Set<Int32>(), all: [TrackedWindow] = [], observed: [(WindowIdentity, AXUIElement)] = []
             var launches: [Int32:TimeInterval] = [:], seen = Set<WindowIdentity>()
             var excluded: [WindowIdentity:String] = [:]
@@ -378,7 +381,10 @@ final class WindowService {
                     !self.elements.keys.contains(where: { $0.pid == pid }) &&
                     !visibleOrdinaryPIDs.contains(pid)
                 AXUIElementSetMessagingTimeout(element, isEarlyLaunch ? AX.earlyMessagingTimeout : AX.messagingTimeout)
-                guard let windows = AX.windows(element) else { continue } // Failure is not an empty inventory.
+                guard let windows = AX.windows(element) else {
+                    failedWindowLists.insert(pid)
+                    continue
+                }
                 if isEarlyLaunch { AXUIElementSetMessagingTimeout(element, AX.messagingTimeout) }
                 successful.insert(pid)
                 let focused = AX.element(element, kAXFocusedWindowAttribute).flatMap { PrivateWindowAPI.shared.id($0) }
@@ -554,6 +560,31 @@ final class WindowService {
                 let key = TaskbarAppIdentity(pid: pid, launched: launched)
                 appIcons[key] = self.taskbarIcons.image(for: key, preparedFrom: { app.icon })
             }
+            var fallbackSurfaces: [Int32:[WindowServerApp]] = [:]
+            if let serverRows, !fallback.apps.isEmpty || frontPID.map(failedWindowLists.contains) == true {
+                let prior = Set(fallback.apps.values.map(\.identity))
+                for app in apps {
+                    let pid = app.processIdentifier
+                    let discover = pid == frontPID && failedWindowLists.contains(pid)
+                    guard discover || prior.contains(where: { $0.pid == pid }),
+                          let start = launches[pid] ?? ProcessLaunch.kernelTime(pid) else { continue }
+                    fallbackSurfaces[pid] = []
+                    guard !app.isHidden, let bundle = app.bundleIdentifier, let name = app.localizedName else { continue }
+                    for row in serverRows {
+                        guard (row[kCGWindowOwnerPID] as? NSNumber)?.int32Value == pid,
+                              let number = (row[kCGWindowNumber] as? NSNumber)?.uint32Value, number != 0 else { continue }
+                        let id = WindowIdentity(pid: pid, launched: start, windowID: number)
+                        let retaining = prior.contains(id)
+                        let onScreen = (row[kCGWindowIsOnscreen] as? NSNumber)?.boolValue == true
+                        // Untitled surfaces alone are ambiguous without AX. Never store the title.
+                        guard retaining || (discover && onScreen && (row[kCGWindowName] as? String)?.isEmpty == false),
+                              !knownWindows.contains(NativeWindowKey(id)),
+                              let frame = WindowServerApp.frame(from: row, retaining: retaining) else { continue }
+                        fallbackSurfaces[pid]?.append(WindowServerApp(identity:id,bundleID:bundle,name:name,
+                            frame: frame, spaces: PrivateWindowAPI.shared.spaces(number) ?? [], onScreen: onScreen, focused: pid == frontPID))
+                    }
+                }
+            }
             let spaceSnapshot = PrivateWindowAPI.shared.activeSpaceSnapshot()
             let spaceStates = spaceSnapshot.states
             let result = WindowScan(windows: all, successfulPIDs: successful, runningPIDs: pids, activeSpaces: spaceStates.mapValues(\.id),confirmedClosed: closed,serverWindowIDs: serverIDs,
@@ -561,6 +592,7 @@ final class WindowService {
                                     presentingPID: presenting && frontPID == frontAtStart ? frontPID : nil,spaceStates: spaceStates,appIcons: appIcons,
                                     desktopSpaces: spaceSnapshot.desktops,needsAdmissionFollowup: self.admission.needsFollowup || eligibilityFollowup,
                                     processLaunches: launches,scannedPIDs: requestedPIDs,excludedCandidates: excluded,
+                                    failedWindowLists: failedWindowLists, fallbackSurfaces: fallbackSurfaces,
                                     pendingAXPIDs: pendingAX,withheldWindowPIDs: withheld)
             DispatchQueue.main.async {
                 self.scanPublication.submit {
@@ -570,12 +602,17 @@ final class WindowService {
                     if self.observerGeneration == generation {
                         self.updateObservers(apps.map(\.processIdentifier), windows: observed, admitted: present, excluded: Set(excluded.keys))
                         for id in closed { self.removeWindowObserver(pid: id.pid,id: id.windowID) }
-                        self.contentBroker?.retain(retainedIdentities)
+                        self.contentBroker.retain(retainedIdentities.union([fallback.capturing].compactMap { $0 }))
                         for id in Array(self.contentRetries.keys) where !retainedIdentities.contains(id) {
                             self.contentRetries.removeValue(forKey: id)?.cancel()
                         }
                     }
-                    completion(result)
+                    var current = result
+                    if !current.fallbackSurfaces.isEmpty, let pid = current.frontPID,
+                       pid != NSWorkspace.shared.frontmostApplication?.processIdentifier {
+                        current.fallbackSurfaces[pid]?.removeAll { $0.identity != fallback.apps[$0.bundleID]?.identity }
+                    }
+                    completion(current)
                 }
             }
         }
@@ -735,10 +772,9 @@ final class WindowService {
     @MainActor private func startContentCapture(_ id: WindowIdentity, token: UUID) {
         guard !contentStopped, contentAdmission.isCurrent(id,token: token) else { return }
         contentRetries.removeValue(forKey: id)?.cancel()
-        if contentBroker == nil { contentBroker = ContentCaptureBroker() }
         RefreshDiagnostics.shared.record("content.enqueued",fields: ["pid":id.pid,"window":id.windowID,"request":token.uuidString,
-            "queued":contentBroker!.waitingCount,"active":contentBroker!.activeCount])
-        contentBroker!.enqueue(id,token: token) { [weak self] evidence in
+            "queued":contentBroker.waitingCount,"active":contentBroker.activeCount])
+        contentBroker.enqueue(id,token: token) { [weak self] evidence in
             guard let self, self.contentAdmission.complete(id,token: token,evidence: evidence,now: ProcessInfo.processInfo.systemUptime) else { return }
             if self.contentAdmission.inspection(for: id) != .inspect { self.emit(.init(.content,window: id)) }
             else { self.scheduleContentRetry(id) }
@@ -769,13 +805,13 @@ final class WindowService {
     @MainActor func stopContentChecks() {
         contentStopped = true
         for work in contentRetries.values { work.cancel() }
-        contentRetries.removeAll(); contentAdmission.retain([]); contentBroker?.retain([])
+        contentRetries.removeAll(); contentAdmission.retain([]); contentBroker.retain([])
     }
     @MainActor func resumeContentChecks() {
         for work in contentRetries.values { work.cancel() }
         contentRetries.removeAll()
         contentAdmission.retain([])
-        contentBroker?.retain([])
+        contentBroker.retain([])
         contentStopped = false
     }
 

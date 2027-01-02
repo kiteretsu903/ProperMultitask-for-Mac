@@ -112,7 +112,7 @@ public enum LayoutEngine {
             return min(width, max(1, raw))
         }
         func isInherentlyCompact(_ item: LayoutItem, groups: Set<String>) -> Bool {
-            item.windows.isEmpty || iconOnlyApps.contains(item.app) || (groups.contains(item.app) && !showMergedAppName)
+            (item.windows.isEmpty && pinnedApps.contains(item.app)) || iconOnlyApps.contains(item.app) || (groups.contains(item.app) && !showMergedAppName)
         }
         func hasDivider(for items: [LayoutItem]) -> Bool {
             reserve > 0 && items.contains { pinnedApps.contains($0.app) } && items.contains { !pinnedApps.contains($0.app) }

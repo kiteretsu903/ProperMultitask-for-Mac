@@ -53,6 +53,172 @@ final class WindowAndDesktopRuntimeTests: XCTestCase {
                       focused: false, nativeFullscreen: false, customFullscreenStructure: custom)
     }
 
+    private struct FallbackFixture {
+        let display = DisplayGeometry(id: 1, frame: CGRect(x: 0, y: 0, width: 1280, height: 800))
+        var state = WindowServerFallback()
+        var scan = WindowScan(windows: [], successfulPIDs: [], runningPIDs: [42], activeSpaces: [:],
+            confirmedClosed: [], serverWindowIDs: [7], fullscreenSurfaces: [], frontPID: 42, presentingPID: nil,
+            processLaunches: [42: 1], failedWindowLists: [42])
+        var active: [UInt32:UInt64] = [1: 10]
+
+        init() { observe() }
+
+        mutating func observe(_ id: UInt32 = 7, onScreen: Bool = true, spaces: [UInt64] = [10]) {
+            let app = WindowServerApp(identity: .init(pid: 42, launched: 1, windowID: id),
+                bundleID: "test.fixture", name: "Fixture", frame: display.frame, spaces: spaces,
+                onScreen: onScreen, focused: scan.frontPID == 42)
+            scan.serverWindowIDs?.insert(id)
+            scan.fallbackSurfaces[42] = [app]
+        }
+
+        @discardableResult mutating func update(_ now: Double) -> UUID? {
+            state.update(scan, windows: scan.windows, excluded: [], displays: [display], active: active, now: now)?.token
+        }
+
+        mutating func admit() throws {
+            update(0)
+            let token = try XCTUnwrap(update(1))
+            XCTAssertTrue(state.complete(token: token, evidence: .visible))
+            update(2)
+            XCTAssertEqual(state.apps.count, 1)
+        }
+    }
+
+    func testFallbackWaitsForStableForegroundAndRejectsStaleCapture() throws {
+        var f = FallbackFixture()
+        XCTAssertNil(f.update(0))
+        XCTAssertNil(f.update(0.1))
+        f.observe(8)
+        XCTAssertNil(f.update(1))
+        let old = try XCTUnwrap(f.update(2))
+        f.scan.frontPID = 83
+        f.update(3)
+        f.scan.frontPID = 42
+        f.update(4)
+        let new = try XCTUnwrap(f.update(5))
+        XCTAssertFalse(f.state.complete(token: old, evidence: .visible))
+        XCTAssertFalse(f.state.complete(token: new, evidence: .unavailable))
+        XCTAssertTrue(f.state.apps.isEmpty)
+    }
+
+    func testFallbackRetriesUnavailableCaptureOnceAndResetsAfterFocusChange() throws {
+        var f = FallbackFixture()
+        f.update(0)
+        let first = try XCTUnwrap(f.update(1))
+        XCTAssertFalse(f.state.complete(token: first, evidence: .unavailable))
+        let retry = try XCTUnwrap(f.update(2))
+        XCTAssertFalse(f.state.complete(token: retry, evidence: .unavailable))
+        XCTAssertNil(f.update(30))
+        XCTAssertTrue(f.state.apps.isEmpty)
+
+        f.scan.frontPID = 83
+        f.update(31)
+        f.scan.frontPID = 42
+        f.update(32)
+        let next = try XCTUnwrap(f.update(33))
+        XCTAssertFalse(f.state.complete(token: next, evidence: .unavailable))
+        let recovered = try XCTUnwrap(f.update(34))
+        XCTAssertTrue(f.state.complete(token: recovered, evidence: .visible))
+        f.update(35)
+        XCTAssertEqual(f.state.apps.count, 1)
+    }
+
+    func testSmallSurfaceRequiresPriorAdmissionAndStillMustBeVisible() {
+        let small = CGRect(x: 50, y: 40, width: 170, height: 100)
+        let row: NSMutableDictionary = [kCGWindowLayer: 0, kCGWindowAlpha: 1, kCGWindowBounds: small.dictionaryRepresentation]
+        XCTAssertNil(WindowServerApp.frame(from: row, retaining: false))
+        XCTAssertEqual(WindowServerApp.frame(from: row, retaining: true), small)
+        row[kCGWindowAlpha] = 0
+        XCTAssertNil(WindowServerApp.frame(from: row, retaining: true))
+    }
+
+    @MainActor func testFallbackPreservesPinBadgeAndUnpinCommand() throws {
+        var f = FallbackFixture()
+        try f.admit()
+        try withController { c in
+            let display = try XCTUnwrap(DisplayState.read().first { $0.geometry.id == CGMainDisplayID() })
+            c.displays = [display]
+            c.settings.pinnedTaskbarApps = ["test.fixture"]
+            c.settings.taskbarNotificationBadges = true
+            c.badgeReader.badges = ["test.fixture": "5"]
+            c.fallback = f.state
+            let bar = c.makePanel(display: display)
+            c.panels[display.geometry.id] = bar
+            c.renderPanel(bar, on: display, space: 10, preparing: true)
+            XCTAssertEqual(bar.buttons.count, 1)
+            let button = try XCTUnwrap(bar.buttons.first)
+            XCTAssertEqual(button.notificationBadge, "5")
+            let unpin = try XCTUnwrap(button.context?().items.first { $0.title == L10n.tr("Unpin from Taskbar") })
+            unpin.perform()
+            XCTAssertTrue(c.settings.pinnedTaskbarApps.isEmpty)
+        }
+    }
+
+    func testTransparentOverlayDoesNotMaskDocumentOrBecomeAnApp() throws {
+        var f = FallbackFixture()
+        let document = f.scan.fallbackSurfaces[42]!
+        f.observe(8)
+        f.scan.fallbackSurfaces[42]! += document
+        f.update(0)
+        let capture = try XCTUnwrap(f.update(1))
+        XCTAssertTrue(f.state.complete(token: capture, evidence: .clear))
+        f.update(2)
+        XCTAssertTrue(f.state.apps.isEmpty)
+        let request = try XCTUnwrap(f.update(3))
+        XCTAssertTrue(f.state.complete(token: request, evidence: .visible))
+        f.update(4)
+        XCTAssertEqual(f.state.apps.values.first?.identity.windowID, 7)
+        f.scan.windows = [makeWindow(7)]
+        f.update(5)
+        XCTAssertTrue(f.state.apps.isEmpty)
+    }
+
+    func testFallbackDistinguishesUnscannedFromSuccessfulEmptyAXList() throws {
+        var f = FallbackFixture()
+        try f.admit()
+        f.scan.frontPID = 31
+        f.scan.failedWindowLists = []
+        f.scan.processLaunches = [31: 1]
+        f.scan.fallbackSurfaces = [:]
+        f.scan.serverWindowIDs = nil
+        f.update(3)
+        XCTAssertEqual(f.state.apps.count, 1)
+        f.scan.processLaunches = [42: 1]
+        f.scan.successfulPIDs = [42]
+        f.update(4)
+        XCTAssertTrue(f.state.apps.isEmpty)
+    }
+
+    func testOffSpaceFallbackAndOrderedOutWindow() throws {
+        var f = FallbackFixture()
+        f.active = [:]
+        f.update(-2)
+        XCTAssertNil(f.update(-1))
+        f.active = [1: 10]
+        try f.admit()
+        f.active = [1: 11]
+        f.observe(onScreen: false)
+        f.update(3)
+        XCTAssertEqual(f.state.apps.count, 1)
+        f.active = [1: 10]
+        f.update(4)
+        XCTAssertTrue(f.state.apps.isEmpty)
+    }
+
+    func testFallbackCannotSurviveProcessReuseOrWindowDisappearance() throws {
+        var f = FallbackFixture()
+        try f.admit()
+        var relaunched = f
+        relaunched.scan.processLaunches = [42: 2]
+        relaunched.scan.fallbackSurfaces = [:]
+        relaunched.update(3)
+        XCTAssertTrue(relaunched.state.apps.isEmpty)
+        f.scan.serverWindowIDs = []
+        f.scan.fallbackSurfaces = [:]
+        f.update(3)
+        XCTAssertTrue(f.state.apps.isEmpty)
+    }
+
     @MainActor func testWindowEligibilityAndContentAdmission() throws {
         let id = WindowIdentity(pid: 42, launched: 1, windowID: 7)
         var history = WindowEligibilityHistory()

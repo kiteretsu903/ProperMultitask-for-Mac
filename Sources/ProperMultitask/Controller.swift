@@ -83,6 +83,7 @@ import TaskbarCore
     var badgeTimer: Timer?
     var displays: [DisplayState] = []
     var windows: [TrackedWindow] = []
+    var fallback = WindowServerFallback()
     private(set) var appIcons: [TaskbarAppIdentity:NSImage] = [:]
     private var pinnedIcons: [String:NSImage] = [:]
     var onStatusMenuChange: (() -> Void)?
@@ -837,6 +838,7 @@ import TaskbarCore
         hasRenderedInitialScan = false
     }
     private func disableTaskbarSurface() {
+        fallback = WindowServerFallback()
         cancelPendingHover()
         preview.hide(animated: false)
         runningApps.hide(animated: false)
@@ -1215,7 +1217,8 @@ import TaskbarCore
         panel: BarPanel
     ) -> [(pinnedBundleID: String?, members: [TrackedWindow])] {
         let allCurrent = taskbarWindows(on: display, space: activeSpace(for: display))
-        let computed = computeTaskbarLayout(display: display, panel: panel, allCurrent: allCurrent)
+        let computed = computeTaskbarLayout(display: display, panel: panel, allCurrent: allCurrent,
+            fallbackApps: visibleFallbackApps(on: display, space: activeSpace(for:display)))
         return computed.layout.items.compactMap { item in
             if item.windows.isEmpty {
                 let otherDesktopMembers = windows.filter { $0.bundleID == item.app }
@@ -1277,7 +1280,7 @@ import TaskbarCore
             }
             var slotNumber = 0
             for button in panel.buttons {
-                if button.reorderItem != nil, slotNumber < 9 {
+                if button.hasShortcutSlot, slotNumber < 9 {
                     slotNumber += 1
                     button.setShortcutBadge(registeredSlots.contains(slotNumber) ? slotNumber : nil, animated: true)
                 } else {
@@ -1707,10 +1710,10 @@ import TaskbarCore
             }
         }
         let removed = Set(windows.filter { $0.identity.pid == pid }.map(\.identity))
-        guard !removed.isEmpty else { return false }
+        guard !removed.isEmpty || fallback.apps.values.contains(where: { $0.identity.pid == pid }) else { return false }
         let started = ProcessInfo.processInfo.systemUptime
         var result = WindowScan(windows: windows.filter { $0.identity.pid != pid },successfulPIDs: [],
-            runningPIDs: Set(windows.map(\.identity.pid)).subtracting([pid]),activeSpaces: activeSpaces,
+            runningPIDs: Set(windows.map(\.identity.pid)).union(fallback.apps.values.map(\.identity.pid)).subtracting([pid]),activeSpaces: activeSpaces,
             confirmedClosed: removed,serverWindowIDs: nil,fullscreenSurfaces: nil,frontPID: nil,presentingPID: nil)
         result.appIcons = appIcons.filter { $0.key.pid != pid }
         result.lifecycleOnly = true
@@ -1759,6 +1762,7 @@ import TaskbarCore
             if settings.windowGesturesEnabled { windowGesture.refreshEngineStateIfChanged() }
             settingsWindow?.updateStatus()
             service.resetObservers()
+            fallback = WindowServerFallback()
             verifiedWindowLaunches.removeAll()
             if settings.taskbarEnabled {
                 if settings.runningAppsEnabled || runningApps.isVisible {
@@ -1788,7 +1792,7 @@ import TaskbarCore
         let revision = spaceRevision
         let inventory = inventoryRevision
         let feedback = focusFeedbackRevision
-        service.scan(pids: requestedPIDs) { [weak self] result in
+        service.scan(pids: requestedPIDs, fallback: fallback) { [weak self] result in
             guard let self else { return }
             self.scanInFlight = false; self.scanCount += 1
             let commit = ProcessInfo.processInfo.systemUptime
@@ -1975,6 +1979,30 @@ import TaskbarCore
         windowOrder.reconcile(next.map { LayoutItem(app: $0.bundleID,windows: [$0.token]) })
         if windowOrder != previousOrder { persistWindowOrder() }
         updateSpaceDestinations(nextSpaces,states: result.spaceStates)
+        let previousFallback = fallback.apps
+        if !result.fallbackSurfaces.isEmpty || !fallback.isEmpty {
+            var active: [UInt32:UInt64] = [:]
+            for display in displays where pendingSpaceTransitions[display.geometry.id] == nil {
+                if let state = display.spaceValue(in: result.spaceStates,separateSpaces: separateSpaces), state.kind == .desktop {
+                    active[display.geometry.id] = state.id
+                }
+            }
+            let previousDeadline = fallback.confirmation?.deadline
+            let now = ProcessInfo.processInfo.systemUptime
+            if let request = fallback.update(result, windows: next, excluded: Set(settings.excludedTaskbarApps),
+                displays: displays.map(\.geometry), active: active, now: now) {
+                service.contentBroker.enqueue(request.id,token:request.token) { [weak self] evidence in
+                    guard let self, self.fallback.complete(token:request.token,evidence:evidence) else { return }
+                    self.scheduleRefresh(.init(.content,window:request.id))
+                }
+            } else if let confirmation = fallback.confirmation, confirmation.deadline != previousDeadline {
+                // Discovery retries may already have ended while the app was in the background.
+                DispatchQueue.main.asyncAfter(deadline: .now() + (confirmation.deadline - now)) { [weak self] in
+                    guard let self, self.fallback.confirmation?.deadline == confirmation.deadline else { return }
+                    self.scheduleRefresh(.init(.validation, window: confirmation.id))
+                }
+            }
+        }
         let nextByIdentity = Dictionary(uniqueKeysWithValues: next.map { ($0.identity,$0) })
         let changedWindows = (Array(previousByIdentity.values)+next).filter {
             previousByIdentity[$0.identity] != nextByIdentity[$0.identity]
@@ -2069,7 +2097,7 @@ import TaskbarCore
             if shouldHideBar(on: id) { return panel.targetPresented }
             return !panel.targetPresented || !panel.isVisible || !panel.isOnActiveSpace
         }
-        if !hasRenderedInitialScan || inventoryChanged || oldHiddenDisplays != fullscreenHiddenDisplays ||
+        if !hasRenderedInitialScan || inventoryChanged || previousFallback != fallback.apps || oldHiddenDisplays != fullscreenHiddenDisplays ||
             oldSpaceTransitions != pendingSpaceTransitions || iconsChanged || revealChanged || desktopsChanged ||
             runningAppsBadgeChanged || presentationNeedsRender {
             hasRenderedInitialScan = true
@@ -2567,10 +2595,17 @@ import TaskbarCore
         settingsWindow?.updateStatus()
         scheduleDesktopPreparation()
     }
+    func visibleFallbackApps(on display: DisplayState, space: UInt64?) -> [String:WindowServerApp] {
+        fallback.apps.filter { bundle, app in
+            !settings.excludedTaskbarApps.contains(bundle) &&
+            Geometry.owner(of:app.frame,displays:displays.map(\.geometry))?.id == display.geometry.id &&
+            SpaceFilter.includes(windowSpaces:app.spaces,activeSpace:space,allSpaces:settings.allSpaces)
+        }
+    }
     private func computeTaskbarLayout(
         display: DisplayState,
         panel: BarPanel,
-        allCurrent: [TrackedWindow]
+        allCurrent: [TrackedWindow], fallbackApps: [String:WindowServerApp]
     ) -> (
         layout: BarLayout,
         windowByToken: [String: TrackedWindow],
@@ -2639,7 +2674,7 @@ import TaskbarCore
         let iconOnlyApps = Set(settings.taskbarAppDisplayOverrides.filter { $0.value == .iconOnly }.keys)
         let dividerMetrics = TaskbarPinnedDivider.metrics(for: style)
         let layout = LayoutEngine.layout(
-            pinnedInputs + unpinnedInputs,
+            pinnedInputs + unpinnedInputs + fallbackApps.keys.sorted().filter { !pinnedSet.contains($0) }.map { LayoutItem(app:$0,windows:[]) },
             available: max(0, barRight - x) / scale,
             previousGroups: panel.groups,
             spacing: gap / scale,
@@ -2747,7 +2782,8 @@ import TaskbarCore
         panel.stickiesButton.text = ""
         panel.stickiesButton.frame = NSRect(x: metrics.leadingInset + shelfSpace + runningAppsSpace, y: buttonY, width: buttonHeight, height: buttonHeight)
         panel.stickiesButton.selected = stickiesEnabled && !preparing && stickies.isLockedOpen && stickies.displayID == display.geometry.id
-        let computed = computeTaskbarLayout(display: display, panel: panel, allCurrent: allCurrent)
+        let fallbackApps = visibleFallbackApps(on:display,space:space)
+        let computed = computeTaskbarLayout(display: display, panel: panel, allCurrent: allCurrent, fallbackApps:fallbackApps)
         let leadingSpace = computed.leadingSpace
         var x = metrics.leadingInset + leadingSpace
         let pinnedIDs = computed.pinnedIDs
@@ -2796,6 +2832,23 @@ import TaskbarCore
                 placedDivider = true
             }
             if isPinned { sawPinned = true }
+            if !isPinned, let app = fallbackApps[item.app] {
+                let key = "fallback-\(app.identity.token)"
+                let b = reusable.removeValue(forKey:key) ?? TaskButton()
+                b.frame = NSRect(x:x,y:buttonY,width:layout.widths[i]*scale,height:buttonHeight)
+                b.icon = appIcons[TaskbarAppIdentity(app.identity)] ?? TaskbarIconCache.fallbackApplicationIcon
+                b.compactContent = layout.collapsedToIcons || settings.taskbarAppDisplayOverrides[item.app] == .iconOnly
+                b.text = b.compactContent ? "" : app.name
+                b.selected = app.focused
+                b.setAccessibilityIdentifier(key)
+                b.setAccessibilityLabel(app.name)
+                b.toolTip = app.name
+                b.isFallbackApp = true
+                b.clicked = { app.runningApplication?.activate() }
+                if b.superview == nil { panel.background.controls.addSubview(b) }
+                panel.buttons.append(b); x += layout.widths[i]*scale+gap
+                continue
+            }
             if item.windows.isEmpty {
                 let bundleID = item.app
                 let otherDesktopMembers = windows.filter { $0.bundleID == bundleID }
@@ -2804,14 +2857,15 @@ import TaskbarCore
                 let key = "pinned-\(bundleID)"
                 let b = reusable.removeValue(forKey: key) ?? TaskButton()
                 b.frame = NSRect(x: x,y: buttonY,width: layout.widths[i]*scale,height: buttonHeight)
-                b.icon = otherDesktopMembers.first.flatMap { appIcons[TaskbarAppIdentity($0.identity)] } ?? pinnedIcon(for: bundleID) ?? TaskbarIconCache.fallbackApplicationIcon
+                let owner = fallbackApps[bundleID]?.identity ?? otherDesktopMembers.first?.identity
+                b.icon = owner.flatMap { appIcons[TaskbarAppIdentity($0)] } ?? pinnedIcon(for: bundleID) ?? TaskbarIconCache.fallbackApplicationIcon
                 b.text = ""; b.count = 1; b.notificationBadge = badge
                 b.isMergedApp = false; b.compactContent = true
                 b.pinnedBundleID = bundleID
                 b.reorderItem = item
                 b.targetTokens = otherDesktopMembers.map(\.token)
                 configureReorderCallbacks(for: b)
-                b.selected = false
+                b.selected = fallbackApps[bundleID]?.focused == true
                 let (appName, running) = pinnedAppStatus(for: bundleID)
                 b.showsRunningIndicator = running
                 b.setAccessibilityLabel(running ? L10n.fmt("%@, running", appName) : appName)
@@ -2940,7 +2994,7 @@ import TaskbarCore
             b.pinnedBundleID = nil; b.reorderItem = nil; b.targetTokens = []; b.selected = false
             b.setAccessibilityLabel(L10n.tr("More items"))
             let hasOverflowStubs = layout.overflow.contains { $0.windows.isEmpty }
-            let overflowPinnedItems = layout.overflow.filter { pinnedSet.contains($0.app) }
+            let overflowAppItems = layout.overflow.filter { pinnedSet.contains($0.app) || $0.windows.isEmpty }
             let overflowUnpinnedWindows = layout.overflow.filter { !pinnedSet.contains($0.app) }.flatMap(\.windows).compactMap { windowByToken[$0] }
             let overflowWindows = layout.overflow.flatMap(\.windows).compactMap { windowByToken[$0] }
             if !hasOverflowStubs {
@@ -2948,7 +3002,7 @@ import TaskbarCore
             } else {
                 b.clicked = { [weak self,weak b] in
                     guard let self, let b else { return }
-                    self.presentOverflowMenu(pinnedItems: overflowPinnedItems,unpinnedWindows: overflowUnpinnedWindows,windowByToken: windowByToken,button: b)
+                    self.presentOverflowMenu(appItems: overflowAppItems,fallbackApps:fallbackApps,unpinnedWindows: overflowUnpinnedWindows,windowByToken: windowByToken,button: b)
                 }
             }
             if b.superview == nil { panel.background.controls.addSubview(b) }; panel.buttons.append(b)
@@ -3005,7 +3059,7 @@ import TaskbarCore
         let registeredSlots = globalShortcut.registeredSlotNumbers
         var slotCounter = 0
         for button in panel.buttons {
-            if !preparing, slotBadgeDisplayID == display.geometry.id, button.reorderItem != nil, slotCounter < 9 {
+            if !preparing, slotBadgeDisplayID == display.geometry.id, button.hasShortcutSlot, slotCounter < 9 {
                 slotCounter += 1
                 button.setShortcutBadge(registeredSlots.contains(slotCounter) ? slotCounter : nil, animated: false)
             } else {
@@ -3885,6 +3939,7 @@ import TaskbarCore
         return prepared
     }
     private func pinnedAppStatus(for bundleID: String) -> (name: String, running: Bool) {
+        if let app = fallback.apps[bundleID] { return (app.name,true) }
         if let window = windows.first(where: { $0.bundleID == bundleID }) { return (window.appName,true) }
         let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
         if let name = app?.localizedName, !name.isEmpty { return (name,true) }
@@ -3993,10 +4048,12 @@ import TaskbarCore
         map[bundleID] = override
         settings.taskbarAppDisplayOverrides = map
     }
-    private func presentOverflowMenu(pinnedItems: [LayoutItem], unpinnedWindows: [TrackedWindow], windowByToken: [String:TrackedWindow], button: TaskButton) {
+    private func presentOverflowMenu(appItems: [LayoutItem], fallbackApps: [String:WindowServerApp], unpinnedWindows: [TrackedWindow], windowByToken: [String:TrackedWindow], button: TaskButton) {
         var menu = AppMenu()
-        for item in pinnedItems {
-            if item.windows.isEmpty {
+        for item in appItems {
+            if let app = fallbackApps[item.app] {
+                menu.command(app.name) { app.runningApplication?.activate() }
+            } else if item.windows.isEmpty {
                 let bundleID = item.app
                 menu.command(pinnedAppStatus(for: bundleID).name) { [weak self] in
                     guard let self else { return }
@@ -4022,6 +4079,10 @@ import TaskbarCore
         overflowMenuPresenter.popUp(menu,at: NSPoint(x: button.bounds.midX,y: button.bounds.midY),for: button)
     }
     private func openPinnedApp(_ bundleID: String) {
+        if let app = fallback.apps[bundleID] {
+            app.runningApplication?.activate()
+            return
+        }
         let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
         // Opening a running app lets it handle reopen, including creating a window.
         guard let url = app?.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
@@ -4353,7 +4414,9 @@ import TaskbarCore
             return members.count == 1 ? contextMenu(first,pinned: true) : mergedContextMenu(members,pinned: true)
         }
         var menu = AppMenu()
-        let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
+        let app: NSRunningApplication?
+        if let candidate = fallback.apps[bundleID] { app = candidate.runningApplication }
+        else { app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first }
         let url = app?.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
         menu.command(L10n.tr("Open"),enabled: url != nil) { [weak self] in self?.openPinnedApp(bundleID) }
         appendAppCommands(to: &menu,bundleID: bundleID,pinned: true,url: url)

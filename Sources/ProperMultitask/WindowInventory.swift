@@ -96,3 +96,128 @@ extension WindowScan {
         return result
     }
 }
+
+// A surface is evidence for activating its application, never a window action target.
+struct WindowServerApp: Equatable {
+    let identity: WindowIdentity
+    let bundleID: String
+    let name: String
+    let frame: CGRect
+    let spaces: [UInt64]
+    let onScreen: Bool
+    let focused: Bool
+
+    static func frame(from row: NSDictionary, retaining: Bool) -> CGRect? {
+        guard (row[kCGWindowLayer] as? NSNumber)?.intValue == 0,
+              let alpha = (row[kCGWindowAlpha] as? NSNumber)?.doubleValue, alpha > 0,
+              let bounds = row[kCGWindowBounds] as? NSDictionary,
+              let frame = CGRect(dictionaryRepresentation: bounds), !frame.isEmpty,
+              retaining || (frame.size.width >= 320 && frame.size.height >= 180) else { return nil }
+        return frame
+    }
+
+    var runningApplication: NSRunningApplication? {
+        guard let app = NSRunningApplication(processIdentifier: identity.pid),
+              ProcessLaunch.matches(identity,app: app) else { return nil }
+        return app
+    }
+}
+
+struct WindowServerFallback {
+    private enum Inspection: Equatable {
+        case waiting(until: TimeInterval), capturing(UUID, retry: Bool), retry, visible, rejected
+    }
+    private var pending: (id: WindowIdentity, inspection: Inspection)?
+    private var clearSurfaces = Set<WindowIdentity>()
+    private(set) var apps: [String:WindowServerApp] = [:]
+
+    var isEmpty: Bool { pending == nil && apps.isEmpty && clearSurfaces.isEmpty }
+
+    var confirmation: (id: WindowIdentity, deadline: TimeInterval)? {
+        guard let pending, case .waiting(let deadline) = pending.inspection else { return nil }
+        return (pending.id, deadline)
+    }
+
+    var capturing: WindowIdentity? {
+        guard case .capturing = pending?.inspection else { return nil }
+        return pending?.id
+    }
+
+    mutating func complete(token: UUID, evidence: WindowContentEvidence) -> Bool {
+        guard let current = pending, case .capturing(token, let retry) = current.inspection else { return false }
+        switch evidence {
+        case .visible: pending?.inspection = .visible
+        case .clear:
+            // A transparent overlay may be in front of a real document.
+            clearSurfaces.insert(current.id)
+            pending = nil
+        case .unavailable:
+            // Only the next ordinary observation may retry. Never schedule scans on failure.
+            pending?.inspection = retry ? .rejected : .retry
+            return false
+        }
+        return true
+    }
+
+    // Only accepted scans may advance discovery. A capture result requires another
+    // live observation before publication, including a fresh AX enumeration failure.
+    mutating func update(_ scan: WindowScan, windows: [TrackedWindow], excluded: Set<String>,
+                         displays: [DisplayGeometry], active: [UInt32:UInt64], now: TimeInterval)
+        -> (id: WindowIdentity, token: UUID)? {
+        let known = Set(windows.map(\.bundleID)).union(excluded)
+        func enumerated(_ pid: Int32) -> Bool {
+            !scan.lifecycleOnly && scan.processLaunches[pid] != nil && !scan.failedWindowLists.contains(pid)
+        }
+        for (bundle,app) in apps {
+            let id = app.identity
+            if known.contains(bundle) || !scan.runningPIDs.contains(id.pid) ||
+                scan.processLaunches[id.pid].map({ $0 != id.launched }) == true ||
+                enumerated(id.pid) || scan.serverWindowIDs?.contains(id.windowID) == false {
+                apps[bundle] = nil
+                continue
+            }
+            guard let observations = scan.fallbackSurfaces[id.pid] else { continue }
+            guard let current = observations.first(where: { $0.identity == id }),
+                  let owner = Geometry.owner(of:current.frame,displays:displays) else {
+                apps[bundle] = nil
+                continue
+            }
+            // A closed AppKit window may keep an ordered-out backing surface.
+            // Only confirmed membership elsewhere explains an off-screen surface.
+            guard let space = active[owner.id], !current.spaces.isEmpty else { continue }
+            apps[bundle] = current.onScreen || !current.spaces.contains(space) ? current : nil
+        }
+        clearSurfaces = clearSurfaces.filter {
+            scan.runningPIDs.contains($0.pid) && !enumerated($0.pid) &&
+                (scan.lifecycleOnly || scan.frontPID == $0.pid) && scan.serverWindowIDs?.contains($0.windowID) != false
+        }
+        guard !scan.lifecycleOnly else { return nil }
+        if let id = pending?.id, scan.frontPID != id.pid || !scan.runningPIDs.contains(id.pid) ||
+            scan.serverWindowIDs?.contains(id.windowID) == false { pending = nil }
+        guard let pid = scan.frontPID else { return nil }
+        if enumerated(pid) { pending = nil; return nil }
+        guard scan.failedWindowLists.contains(pid), let candidates = scan.fallbackSurfaces[pid] else { return nil }
+        guard let app = candidates.first(where: {
+            guard $0.onScreen, !clearSurfaces.contains($0.identity), let owner = Geometry.owner(of:$0.frame,displays:displays),
+                  let space = active[owner.id] else { return false }
+            return $0.spaces.contains(space)
+        }), !known.contains(app.bundleID), apps[app.bundleID] == nil else {
+            pending = nil
+            return nil
+        }
+        if pending?.id != app.identity { pending = (app.identity,.waiting(until: now + 0.45)) }
+        switch pending?.inspection {
+        case .waiting(let deadline) where now < deadline:
+            break
+        case .waiting, .retry:
+            let token = UUID()
+            pending = (app.identity,.capturing(token, retry: pending?.inspection == .retry))
+            return (app.identity,token)
+        case .visible:
+            apps[app.bundleID] = app
+            pending = nil
+        default: break
+        }
+        return nil
+    }
+}
