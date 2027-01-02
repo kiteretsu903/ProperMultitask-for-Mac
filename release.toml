@@ -14,6 +14,7 @@ notary_profile = "notary-C2W74C8UVK"
 [packaging]
 output_dir = "dist"
 dmg_script = "scripts/package-dmg.sh"
+latest_dmg_url = "https://github.com/kiteretsu903/ProperMultitask-for-Mac/releases/latest/download/ProperMultitask.dmg"
 notes_template = "docs/releases/v{version}.md"
 
 [sparkle]
