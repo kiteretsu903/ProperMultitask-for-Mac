@@ -14,6 +14,6 @@ Runtime interoperability with an installed Rectangle app (`com.knollsoft.Rectang
 
 ## Artwork
 
-[Waves for Days](https://unsplash.com/photos/a-close-up-of-a-black-and-blue-background-93fAkG89jPo) by Karsten Winegeart is used as the Night wallpaper in onboarding and settings under the [Unsplash License](https://unsplash.com/license).
+[Teal waves](https://unsplash.com/photos/teal-abstract-waves-with-shadows-QiQqHm8aaUM) by Pawel Czerwinski and [Waves for Days](https://unsplash.com/photos/a-close-up-of-a-black-and-blue-background-93fAkG89jPo) by Karsten Winegeart are used as the light and dark wallpapers in onboarding and settings under the [Unsplash License](https://unsplash.com/license).
 
 [Porcelain](https://unsplash.com/photos/abstract-flowing-shapes-in-pastel-colors-lKEvGdP0Oig), [Apricot](https://unsplash.com/photos/abstract-pastel-render-NwQdzE6uvoE), and [Lagoon](https://unsplash.com/photos/curved-teal-paper-abstract-shapes-848z7lbCjoo) by Pawel Czerwinski appear in the README and social preview under the [Unsplash License](https://unsplash.com/license).

@@ -72,7 +72,8 @@ def bundle_app(sparkle, distribution):
     shutil.copytree(sparkle / 'Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework',
                     framework, symlinks=True)
     shutil.copy2(sparkle / 'LICENSE', resources / 'Sparkle-LICENSE.txt')
-    shutil.copy2("Resources/Night.avif", resources / "Night.avif")
+    for wallpaper in ("Teal.avif", "Night.avif"):
+        shutil.copy2(Path("Resources") / wallpaper, resources / wallpaper)
     shutil.copy2("LICENSE", resources / "LICENSE")
     shutil.copy2("Vendor/GenieWarpMesh/LICENSE", resources / "GenieWarpMesh-LICENSE.txt")
     shutil.copy2("LICENSES/Rectangle.txt", resources / "Rectangle-LICENSE.txt")

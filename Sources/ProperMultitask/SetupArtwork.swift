@@ -2,12 +2,14 @@ import AppKit
 import SwiftUI
 import TaskbarCore
 
-struct NightWallpaper: View {
-    private static let image = Bundle.main.image(forResource: "Night.avif")
+struct DemoWallpaper: View {
+    @Environment(\.colorScheme) private var colorScheme
+    private static let light = Bundle.main.image(forResource: "Teal.avif")
+    private static let dark = Bundle.main.image(forResource: "Night.avif")
 
     var body: some View {
         Color.clear.overlay {
-            if let image = Self.image {
+            if let image = colorScheme == .dark ? Self.dark : Self.light {
                 Image(nsImage: image).resizable().scaledToFill().accessibilityHidden(true)
             }
         }.clipped()
@@ -17,7 +19,7 @@ struct NightWallpaper: View {
 struct ArrangementSample: View {
 
     var body: some View {
-        NightWallpaper()
+        DemoWallpaper()
             .keyframeAnimator(initialValue: CGFloat(0), repeating: true) { field, amount in
                 field.overlay {
                     ForEach([false, true], id: \.self) { pictures in
@@ -53,7 +55,7 @@ struct SetupArtwork: View {
             let configuration = settings.shelfConfiguration
             let scale = min(w * 0.76 / configuration.width, h * 0.60 / configuration.height)
             ZStack {
-                NightWallpaper()
+                DemoWallpaper()
                 FinderSample(height: min(w * 0.64, h * (scene == .dock ? 0.47 : 0.54)))
                     .shadow(color: .black.opacity(0.22), radius: 14, y: 7)
                     .offset(x: panel ? 60 : 0, y: scene == .welcome ? -24 : -12)
@@ -193,7 +195,7 @@ struct Highlights: View {
         VStack(spacing: 16) {
             Text(L10n.tr("You’re all set.")).font(.largeTitle.bold())
             Color.clear.frame(height: 272)
-                .background { if selected != .gestures { NightWallpaper() } }
+                .background { if selected != .gestures { DemoWallpaper() } }
                 .overlay { sample(selected, changed: advanced).id(selected) }
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .allowsHitTesting(false).accessibilityHidden(true)

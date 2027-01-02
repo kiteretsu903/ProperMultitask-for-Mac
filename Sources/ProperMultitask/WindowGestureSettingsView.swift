@@ -463,7 +463,7 @@ struct WindowGestureStageView: View {
         GeometryReader { geometry in
             let dark = colorScheme == .dark
             ZStack(alignment: .topLeading) {
-                NightWallpaper()
+                DemoWallpaper()
 
                 menuBar
 
