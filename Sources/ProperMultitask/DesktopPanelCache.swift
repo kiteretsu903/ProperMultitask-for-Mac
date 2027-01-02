@@ -173,8 +173,15 @@ extension TaskbarController {
                 // Empty desktops also own a persistent surface. Known custom fullscreen
                 // desktops stay hidden until their next active scan classifies them.
                 guard cache.panels[key]?.fullscreenActive != true else { continue }
+                let fallbackApps = visibleFallbackApps(on: display,space: space)
+                let pinnedApps = settings.pinnedTaskbarApps
+                var badges: [String:String] = [:]
+                if settings.taskbarNotificationBadges {
+                    let ids = Set(current.map(\.bundleID) + pinnedApps).union(fallbackApps.keys)
+                    for id in ids { badges[id] = badgeReader.badges[id] }
+                }
                 let snapshot = DesktopPanelContent(windows: current,
-                    fallbackApps: visibleFallbackApps(on: display,space: space),
+                    fallbackApps: fallbackApps,
                     icons: current.map { appIcons[TaskbarAppIdentity($0.identity)].map(ObjectIdentifier.init) },
                     style: settings.barStyle,alignment: settings.barAlignment,buttonWidth: settings.buttonWidth,
                     appPanelEnabled: settings.appPanelEnabled,
@@ -186,8 +193,8 @@ extension TaskbarController {
                     stickiesEnabled:settings.stickiesEnabled,
                     groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,showAppNames: settings.showMergedAppName,
                     notificationBadgesEnabled: settings.taskbarNotificationBadges,
-                    badges: settings.taskbarNotificationBadges ? Dictionary(uniqueKeysWithValues:Set(current.map(\.bundleID) + settings.pinnedTaskbarApps).compactMap { id in badgeReader.badges[id].map { (id,$0) } }) : [:],
-                    pinnedApps: settings.pinnedTaskbarApps,
+                    badges: badges,
+                    pinnedApps: pinnedApps,
                     displayOverrides: settings.taskbarAppDisplayOverrides,
                     autoHide: settings.autoHideTaskbar,
                     contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,

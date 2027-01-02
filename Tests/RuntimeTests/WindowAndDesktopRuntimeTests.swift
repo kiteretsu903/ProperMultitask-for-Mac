@@ -207,6 +207,33 @@ final class WindowAndDesktopRuntimeTests: XCTestCase {
         }
     }
 
+    @MainActor func testBackgroundDesktopUpdatesUnpinnedFallbackBadge() throws {
+        var f = FallbackFixture()
+        try f.admit()
+        try withController { c in
+            let display = try XCTUnwrap(DisplayState.read().first { $0.geometry.id == CGMainDisplayID() })
+            let key = DesktopPanelKey(display: display.geometry.id, space: 10)
+            c.displays = [display]
+            c.activeSpaces = [display.uuid: 11]
+            c.desktopPanelCache.desktops[key.display] = [key.space]
+            c.settings.autoHideTaskbar = true
+            c.settings.allSpaces = false
+            c.settings.taskbarNotificationBadges = true
+            c.settings.taskbarAppDisplayOverrides = ["test.fixture": .iconOnly]
+            c.fallback = f.state
+            c.prepareNextDesktopPanel()
+            let bar = try XCTUnwrap(c.desktopPanelCache.panels[key])
+            let originalSize = try XCTUnwrap(bar.buttons.first).frame.size
+            for badge in ["5", "123", nil] {
+                c.badgeReader.badges["test.fixture"] = badge
+                c.prepareNextDesktopPanel()
+                let button = try XCTUnwrap(bar.buttons.first)
+                XCTAssertEqual(button.notificationBadge, badge)
+                XCTAssertEqual(button.frame.size == originalSize, badge == nil)
+            }
+        }
+    }
+
     @MainActor func testFallbackPreservesPinBadgeAndUnpinCommand() throws {
         var f = FallbackFixture()
         try f.admit()
