@@ -641,7 +641,7 @@ struct TaskbarPlateShape: Shape {
         let geometry = TaskbarControlGeometry(size:bounds.size,style:button.style,text:button.text,count:button.count,
             showsSingleCount:button.showsSingleCount,
             notificationBadge:button.notificationBadge,
-            compact:button.compactContent,launcher:button.isLaunchpadGrid,appIcon:button.reorderItem != nil,
+            compact:button.compactContent,launcher:button.isLaunchpadGrid,appIcon:button.isAppButton,
             displayScale:button.window?.backingScaleFactor ?? button.layer?.contentsScale ?? 1)
         if let overlay = shortcutBadgeOverlay {
             overlay.updateLayout(iconFrame: geometry.icon, containerBounds: bounds, style: button.style)

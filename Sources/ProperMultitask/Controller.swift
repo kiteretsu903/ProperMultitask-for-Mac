@@ -1286,7 +1286,7 @@ import TaskbarCore
             }
             var slotNumber = 0
             for button in panel.buttons {
-                if button.hasShortcutSlot, slotNumber < 9 {
+                if button.isAppButton, slotNumber < 9 {
                     slotNumber += 1
                     button.setShortcutBadge(registeredSlots.contains(slotNumber) ? slotNumber : nil, animated: true)
                 } else {
@@ -2250,7 +2250,7 @@ import TaskbarCore
         if shelfActive {
             badgeReader.refresh()
         } else {
-            var ids = Set(settings.pinnedTaskbarApps)
+            var ids = Set(settings.pinnedTaskbarApps).union(fallback.apps.keys)
             for window in windows { ids.insert(window.bundleID) }
             badgeReader.refresh(for: ids)
         }
@@ -2670,7 +2670,7 @@ import TaskbarCore
         let defaultCompactWidth = buttonHeight / scale
         let activeBadges = settings.taskbarNotificationBadges ? badgeReader.badges : [:]
         var compactWidths: [String: CGFloat] = [:]
-        for bundleID in pinnedIDs where currentByApp[bundleID]?.isEmpty ?? true {
+        for bundleID in pinnedSet.union(fallbackApps.keys) where currentByApp[bundleID] == nil {
             compactWidths[bundleID] = TaskButton.compactCapsuleWidth(
                 count: 1,
                 notificationBadge: activeBadges[bundleID],
@@ -2833,6 +2833,8 @@ import TaskbarCore
         var sawPinned = false
         var placedDivider = false
         var badgedApps: Set<String> = []
+        let badges = settings.taskbarNotificationBadges ? badgeReader.badges : [:]
+        let overrides = settings.taskbarAppDisplayOverrides
         for (i,item) in layout.items.enumerated() {
             let isPinned = pinnedSet.contains(item.app)
             if !isPinned && sawPinned && !placedDivider {
@@ -2846,13 +2848,20 @@ import TaskbarCore
                 placedDivider = true
             }
             if isPinned { sawPinned = true }
+            let rawBadge = badges[item.app]
+            let badge = (rawBadge?.isEmpty == false && badgedApps.insert(item.app).inserted) ? rawBadge : nil
+            let override = overrides[item.app]
+            let merged = layout.collapsedApps.contains(item.app) || override != nil
+            let iconOnly = layout.collapsedToIcons || override == .iconOnly || (merged && !settings.showMergedAppName)
             if !isPinned, let app = fallbackApps[item.app] {
                 let key = "fallback-\(app.identity.token)"
                 let b = reusable.removeValue(forKey:key) ?? TaskButton()
                 b.frame = NSRect(x:x,y:buttonY,width:layout.widths[i]*scale,height:buttonHeight)
                 b.icon = appIcons[TaskbarAppIdentity(app.identity)] ?? TaskbarIconCache.fallbackApplicationIcon
-                b.compactContent = layout.collapsedToIcons || settings.taskbarAppDisplayOverrides[item.app] == .iconOnly
-                b.text = b.compactContent ? "" : app.name
+                b.notificationBadge = badge
+                b.isMergedApp = merged
+                b.compactContent = iconOnly
+                b.text = iconOnly ? "" : app.name
                 b.fallbackBundleID = app.bundleID
                 b.selected = selectedForFeedback(app)
                 b.setAccessibilityIdentifier(key)
@@ -2866,8 +2875,6 @@ import TaskbarCore
             if item.windows.isEmpty {
                 let bundleID = item.app
                 let otherDesktopMembers = windows.filter { $0.bundleID == bundleID }
-                let rawBadge = settings.taskbarNotificationBadges ? badgeReader.badges[bundleID] : nil
-                let badge = (rawBadge?.isEmpty == false && badgedApps.insert(bundleID).inserted) ? rawBadge : nil
                 let key = "pinned-\(bundleID)"
                 let b = reusable.removeValue(forKey: key) ?? TaskButton()
                 b.frame = NSRect(x: x,y: buttonY,width: layout.widths[i]*scale,height: buttonHeight)
@@ -2930,9 +2937,6 @@ import TaskbarCore
             }
             let members = item.windows.compactMap { windowByToken[$0] }
             guard let window = members.first else { continue }
-            let override = settings.taskbarAppDisplayOverrides[window.bundleID]
-            let merged = layout.collapsedApps.contains(window.bundleID) || override != nil
-            let iconOnly = layout.collapsedToIcons || override == .iconOnly || (merged && !settings.showMergedAppName)
             let key = !merged ? "window-\(window.identity.windowID)" : "group-\(window.bundleID)"
             let b: TaskButton
             if let existing = reusable.removeValue(forKey: key) {
@@ -2954,8 +2958,7 @@ import TaskbarCore
             b.frame = NSRect(x: x,y: buttonY,width: layout.widths[i]*scale,height: buttonHeight)
             b.icon = appIcons[TaskbarAppIdentity(window.identity)] ?? (isPinned ? pinnedIcon(for: window.bundleID) : nil) ?? TaskbarIconCache.fallbackApplicationIcon
             b.text = iconOnly ? "" : (merged ? window.appName : (window.title.isEmpty ? window.appName : window.title)); b.count = members.count
-            let rawBadge = settings.taskbarNotificationBadges ? badgeReader.badges[window.bundleID] : nil
-            b.notificationBadge = (rawBadge?.isEmpty == false && badgedApps.insert(window.bundleID).inserted) ? rawBadge : nil
+            b.notificationBadge = badge
             b.isMergedApp = merged
             b.compactContent = iconOnly
             b.pinnedBundleID = isPinned ? window.bundleID : nil
@@ -3076,7 +3079,7 @@ import TaskbarCore
         let registeredSlots = globalShortcut.registeredSlotNumbers
         var slotCounter = 0
         for button in panel.buttons {
-            if !preparing, slotBadgeDisplayID == display.geometry.id, button.hasShortcutSlot, slotCounter < 9 {
+            if !preparing, slotBadgeDisplayID == display.geometry.id, button.isAppButton, slotCounter < 9 {
                 slotCounter += 1
                 button.setShortcutBadge(registeredSlots.contains(slotCounter) ? slotCounter : nil, animated: false)
             } else {

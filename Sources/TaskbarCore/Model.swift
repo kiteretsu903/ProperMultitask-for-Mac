@@ -94,7 +94,8 @@ public enum LayoutEngine {
         let reserve = dividerReserve.isFinite ? max(0, dividerReserve) : 0
         let fallbackCompact = defaultCompactWidth.isFinite ? max(1, defaultCompactWidth) : 32
         let mode: AppMergeMode = groupByApp ? mergeMode : .never
-        let runningApps = Set(input.filter { !$0.windows.isEmpty }.map(\.app))
+        // An unpinned app-only button still follows the running app’s display preferences.
+        let runningApps = Set(input.filter { !$0.windows.isEmpty || !pinnedApps.contains($0.app) }.map(\.app))
         let forced = forcedMergedApps.intersection(runningApps)
         var groups = forced.union(mode == .always ? runningApps :
             (mode == .whenFull ? previousGroups.intersection(runningApps) : []))

@@ -179,6 +179,34 @@ final class WindowAndDesktopRuntimeTests: XCTestCase {
         XCTAssertNil(WindowServerApp.frame(from: row, retaining: true))
     }
 
+    @MainActor func testFallbackKeepsCompactBadgeLayoutThroughAXRecovery() throws {
+        var f = FallbackFixture()
+        try f.admit()
+        try withController { c in
+            let display = try XCTUnwrap(DisplayState.read().first { $0.geometry.id == CGMainDisplayID() })
+            c.displays = [display]
+            c.settings.mergeMode = .always
+            c.settings.showMergedAppName = false
+            c.settings.taskbarNotificationBadges = true
+            c.badgeReader.badges = ["test.fixture": "23"]
+            c.fallback = f.state
+            let bar = c.makePanel(display: display)
+            c.panels[display.geometry.id] = bar
+            c.renderPanel(bar, on: display, space: 10, preparing: true)
+            let fallback = try XCTUnwrap(bar.buttons.first)
+            XCTAssertTrue(fallback.text.isEmpty)
+            XCTAssertEqual(fallback.notificationBadge, "23")
+            let size = fallback.frame.size
+
+            c.fallback = WindowServerFallback()
+            c.windows = [makeWindow(7, spaces: [10])]
+            c.renderPanel(bar, on: display, space: 10, preparing: true)
+            let restored = try XCTUnwrap(bar.buttons.first)
+            XCTAssertEqual(restored.frame.size, size)
+            XCTAssertEqual(restored.notificationBadge, "23")
+        }
+    }
+
     @MainActor func testFallbackPreservesPinBadgeAndUnpinCommand() throws {
         var f = FallbackFixture()
         try f.admit()
