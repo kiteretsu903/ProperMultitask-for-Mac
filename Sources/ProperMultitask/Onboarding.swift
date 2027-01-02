@@ -219,8 +219,7 @@ private struct SetupPages: View {
                                     }.frame(maxWidth: 350).padding(.top, 6)
                                 }
                             case .highlights:
-                                Highlights(model: model, gestureUnavailableReason: setup.gestureUnavailableReason,
-                                           customizing: showModules)
+                                Highlights(model: model, customizing: showModules)
                                     .padding(.top, 34).padding(.horizontal, 24)
                             }
                         }.frame(maxWidth: .infinity).padding(.bottom, 8)
@@ -285,6 +284,19 @@ private struct SetupPages: View {
             Text(L10n.tr("Make It Yours")).font(.largeTitle.bold())
             DockPreferenceRow(settings: settings)
             Divider()
+            Picker(L10n.tr("Appearance"), selection: Binding(
+                get: { settings.shelfAppearance },
+                set: { appearance in
+                    settings.shelfAppearance = appearance
+                    settings.theme = switch appearance {
+                    case .light: "white"
+                    case .dark: "black"
+                    case .system: "system"
+                    }
+                }
+            )) {
+                ForEach([ShelfAppearance.light, .dark, .system], id: \.self) { Text($0.title).tag($0) }
+            }.pickerStyle(.segmented)
             Picker(L10n.tr("Taskbar Size"), selection: model.binding(\Settings.barSize)) {
                 ForEach(TaskbarSize.allCases, id: \.self) { size in Text(size.title).tag(size) }
             }.pickerStyle(.segmented)

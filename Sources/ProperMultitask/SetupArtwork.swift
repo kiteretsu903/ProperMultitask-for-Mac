@@ -53,21 +53,24 @@ struct SetupArtwork: View {
             let w = proxy.size.width
             let settings = model.settings
             let configuration = settings.shelfConfiguration
-            let scale = min(w * 0.76 / configuration.width, h * 0.60 / configuration.height)
+            let scale = min(w * (scene == .dock ? 0.90 : 0.76) / configuration.width, h * 0.60 / configuration.height)
+            let showPanel = scene == .dock || panel
             ZStack {
                 DemoWallpaper()
-                FinderSample(height: min(w * 0.64, h * (scene == .dock ? 0.47 : 0.54)))
-                    .shadow(color: .black.opacity(0.22), radius: 14, y: 7)
-                    .offset(x: panel ? 60 : 0, y: scene == .welcome ? -24 : -12)
-                    .opacity(panel ? 0.13 : 1)
-                if scene == .welcome {
+                if scene != .dock {
+                    FinderSample(height: min(w * 0.64, h * 0.54))
+                        .shadow(color: .black.opacity(0.22), radius: 14, y: 7)
+                        .offset(x: panel ? 60 : 0, y: scene == .welcome ? -24 : -12)
+                        .opacity(panel ? 0.13 : 1)
+                }
+                if scene != .windows {
                     PanelCanvasSample(configuration: configuration, appearance: settings.shelfAppearance,
                                       style: settings.style, motion: settings.shelfAnimation)
                         .frame(width: configuration.width, height: configuration.height)
                         .clipShape(RoundedRectangle(cornerRadius: configuration.height * 0.06, style: .continuous))
                         .scaleEffect(scale).frame(width: w, height: h * 0.60)
-                        .scaleEffect(panel ? 1 : 0.82, anchor: .bottom)
-                        .opacity(panel ? 1 : 0)
+                        .scaleEffect(showPanel ? 1 : 0.82, anchor: .bottom)
+                        .opacity(showPanel ? 1 : 0)
                         .offset(y: -h * 0.085)
                 }
                 let barWidth = scene == .dock ? w - 32 : w
@@ -99,24 +102,15 @@ struct SetupArtwork: View {
 }
 
 private enum Highlight: Int, CaseIterable {
-    case taskbar, panel, switcher, gestures, clipboard
+    case taskbar, panel, switcher, stickies, clipboard
 
     var page: SettingsPage {
         switch self {
         case .taskbar: .taskbar
         case .panel: .launchpad
         case .switcher: .switcher
-        case .gestures: .gestures
+        case .stickies: .stickies
         case .clipboard: .clipboard
-        }
-    }
-
-    var key: ReferenceWritableKeyPath<Settings, Bool> {
-        switch self {
-        case .taskbar, .clipboard: \.taskbarEnabled
-        case .panel: \.appPanelEnabled
-        case .switcher: \.windowSwitcherEnabled
-        case .gestures: \.windowGesturesEnabled
         }
     }
 }
@@ -125,11 +119,16 @@ struct ModuleChoices: View {
     @ObservedObject var model: SettingsPanelModel
     let gestureUnavailableReason: String?
 
+    private static let modules: [(page: SettingsPage, key: ReferenceWritableKeyPath<Settings, Bool>)] = [
+        (.taskbar, \.taskbarEnabled), (.launchpad, \.appPanelEnabled),
+        (.switcher, \.windowSwitcherEnabled), (.gestures, \.windowGesturesEnabled)
+    ]
+
     var body: some View {
         VStack(spacing: 10) {
-            ForEach(Highlight.allCases.filter { $0.page.isModule }, id: \.self) { module in
-                if module != .taskbar { Divider() }
-                let unavailable = module == .gestures ? gestureUnavailableReason : nil
+            ForEach(Self.modules, id: \.page) { module in
+                if module.page != .taskbar { Divider() }
+                let unavailable = module.page == .gestures ? gestureUnavailableReason : nil
                 HStack(spacing: 10) {
                     SettingsSidebarIcon(style: module.page.iconStyle, selected: false,
                                         dimmed: !model.settings[keyPath: module.key])
@@ -152,7 +151,6 @@ struct ModuleChoices: View {
 
 struct Highlights: View {
     @ObservedObject var model: SettingsPanelModel
-    let gestureUnavailableReason: String?
     let customizing: Bool
     @State private var selected = Highlight.taskbar
     @State private var automatic = true
@@ -164,10 +162,14 @@ struct Highlights: View {
         model.keyboardLayout.switcherTitle(for: settings.shortcutSettings.switcherShortcut)
     }
 
+    private func enabled(_ item: Highlight) -> Bool {
+        !model.sidebarDimmed(for: item.page) && (item != .stickies || settings.stickiesEnabled)
+    }
+
     private var detail: String {
-        if selected == .gestures, let gestureUnavailableReason { return gestureUnavailableReason }
+        if selected == .stickies && !settings.taskbarEnabled { return L10n.tr("Stickies requires Taskbar.") }
         if selected == .clipboard && !settings.taskbarEnabled { return L10n.tr("Clipboard requires Taskbar.") }
-        guard settings[keyPath: selected.key] else { return L10n.fmt("%@ is turned off.", selected.page.title) }
+        guard enabled(selected) else { return L10n.fmt("%@ is turned off.", selected.page.title) }
         switch selected {
         case .taskbar: return L10n.tr("Hover over a taskbar button to preview its window.")
         case .panel:
@@ -180,10 +182,7 @@ struct Highlights: View {
             }
             return L10n.tr("Browse, search, organize, and launch installed apps.")
         case .switcher: return L10n.fmt("Switch windows visually with %@.", shortcut)
-        case .gestures:
-            return settings.windowGestureSettings.fingers == 3
-                ? L10n.tr("Point at a window and swipe with three fingers.")
-                : L10n.tr("Point at a window and swipe with four fingers.")
+        case .stickies: return L10n.tr("Open Stickies from the taskbar to write and edit notes.")
         case .clipboard:
             return model.controller.clipboard.options.enabled
                 ? L10n.tr("Open Clipboard to reuse copied text, images, and files.")
@@ -195,7 +194,7 @@ struct Highlights: View {
         VStack(spacing: 16) {
             Text(L10n.tr("You’re all set.")).font(.largeTitle.bold())
             Color.clear.frame(height: 272)
-                .background { if selected != .gestures { DemoWallpaper() } }
+                .background { DemoWallpaper() }
                 .overlay { sample(selected, changed: advanced).id(selected) }
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .allowsHitTesting(false).accessibilityHidden(true)
@@ -230,7 +229,7 @@ struct Highlights: View {
                         let items = Highlight.allCases
                         for offset in 1..<items.count {
                             let next = items[(selected.rawValue + offset) % items.count]
-                            if settings[keyPath: next.key] {
+                            if enabled(next) {
                                 selected = next
                                 return
                             }
@@ -263,7 +262,8 @@ struct Highlights: View {
                     .background(TaskbarBackdropMaterial(style: bar))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay { DemoPointer().offset(x: changed ? 12 : 112, y: changed ? 0 : -54) }
-            }.environment(\.colorScheme, bar.dark ? .dark : .light)
+                    .environment(\.colorScheme, bar.dark ? .dark : .light)
+            }
         case .panel:
             let config = settings.shelfConfiguration
             PanelCanvasSample(configuration: config, appearance: settings.shelfAppearance,
@@ -281,31 +281,38 @@ struct Highlights: View {
                 }
             }.fixedSize().offset(y: -13)
             Text(shortcut).font(.headline).foregroundStyle(.white).offset(y: 105)
-        case .gestures:
-            WindowGestureStageView(settings: settings.windowGestureSettings,
-                                   resolvedEngine: model.controller.windowGesture.resolvedEngine,
-                                   hoveredDirection: nil)
-        case .clipboard:
+        case .stickies, .clipboard:
             let bar = settings.barStyle
-            let clipboard = model.controller.clipboard
-            let width = 3 * clipboard.cardStride + 2 * StickyStripLayout.chromeInset
-            let height = (clipboard.options.height ?? clipboard.options.width)
-                + 2 * (PreviewLayout.selectionInset + StickyStripLayout.chromeInset)
             GeometryReader { proxy in
-                let scale = min((proxy.size.width - 32) / width, (proxy.size.height - bar.metrics.barHeight - 32) / height)
                 VStack(spacing: 8) {
                     ZStack {
                         FinderSample(height: 154, layout: .documents)
                             .shadow(radius: 6, y: 4)
                             .opacity(changed ? 0 : 1)
-                        ClipboardSample(model: clipboard, highlightLink: pointingAtLink)
-                            .frame(width: width, height: height)
-                            .scaleEffect(scale * (changed ? 1 : 0.94), anchor: .bottom)
-                            .frame(width: width * scale, height: height * scale, alignment: .bottom)
+                        Group {
+                            if item == .stickies {
+                                StickySample(size: .standard, height: 154, dark: style.dark)
+                                    .shadow(radius: 6, y: 4)
+                                    .scaleEffect(changed ? 1 : 0.94, anchor: .bottom)
+                            } else {
+                                let clipboard = model.controller.clipboard
+                                let width = 3 * clipboard.cardStride + 2 * StickyStripLayout.chromeInset
+                                let height = (clipboard.options.height ?? clipboard.options.width)
+                                    + 2 * (PreviewLayout.selectionInset + StickyStripLayout.chromeInset)
+                                let scale = min((proxy.size.width - 32) / width,
+                                                (proxy.size.height - bar.metrics.barHeight - 32) / height)
+                                ClipboardSample(model: clipboard, highlightLink: pointingAtLink)
+                                    .frame(width: width, height: height)
+                                    .scaleEffect(scale * (changed ? 1 : 0.94), anchor: .bottom)
+                                    .frame(width: width * scale, height: height * scale, alignment: .bottom)
+                            }
+                        }
+                            .environment(\.colorScheme, style.dark ? .dark : .light)
                             .opacity(changed ? 1 : 0)
                             .animation(.smooth(duration: 0.32).delay(changed ? 0.5 : 0), value: changed)
                     }
-                    BarButtonSample(style: bar, button: .clipboard, title: "", width: bar.metrics.controlHeight, selected: changed)
+                    BarButtonSample(style: bar, button: item == .stickies ? .stickies : .clipboard, title: "",
+                                    width: bar.metrics.controlHeight, selected: changed)
                         .frame(width: bar.metrics.controlHeight, height: bar.metrics.controlHeight)
                         .padding(.horizontal, 36).frame(height: bar.metrics.barHeight)
                         .background(TaskbarBackdropMaterial(style: bar))
@@ -313,9 +320,9 @@ struct Highlights: View {
                         .overlay {
                             DemoPointer().offset(x: changed ? 0 : 104, y: pointingAtLink ? -74 : (changed ? 0 : -36))
                         }
+                        .environment(\.colorScheme, bar.dark ? .dark : .light)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .environment(\.colorScheme, bar.dark ? .dark : .light)
             }
         }
     }

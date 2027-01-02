@@ -1150,6 +1150,7 @@
 "Image" = "Image";
 "Images" = "Images";
 "Clipboard requires Taskbar." = "Clipboard requires Taskbar.";
+"Open Stickies from the taskbar to write and edit notes." = "Open Stickies from the taskbar to write and edit notes.";
 "Open Clipboard to reuse copied text, images, and files." = "Open Clipboard to reuse copied text, images, and files.";
 "Turn on Clipboard History to reuse copied text, images, and files." = "Turn on Clipboard History to reuse copied text, images, and files.";
 "Keep History" = "Keep History";

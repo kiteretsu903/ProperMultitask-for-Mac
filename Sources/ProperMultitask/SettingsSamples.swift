@@ -91,6 +91,7 @@ struct FinderSample: View {
 }
 
 struct SwitcherSizeSample: View {
+    @Environment(\.colorScheme) private var colorScheme
     let height: CGFloat
     let style: TaskbarStyle
 
@@ -105,6 +106,7 @@ struct SwitcherSizeSample: View {
             }
             .padding(.horizontal, contour.padding).frame(height: contour.span)
             FinderSample(height: height).content
+                .environment(\.colorScheme, colorScheme)
                 .clipShape(PreviewCardGeometry.innerShape)
                 .shadow(color: .black.opacity(style.usesLiquidGlass ? (style.dark ? 0.2 : 0.13) : 0), radius: 3, y: 1)
                 .padding([.horizontal, .bottom], inset)
@@ -140,12 +142,15 @@ struct HoverSample: View {
             .padding(.top, SwitcherLayout.cardContour.span)
             .overlay(alignment: .topLeading) {
                 PreviewWindowTitle(icon: SampleArt.finder, title: L10n.tr("Documents"), style: style)
+                    .environment(\.colorScheme, style.dark ? .dark : .light)
                     .padding(PreviewLayout.titlePadding)
             }
             .fixedSize().padding(PreviewLayout.selectionInset)
-            .background(PreviewPlate(style: style, shape: PreviewCardGeometry.plateShape))
+            .background {
+                PreviewPlate(style: style, shape: PreviewCardGeometry.plateShape)
+                    .environment(\.colorScheme, style.dark ? .dark : .light)
+            }
             .shadow(color: .black.opacity(0.14), radius: 7, y: 2)
-            .environment(\.colorScheme, style.dark ? .dark : .light)
     }
 
     var body: some View {
