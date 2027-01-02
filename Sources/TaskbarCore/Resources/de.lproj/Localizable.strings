@@ -372,7 +372,6 @@
 "Force Stop" = "Stopp erzwingen";
 "Force Stop %@" = "Stopp von %@ erzwingen";
 "Four fingers" = "Vier Finger";
-"Four-finger swipe over any window to arrange it" = "Streiche mit vier Fingern über ein Fenster, um es anzuordnen";
 "Four-finger window swipe preview. %@" = "Vorschau der Streichgeste mit vier Fingern für Fenster. %@";
 "Four-grid" = "4er-Raster";
 "Fourth Vertical Eighth" = "4. vertikales Achtel";
@@ -971,7 +970,6 @@
 "This category already exists." = "Diese Kategorie existiert bereits.";
 "This lets ProperMultitask show window previews automatically." = "Dadurch kann ProperMultitask automatisch Fenstervorschauen anzeigen.";
 "Three fingers" = "Drei Finger";
-"Three-finger swipe over any window to arrange it" = "Streiche mit drei Fingern über ein Fenster, um es anzuordnen";
 "Three-finger window swipe preview. %@" = "Vorschau der Streichgeste mit drei Fingern für Fenster. %@";
 "Thumbnail quality" = "Qualität der Miniaturen";
 "Tint" = "Färbung";
@@ -1152,6 +1150,7 @@
 "Image" = "Bild";
 "Images" = "Bilder";
 "Clipboard requires Taskbar." = "Die Zwischenablage erfordert die Taskleiste.";
+"Open Stickies from the taskbar to write and edit notes." = "Öffne Notizzettel über die Taskleiste, um Notizen zu schreiben und zu bearbeiten.";
 "Open Clipboard to reuse copied text, images, and files." = "Öffne die Zwischenablage, um kopierte Texte, Bilder und Dateien erneut zu verwenden.";
 "Turn on Clipboard History to reuse copied text, images, and files." = "Aktiviere den Verlauf der Zwischenablage, um kopierte Texte, Bilder und Dateien erneut zu verwenden.";
 "Keep History" = "Verlauf behalten";

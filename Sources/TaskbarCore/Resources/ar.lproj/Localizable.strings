@@ -372,7 +372,6 @@
 "Force Stop" = "فرض الإيقاف";
 "Force Stop %@" = "فرض إيقاف %@";
 "Four fingers" = "أربعة أصابع";
-"Four-finger swipe over any window to arrange it" = "اسحب بأربعة أصابع فوق أي نافذة لترتيبها";
 "Four-finger window swipe preview. %@" = "معاينة السحب بأربعة أصابع فوق النافذة. %@";
 "Four-grid" = "شبكة من 4 خانات";
 "Fourth Vertical Eighth" = "الثُمن الرأسي الرابع";
@@ -971,7 +970,6 @@
 "This category already exists." = "هذه الفئة موجودة بالفعل.";
 "This lets ProperMultitask show window previews automatically." = "يتيح هذا لـ ProperMultitask إظهار معاينات النوافذ تلقائيًا.";
 "Three fingers" = "ثلاثة أصابع";
-"Three-finger swipe over any window to arrange it" = "اسحب بثلاثة أصابع فوق أي نافذة لترتيبها";
 "Three-finger window swipe preview. %@" = "معاينة السحب بثلاثة أصابع فوق النافذة. %@";
 "Thumbnail quality" = "جودة الصور المصغّرة";
 "Tint" = "الصبغة";
@@ -1152,6 +1150,7 @@
 "Image" = "صورة";
 "Images" = "الصور";
 "Clipboard requires Taskbar." = "تتطلب الحافظة شريط المهام.";
+"Open Stickies from the taskbar to write and edit notes." = "افتح الملاحظات اللاصقة من شريط المهام لكتابة الملاحظات وتعديلها.";
 "Open Clipboard to reuse copied text, images, and files." = "افتح الحافظة لإعادة استخدام النصوص والصور والملفات المنسوخة.";
 "Turn on Clipboard History to reuse copied text, images, and files." = "شغّل سجل الحافظة لإعادة استخدام النصوص والصور والملفات المنسوخة.";
 "Keep History" = "الاحتفاظ بالسجل";

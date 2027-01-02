@@ -372,7 +372,6 @@
 "Force Stop" = "Остановить принудительно";
 "Force Stop %@" = "Принудительно остановить %@";
 "Four fingers" = "Четыре пальца";
-"Four-finger swipe over any window to arrange it" = "Смахните четырьмя пальцами над любым окном, чтобы изменить его расположение";
 "Four-finger window swipe preview. %@" = "Пример смахивания четырьмя пальцами над окном. %@";
 "Four-grid" = "Сетка из 4 ячеек";
 "Fourth Vertical Eighth" = "Четвертая вертикальная 1/8";
@@ -971,7 +970,6 @@
 "This category already exists." = "Такая категория уже существует.";
 "This lets ProperMultitask show window previews automatically." = "Так ProperMultitask сможет автоматически показывать миниатюры окон.";
 "Three fingers" = "Три пальца";
-"Three-finger swipe over any window to arrange it" = "Смахните тремя пальцами над любым окном, чтобы изменить его расположение";
 "Three-finger window swipe preview. %@" = "Пример смахивания тремя пальцами над окном. %@";
 "Thumbnail quality" = "Качество миниатюр";
 "Tint" = "Оттенок";
@@ -1152,6 +1150,7 @@
 "Image" = "Изображение";
 "Images" = "Изображения";
 "Clipboard requires Taskbar." = "Для буфера обмена нужна панель задач.";
+"Open Stickies from the taskbar to write and edit notes." = "Откройте «Стикеры» на панели задач, чтобы создавать и редактировать заметки.";
 "Open Clipboard to reuse copied text, images, and files." = "Откройте буфер обмена, чтобы снова использовать скопированные текст, изображения и файлы.";
 "Turn on Clipboard History to reuse copied text, images, and files." = "Включите историю буфера обмена, чтобы снова использовать скопированные текст, изображения и файлы.";
 "Keep History" = "Срок хранения истории";

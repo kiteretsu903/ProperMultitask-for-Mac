@@ -372,7 +372,6 @@
 "Force Stop" = "Forçar Parada";
 "Force Stop %@" = "Forçar Parada de %@";
 "Four fingers" = "Quatro dedos";
-"Four-finger swipe over any window to arrange it" = "Deslize quatro dedos sobre uma janela para organizá-la";
 "Four-finger window swipe preview. %@" = "Pré-visualização do gesto de deslizar quatro dedos sobre uma janela. %@";
 "Four-grid" = "Grade de 4";
 "Fourth Vertical Eighth" = "Quarto oitavo vertical";
@@ -971,7 +970,6 @@
 "This category already exists." = "Esta categoria já existe.";
 "This lets ProperMultitask show window previews automatically." = "Isso permite que o ProperMultitask mostre automaticamente as pré-visualizações das janelas.";
 "Three fingers" = "Três dedos";
-"Three-finger swipe over any window to arrange it" = "Deslize três dedos sobre uma janela para organizá-la";
 "Three-finger window swipe preview. %@" = "Pré-visualização do gesto de deslizar três dedos sobre uma janela. %@";
 "Thumbnail quality" = "Qualidade das miniaturas";
 "Tint" = "Tonalidade";
@@ -1152,6 +1150,7 @@
 "Image" = "Imagem";
 "Images" = "Imagens";
 "Clipboard requires Taskbar." = "A Área de Transferência requer a Barra de Tarefas.";
+"Open Stickies from the taskbar to write and edit notes." = "Abra o Notas Adesivas na barra de tarefas para escrever e editar notas.";
 "Open Clipboard to reuse copied text, images, and files." = "Abra a Área de Transferência para reutilizar textos, imagens e arquivos copiados.";
 "Turn on Clipboard History to reuse copied text, images, and files." = "Ative o Histórico da Área de Transferência para reutilizar textos, imagens e arquivos copiados.";
 "Keep History" = "Manter Histórico";

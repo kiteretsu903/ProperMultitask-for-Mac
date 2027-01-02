@@ -372,7 +372,6 @@
 "Force Stop" = "강제 중단";
 "Force Stop %@" = "%@ 강제 중단";
 "Four fingers" = "네 손가락";
-"Four-finger swipe over any window to arrange it" = "윈도우 위에서 네 손가락으로 쓸어넘겨 정렬";
 "Four-finger window swipe preview. %@" = "네 손가락 윈도우 쓸어넘기기 미리보기. %@";
 "Four-grid" = "4칸 격자";
 "Fourth Vertical Eighth" = "세로 8등분 중 네 번째";
@@ -971,7 +970,6 @@
 "This category already exists." = "이 카테고리는 이미 있습니다.";
 "This lets ProperMultitask show window previews automatically." = "이렇게 하면 ProperMultitask가 윈도우 미리보기를 자동으로 표시할 수 있습니다.";
 "Three fingers" = "세 손가락";
-"Three-finger swipe over any window to arrange it" = "윈도우 위에서 세 손가락으로 쓸어넘겨 정렬";
 "Three-finger window swipe preview. %@" = "세 손가락 윈도우 쓸어넘기기 미리보기. %@";
 "Thumbnail quality" = "축소판 화질";
 "Tint" = "색조";
@@ -1152,6 +1150,7 @@
 "Image" = "이미지";
 "Images" = "이미지";
 "Clipboard requires Taskbar." = "클립보드를 사용하려면 작업 표시줄이 필요합니다.";
+"Open Stickies from the taskbar to write and edit notes." = "작업 막대에서 스티커를 열어 메모를 작성하고 편집할 수 있습니다.";
 "Open Clipboard to reuse copied text, images, and files." = "복사한 텍스트, 이미지 및 파일을 다시 사용하려면 클립보드를 여십시오.";
 "Turn on Clipboard History to reuse copied text, images, and files." = "복사한 텍스트, 이미지 및 파일을 다시 사용하려면 클립보드 기록을 켜십시오.";
 "Keep History" = "기록 보관";

@@ -372,7 +372,6 @@
 "Force Stop" = "強制停止";
 "Force Stop %@" = "強制停止 %@";
 "Four fingers" = "四指";
-"Four-finger swipe over any window to arrange it" = "在任一視窗上用四指滑動來排列視窗";
 "Four-finger window swipe preview. %@" = "四指滑動視窗預覽。%@";
 "Four-grid" = "四宮格";
 "Fourth Vertical Eighth" = "垂直八等分第 4 格";
@@ -971,7 +970,6 @@
 "This category already exists." = "此類別已存在。";
 "This lets ProperMultitask show window previews automatically." = "這可讓 ProperMultitask 自動顯示視窗預覽。";
 "Three fingers" = "三指";
-"Three-finger swipe over any window to arrange it" = "在任一視窗上用三指滑動來排列視窗";
 "Three-finger window swipe preview. %@" = "三指滑動視窗預覽。%@";
 "Thumbnail quality" = "縮圖品質";
 "Tint" = "色調";
@@ -1152,6 +1150,7 @@
 "Image" = "影像";
 "Images" = "影像";
 "Clipboard requires Taskbar." = "「剪貼板」需要啟用「工作列」。";
+"Open Stickies from the taskbar to write and edit notes." = "從工作列打開「便條紙」，隨時撰寫和編輯筆記。";
 "Open Clipboard to reuse copied text, images, and files." = "打開「剪貼板」以再次使用已拷貝的文字、影像和檔案。";
 "Turn on Clipboard History to reuse copied text, images, and files." = "開啟「剪貼板記錄」以再次使用已拷貝的文字、影像和檔案。";
 "Keep History" = "保留記錄";

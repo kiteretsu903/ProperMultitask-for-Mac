@@ -372,7 +372,6 @@
 "Force Stop" = "強制停止";
 "Force Stop %@" = "%@を強制停止";
 "Four fingers" = "4本指";
-"Four-finger swipe over any window to arrange it" = "任意のウインドウ上で4本指でスワイプして配置";
 "Four-finger window swipe preview. %@" = "4本指のウインドウスワイプのプレビュー。%@";
 "Four-grid" = "4マス";
 "Fourth Vertical Eighth" = "縦長8分割の4番目";
@@ -971,7 +970,6 @@
 "This category already exists." = "このカテゴリはすでにあります。";
 "This lets ProperMultitask show window previews automatically." = "これにより、ProperMultitaskがウインドウプレビューを自動的に表示できるようになります。";
 "Three fingers" = "3本指";
-"Three-finger swipe over any window to arrange it" = "任意のウインドウ上で3本指でスワイプして配置";
 "Three-finger window swipe preview. %@" = "3本指のウインドウスワイプのプレビュー。%@";
 "Thumbnail quality" = "サムネールの画質";
 "Tint" = "色合い";
@@ -1152,6 +1150,7 @@
 "Image" = "画像";
 "Images" = "画像";
 "Clipboard requires Taskbar." = "クリップボードにはタスクバーが必要です。";
+"Open Stickies from the taskbar to write and edit notes." = "タスクバーから付箋を開いて、メモを作成・編集できます。";
 "Open Clipboard to reuse copied text, images, and files." = "クリップボードを開くと、コピーしたテキスト、画像、ファイルを再利用できます。";
 "Turn on Clipboard History to reuse copied text, images, and files." = "クリップボード履歴をオンにすると、コピーしたテキスト、画像、ファイルを再利用できます。";
 "Keep History" = "履歴の保持期間";

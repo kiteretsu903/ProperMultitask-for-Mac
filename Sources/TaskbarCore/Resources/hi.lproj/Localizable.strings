@@ -372,7 +372,6 @@
 "Force Stop" = "बलपूर्वक रोकें";
 "Force Stop %@" = "%@ को बलपूर्वक रोकें";
 "Four fingers" = "चार उँगलियाँ";
-"Four-finger swipe over any window to arrange it" = "किसी विंडो को व्यवस्थित करने के लिए उस पर चार उँगलियों से स्वाइप करें";
 "Four-finger window swipe preview. %@" = "विंडो पर चार उँगलियों से स्वाइप का प्रीव्यू। %@";
 "Four-grid" = "4 खानों की ग्रिड";
 "Fourth Vertical Eighth" = "8 में से चौथा लंबवत भाग";
@@ -971,7 +970,6 @@
 "This category already exists." = "यह श्रेणी पहले से मौजूद है।";
 "This lets ProperMultitask show window previews automatically." = "इससे ProperMultitask अपने आप विंडो प्रीव्यू दिखा सकता है।";
 "Three fingers" = "तीन उँगलियाँ";
-"Three-finger swipe over any window to arrange it" = "किसी विंडो को व्यवस्थित करने के लिए उस पर तीन उँगलियों से स्वाइप करें";
 "Three-finger window swipe preview. %@" = "विंडो पर तीन उँगलियों से स्वाइप का प्रीव्यू। %@";
 "Thumbnail quality" = "थंबनेल की गुणवत्ता";
 "Tint" = "रंगत";
@@ -1152,6 +1150,7 @@
 "Image" = "इमेज";
 "Images" = "इमेज";
 "Clipboard requires Taskbar." = "क्लिपबोर्ड के लिए टास्कबार आवश्यक है।";
+"Open Stickies from the taskbar to write and edit notes." = "नोट्स लिखने और उनमें बदलाव करने के लिए टास्कबार से स्टिकी नोट्स खोलें।";
 "Open Clipboard to reuse copied text, images, and files." = "कॉपी किए गए टेक्स्ट, इमेज और फ़ाइलें फिर इस्तेमाल करने के लिए क्लिपबोर्ड खोलें।";
 "Turn on Clipboard History to reuse copied text, images, and files." = "कॉपी किए गए टेक्स्ट, इमेज और फ़ाइलें फिर इस्तेमाल करने के लिए क्लिपबोर्ड हिस्ट्री चालू करें।";
 "Keep History" = "हिस्ट्री रखें";
