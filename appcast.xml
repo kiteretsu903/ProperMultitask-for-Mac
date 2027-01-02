@@ -8,16 +8,16 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <language>en</language>
     <sparkle:bundleIdentifier>app.propermultitask.mac</sparkle:bundleIdentifier>
     <item>
-      <title>Version 1.0.2</title>
-      <pubDate>Fri, 01 Jan 2027 00:21:59 GMT</pubDate>
-      <sparkle:version>3</sparkle:version>
-      <sparkle:shortVersionString>1.0.2</sparkle:shortVersionString>
+      <title>Version 1.0.3</title>
+      <pubDate>Sat, 02 Jan 2027 03:50:39 GMT</pubDate>
+      <sparkle:version>4</sparkle:version>
+      <sparkle:shortVersionString>1.0.3</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[<ul><li>Fixed background clipping along rounded edges when dragging taskbar buttons to reorder them.</li><li>Updated the Clipboard History and Favorites segmented control to match App Panel in Liquid Glass and Normal appearances.</li></ul>]]></description>
-      <enclosure url="https://github.com/kiteretsu903/ProperMultitask-for-Mac/releases/download/v1.0.2/ProperMultitask-v1.0.2.zip" length="10480721" type="application/octet-stream" sparkle:edSignature="D1L0rqIR40d5QjQlLVV9XsRyRaP14ZXGuXXZv6j1MALz8SwKmbmHvnfKrqyFC8Su4dwONSigU1bt0Uh4mSYhAQ=="></enclosure>
+      <description><![CDATA[<ul><li>Refined the setup experience and made small visual improvements.</li></ul>]]></description>
+      <enclosure url="https://github.com/kiteretsu903/ProperMultitask-for-Mac/releases/download/v1.0.3/ProperMultitask-v1.0.3.zip" length="11057578" type="application/octet-stream" sparkle:edSignature="lMWhkl0PJ0SkojaPjUrtj5x4kmZQdjLzoife3F2rx2cC3JTh+gIdvHQYEluieZ1JRLtUpw+Ff+5yutE/lcoHBg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: bfkAdedBrKH98ThPbkSLRt0f4ZfUhZheNzfEPKBrQGPq0Wm9nR2WyFO0pHzrHeKiY0y7bpOPBuH1Gm+uDwlRBw==
-length: 1649
+edSignature: gIMjZVwTH3Pcl76rCElqqxQoWjd38auBvhPHd8Sr3FMQ96Y3Mc4n/94hdVy2h3luupS75SqqFXtiArad/N66BQ==
+length: 1492
 -->
