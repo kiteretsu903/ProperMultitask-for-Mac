@@ -2,20 +2,22 @@ import AppKit
 import SwiftUI
 import TaskbarCore
 
-private struct BlueField: View {
+struct NightWallpaper: View {
+    private static let image = Bundle.main.image(forResource: "Night.avif")
+
     var body: some View {
-        LinearGradient(colors: [Color(red: 0.34, green: 0.41, blue: 0.64),
-                                Color(red: 0.12, green: 0.20, blue: 0.37)],
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
-            .overlay(RadialGradient(colors: [.mint.opacity(0.39), .clear], center: .topTrailing,
-                                    startRadius: 0, endRadius: 400))
+        Color.clear.overlay {
+            if let image = Self.image {
+                Image(nsImage: image).resizable().scaledToFill().accessibilityHidden(true)
+            }
+        }.clipped()
     }
 }
 
 struct ArrangementSample: View {
 
     var body: some View {
-        BlueField()
+        NightWallpaper()
             .keyframeAnimator(initialValue: CGFloat(0), repeating: true) { field, amount in
                 field.overlay {
                     ForEach([false, true], id: \.self) { pictures in
@@ -51,7 +53,7 @@ struct SetupArtwork: View {
             let configuration = settings.shelfConfiguration
             let scale = min(w * 0.76 / configuration.width, h * 0.60 / configuration.height)
             ZStack {
-                BlueField()
+                NightWallpaper()
                 FinderSample(height: min(w * 0.64, h * (scene == .dock ? 0.47 : 0.54)))
                     .shadow(color: .black.opacity(0.22), radius: 14, y: 7)
                     .offset(x: panel ? 60 : 0, y: scene == .welcome ? -24 : -12)
@@ -190,7 +192,8 @@ struct Highlights: View {
     var body: some View {
         VStack(spacing: 16) {
             Text(L10n.tr("You’re all set.")).font(.largeTitle.bold())
-            BlueField().frame(height: 272)
+            Color.clear.frame(height: 272)
+                .background { if selected != .gestures { NightWallpaper() } }
                 .overlay { sample(selected, changed: advanced).id(selected) }
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .allowsHitTesting(false).accessibilityHidden(true)
@@ -277,22 +280,9 @@ struct Highlights: View {
             }.fixedSize().offset(y: -13)
             Text(shortcut).font(.headline).foregroundStyle(.white).offset(y: 105)
         case .gestures:
-            let count = settings.windowGestureSettings.fingers
-            FinderSample(height: 194, layout: .documents)
-                .shadow(color: .black.opacity(0.3), radius: 13, y: 6)
-                .offset(x: changed ? -162 : 162, y: -18)
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.left").opacity(changed ? 1 : 0.35)
-                ForEach(0..<count, id: \.self) { i in
-                    Circle().frame(width: 10, height: 10)
-                        .offset(y: i == 0 || i == count - 1 ? 2 : -2)
-                }
-                Image(systemName: "chevron.right").opacity(changed ? 0.35 : 1)
-            }
-            .font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
-            .padding(.horizontal, 13).frame(height: 32)
-            .background(.black.opacity(0.52), in: Capsule())
-            .offset(x: changed ? -32 : 32, y: 109)
+            WindowGestureStageView(settings: settings.windowGestureSettings,
+                                   resolvedEngine: model.controller.windowGesture.resolvedEngine,
+                                   hoveredDirection: nil)
         case .clipboard:
             let bar = settings.barStyle
             let clipboard = model.controller.clipboard
@@ -326,173 +316,5 @@ struct Highlights: View {
                 .environment(\.colorScheme, bar.dark ? .dark : .light)
             }
         }
-    }
-}
-
-struct SwipeOverview: View {
-    let fingers: Int
-    let enabled: Bool
-    @State private var hover: Int?
-    @State private var first = 0
-    @State private var start = Date()
-
-    private struct Frame {
-        let direction: Int
-        let emphasis, travel, centered, contacts, minimizing: CGFloat
-
-        init(seconds: Double, first: Int, hover: Int?, playing: Bool) {
-            let elapsed = max(0, seconds) / 2.5
-            direction = hover ?? (first + Int(elapsed)) % 4
-            let t = playing ? elapsed.truncatingRemainder(dividingBy: 1) : 0
-            func ease(_ begin: Double, _ end: Double) -> CGFloat {
-                let x = min(1, max(0, (t - begin) / (end - begin)))
-                return x * x * (3 - 2 * x)
-            }
-            emphasis = ease(0.07, 0.25) * (1 - ease(0.84, 1))
-            travel = ease(0.09, 0.28)
-            let appear = ease(0, 0.09)
-            let settle = ease(0.14, 0.41)
-            centered = appear * (1 - settle)
-            contacts = playing ? appear * (1 - ease(0.78, 0.96)) : 1
-            minimizing = settle
-        }
-    }
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !enabled)) { tick in
-            let frame = Frame(seconds: tick.date.timeIntervalSince(start), first: first, hover: hover, playing: enabled)
-            VStack(spacing: 27) {
-                HStack(spacing: 16) {
-                    ForEach(0..<4, id: \.self) { i in
-                        example(i, frame)
-                            .contentShape(Rectangle())
-                            .onHover { inside in
-                                if inside { hover = i }
-                                else if hover == i {
-                                    hover = nil
-                                    first = (i + 1) % 4
-                                }
-                                start = Date()
-                            }
-                    }
-                }
-                pad(frame)
-            }
-        }
-        .opacity(enabled ? 1 : 0.55)
-        .onChange(of: enabled) { start = Date() }
-    }
-
-    private func pad(_ frame: Frame) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        let heights: [CGFloat] = fingers == 3 ? [3, -4, 1] : [1, -6, -3, 6]
-        return ZStack {
-            shape.fill(.linearGradient(colors: [Color(white: 0.986), Color(white: 0.948)], startPoint: .top, endPoint: .bottom))
-            shape.strokeBorder(.black.opacity(0.17), lineWidth: 0.75)
-            HStack(spacing: 7) {
-                ForEach(0..<fingers, id: \.self) { i in
-                    Circle().fill(Color(red: 0.60, green: 0.67, blue: 0.73))
-                        .frame(width: 15, height: 15).offset(y: heights[i])
-                }
-            }
-            .offset(x: [-32, 32, 0, 0][frame.direction] * frame.travel,
-                    y: [0, 0, -24, 24][frame.direction] * frame.travel)
-            .opacity(frame.contacts)
-        }.frame(width: 158, height: 98)
-    }
-
-    private var wallpaper:some View {
-        ZStack {
-            LinearGradient(colors:[Color(red:0.68,green:0.76,blue:0.82),Color(red:0.41,green:0.52,blue:0.63)],startPoint:.topLeading,endPoint:.bottomTrailing)
-            Ellipse().fill(.linearGradient(colors:[.white.opacity(0.34),.clear],startPoint:.top,endPoint:.center))
-                .frame(width:262,height:124).rotationEffect(.degrees(-21)).offset(x:15,y:68)
-            Ellipse().fill(.linearGradient(colors:[Color(red:0.26,green:0.35,blue:0.48).opacity(0.38),.clear],startPoint:.top,endPoint:.center))
-                .frame(width:247,height:100).rotationEffect(.degrees(14)).offset(x:-18,y:76)
-        }
-    }
-    private func window(_ wide: Bool, centered: CGFloat) -> some View {
-        HStack(spacing:0) {
-            VStack(alignment:.leading,spacing:5) {
-                HStack(spacing:1.6){
-                    ForEach([Color.red,.yellow,.green],id:\.self){color in Circle().fill(color).frame(width:3.1,height:3.1)}
-                }.padding(.bottom,4)
-                ForEach(0..<5,id:\.self){n in
-                    HStack(spacing:2){
-                        RoundedRectangle(cornerRadius:0.8).fill(.blue.opacity(0.65)).frame(width:2.8,height:2.8)
-                        Capsule().fill(.secondary.opacity(0.35)).frame(width:n==1 ? 7:9,height:1.8)
-                    }
-                }
-                Spacer(minLength:0)
-            }.padding(4).frame(width:22).background(.indigo.opacity(0.08))
-            VStack(spacing:5){
-                HStack(spacing:3){
-                    Image(systemName:"chevron.left")
-                    Image(systemName:"chevron.right")
-                    Spacer()
-                    Image(systemName:"square.grid.2x2")
-                    Image(systemName:"magnifyingglass")
-                }.font(.system(size:4.5,weight:.semibold)).foregroundStyle(.secondary).padding(.horizontal,5).frame(height:11)
-                ForEach(0..<3,id:\.self){row in
-                    HStack(spacing:4.5){
-                        ForEach(0..<(wide ? 7:3),id:\.self){j in
-                            VStack(spacing:1.5){
-                                Image(systemName:"folder.fill").font(.system(size:8)).foregroundStyle(.linearGradient(colors:[Color(red:0.49,green:0.78,blue:0.96),Color(red:0.24,green:0.55,blue:0.82)],startPoint:.top,endPoint:.bottom))
-                                Capsule().fill(.secondary.opacity(0.45)).frame(width:6,height:1.2)
-                            }.opacity(row==2 && j > (wide ? 3:0) ? 0:1)
-                        }
-                    }
-                }
-                Spacer(minLength:0)
-            }.frame(maxWidth:.infinity)
-        }.frame(width: wide ? 136 : 66, height: 76)
-        .background(Color(nsColor: .windowBackgroundColor),in:RoundedRectangle(cornerRadius:6))
-        .clipShape(RoundedRectangle(cornerRadius:6))
-        .shadow(color:.black.opacity(0.24),radius:3,y:2)
-        .scaleEffect(x: 1 + (wide ? -0.397 : 0.242) * centered, y: 1 - 0.276 * centered)
-    }
-
-    private func example(_ i: Int, _ frame: Frame) -> some View {
-        let current = frame.direction == i
-        let emphasis = current ? frame.emphasis : 0
-        let muted = current ? 0 : frame.emphasis
-        let centered = current ? frame.centered : 0
-        let titles = [L10n.tr("Left Half"), L10n.tr("Right Half"), L10n.tr("Maximize"), L10n.tr("Minimize")]
-        return VStack(spacing: 10) {
-            ZStack {
-                wallpaper.overlay(.white.opacity(0.12 * emphasis))
-                if i < 3 {
-                    window(i == 2, centered: centered)
-                        .offset(x: (i == 2 ? 0 : i == 0 ? -35 : 35) * (1 - centered))
-                } else {
-                    let live = current && enabled ? frame.contacts : 0
-                    Group {
-                        RoundedRectangle(cornerRadius: 5).fill(.white.opacity(0.18))
-                            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.white.opacity(0.78), lineWidth: 0.8))
-                            .frame(width: 66, height: 40).offset(y: -11)
-                        Image(systemName: "arrow.down").font(.system(size: 21, weight: .semibold))
-                            .foregroundStyle(.white).shadow(color: .black.opacity(0.16), radius: 2, y: 1).offset(y: 9)
-                    }.opacity(1 - live)
-                    if live > 0 {
-                        window(false, centered: 1)
-                            .scaleEffect(x: 1 - 0.8 * frame.minimizing, y: 1 - 0.94 * frame.minimizing)
-                            .offset(y: -5 + 36 * frame.minimizing)
-                            .opacity(live * min(1, (1 - frame.minimizing) * 3))
-                    }
-                    Capsule().fill(.white).frame(width: 34, height: 5).shadow(radius: 2).offset(y: 31)
-                }
-            }
-            .frame(width: 148, height: 88)
-            .overlay(.white.opacity(0.19 * muted))
-            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .shadow(color: .black.opacity(0.13 + 0.12 * emphasis), radius: 6 + 5 * emphasis, y: 3 + 3 * emphasis)
-            .scaleEffect(1 + 0.07 * emphasis)
-            HStack(spacing: 6) {
-                Image(systemName: ["arrow.left", "arrow.right", "arrow.up", "arrow.down"][i])
-                    .font(.system(size: 14, weight: .semibold))
-                    .scaleEffect(0.94 + 0.1 * emphasis).opacity(0.55 + 0.35 * emphasis - 0.07 * muted)
-                Text(titles[i]).font(.system(size: 13, weight: .medium))
-                    .opacity(0.75 + 0.16 * emphasis - 0.17 * muted)
-            }.foregroundStyle(.primary)
-        }.fixedSize()
     }
 }

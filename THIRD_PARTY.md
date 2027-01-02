@@ -12,6 +12,8 @@ ProperMultitask is distributed under `GPL-3.0-only`. The full GNU GPL v3 text is
 
 Runtime interoperability with an installed Rectangle app (`com.knollsoft.Rectangle` preferences and `rectangle://` URL actions) uses macOS defaults and URL scheme dispatch without importing Rectangle's window manager implementation.
 
-## Screenshot artwork
+## Artwork
+
+[Waves for Days](https://unsplash.com/photos/a-close-up-of-a-black-and-blue-background-93fAkG89jPo) by Karsten Winegeart is used as the Night wallpaper in onboarding and settings under the [Unsplash License](https://unsplash.com/license).
 
 [Porcelain](https://unsplash.com/photos/abstract-flowing-shapes-in-pastel-colors-lKEvGdP0Oig), [Apricot](https://unsplash.com/photos/abstract-pastel-render-NwQdzE6uvoE), and [Lagoon](https://unsplash.com/photos/curved-teal-paper-abstract-shapes-848z7lbCjoo) by Pawel Czerwinski appear in the README and social preview under the [Unsplash License](https://unsplash.com/license).

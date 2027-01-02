@@ -202,8 +202,13 @@ private struct SetupPages: View {
                                     Text(fingers == 3 ? L10n.tr("Point at a window and swipe with three fingers.") :
                                             L10n.tr("Point at a window and swipe with four fingers."))
                                         .font(.title3).foregroundStyle(.secondary).padding(.top, -8)
-                                    SwipeOverview(fingers: fingers, enabled: settings.windowGesturesEnabled)
-                                        .frame(height: setup.hasLayoutHelper ? 248 : 276)
+                                    WindowGestureStageView(settings: settings.windowGestureSettings,
+                                                           resolvedEngine: model.controller.windowGesture.resolvedEngine,
+                                                           hoveredDirection: nil)
+                                        .aspectRatio(1.6, contentMode: .fit)
+                                        .frame(height: setup.hasLayoutHelper ? 236 : 264)
+                                        .padding(.vertical, 6)
+                                        .opacity(settings.windowGesturesEnabled ? 1 : 0.78)
                                     VStack(spacing: 12) {
                                         option(L10n.tr("Window swipe gestures"), model.binding(\Settings.windowGesturesEnabled))
                                         if setup.hasLayoutHelper {

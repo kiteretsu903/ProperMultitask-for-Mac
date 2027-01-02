@@ -8,7 +8,7 @@ done
 "$contents/MacOS/ProperMultitask" --help
 test -x "$contents/Helpers/TaskbarTrash"
 test -s "$contents/embedded.provisionprofile"
-for name in ProperMultitask.icns LICENSE GenieWarpMesh-LICENSE.txt Rectangle-LICENSE.txt Sparkle-LICENSE.txt; do
+for name in ProperMultitask.icns Night.avif LICENSE GenieWarpMesh-LICENSE.txt Rectangle-LICENSE.txt Sparkle-LICENSE.txt; do
     test -s "$contents/Resources/$name"
 done
 for table in Sources/TaskbarCore/Resources/*.lproj/*.strings; do

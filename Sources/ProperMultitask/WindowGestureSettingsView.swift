@@ -82,6 +82,9 @@ import TaskbarCore
                 resolvedEngine: wg.resolvedEngine,
                 hoveredDirection: hoveredDirection
             )
+            .frame(width: 304, height: 190)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
             .opacity(config.enabled ? 1 : 0.78)
             .accessibilityIdentifier("window-gesture-example")
 
@@ -416,7 +419,7 @@ private struct WindowGestureStageKey: Equatable {
     let reduceMotion: Bool
 }
 
-private struct WindowGestureStageView: View {
+struct WindowGestureStageView: View {
     let settings: WindowGestureSettings
     let resolvedEngine: WindowSnapResolvedEngine
     let hoveredDirection: WindowGestureDirection?
@@ -429,7 +432,6 @@ private struct WindowGestureStageView: View {
     @State private var windowOpacity = 1.0
     @State private var contactOffset = CGSize.zero
     @State private var contactOpacity = 0.0
-    @State private var activeStep: (direction: WindowGestureDirection, action: WindowGestureAction)?
 
     private var animationKey: WindowGestureStageKey {
         WindowGestureStageKey(
@@ -453,29 +455,15 @@ private struct WindowGestureStageView: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
-            desktop
-                .frame(width: 304, height: 190)
-
-            stageCaption
-                .frame(height: 18)
-        }
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity)
-        .task(id: animationKey) { await demonstrate() }
+        desktop
+            .task(id: animationKey) { await demonstrate() }
     }
 
     private var desktop: some View {
         GeometryReader { geometry in
             let dark = colorScheme == .dark
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(LinearGradient(
-                        colors: dark
-                            ? [Color(red: 0.17, green: 0.21, blue: 0.30), Color(red: 0.16, green: 0.25, blue: 0.25)]
-                            : [Color(red: 0.85, green: 0.89, blue: 0.96), Color(red: 0.79, green: 0.88, blue: 0.86)],
-                        startPoint: .topTrailing, endPoint: .bottomLeading
-                    ))
+                NightWallpaper()
 
                 menuBar
 
@@ -668,35 +656,6 @@ private struct WindowGestureStageView: View {
         .clipped()
     }
 
-    private var stageCaption: some View {
-        HStack(spacing: 6) {
-            if let activeStep {
-                Image(systemName: activeStep.direction.symbol)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.accentColor)
-                let suffix = activeStep.action.isExecutable(with: resolvedEngine) || activeStep.action == .none
-                    ? activeStep.action.title
-                    : L10n.fmt("%@ (Requires Rectangle)", activeStep.action.title)
-                Text(L10n.fmt("%1$@: %2$@", activeStep.direction.title, suffix))
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            } else {
-                Text(
-                    settings.fingers == 3
-                        ? L10n.tr("Three-finger swipe over any window to arrange it")
-                        : L10n.tr("Four-finger swipe over any window to arrange it")
-                )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 2)
-        .background(.primary.opacity(0.04), in: Capsule())
-    }
-
     private var accessibilitySummary: String {
         let mapped = WindowGestureDirection.allCases
             .map { L10n.fmt("%1$@: %2$@", $0.title, settings[$0].title) }
@@ -859,7 +818,6 @@ private struct WindowGestureStageView: View {
         windowOpacity = 1.0
         contactOffset = .zero
         contactOpacity = 0.0
-        activeStep = nil
 
         let steps = stepOrder()
         guard settings.enabled, !steps.isEmpty else { return }
@@ -869,7 +827,6 @@ private struct WindowGestureStageView: View {
                 let target = placement(for: settings[hovered])
                 windowFrame = target.frame
                 windowOpacity = max(0.35, target.opacity)
-                activeStep = (hovered, settings[hovered])
             }
             return
         }
@@ -894,7 +851,6 @@ private struct WindowGestureStageView: View {
                         try await Task.sleep(for: .milliseconds(250))
                     }
 
-                    activeStep = step
                     contactOffset = .zero
                     contactOpacity = 0.0
                     withAnimation(.easeOut(duration: 0.20)) {
