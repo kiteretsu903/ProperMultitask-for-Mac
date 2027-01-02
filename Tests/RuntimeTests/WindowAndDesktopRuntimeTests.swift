@@ -154,6 +154,25 @@ final class WindowAndDesktopRuntimeTests: XCTestCase {
         }
     }
 
+    @MainActor func testPinnedFallbackStaysSelectedAfterMinimizeFeedbackEnds() throws {
+        var f = FallbackFixture()
+        try f.admit()
+        try withController { c in
+            let display = try XCTUnwrap(DisplayState.read().first { $0.geometry.id == CGMainDisplayID() })
+            c.displays = [display]
+            c.settings.pinnedTaskbarApps = ["test.fixture"]
+            c.presentFocusFeedback(.minimized(makeWindow(9, pid: 31).identity))
+            c.fallback = f.state
+            let bar = c.makePanel(display: display)
+            c.panels[display.geometry.id] = bar
+            c.renderPanel(bar, on: display, space: 10, preparing: true)
+            let pin = try XCTUnwrap(bar.buttons.first { $0.pinnedBundleID == "test.fixture" })
+            XCTAssertTrue(pin.selected)
+            c.presentFocusFeedback(nil)
+            XCTAssertTrue(pin.selected)
+        }
+    }
+
     func testTransparentOverlayDoesNotMaskDocumentOrBecomeAnApp() throws {
         var f = FallbackFixture()
         let document = f.scan.fallbackSurfaces[42]!

@@ -2844,7 +2844,7 @@ import TaskbarCore
                 b.setAccessibilityLabel(app.name)
                 b.toolTip = app.name
                 b.isFallbackApp = true
-                b.clicked = { app.runningApplication?.activate() }
+                b.clicked = { [weak self] in self?.activateFallbackApp(app) }
                 if b.superview == nil { panel.background.controls.addSubview(b) }
                 panel.buttons.append(b); x += layout.widths[i]*scale+gap
                 continue
@@ -3726,7 +3726,8 @@ import TaskbarCore
         let revision = focusFeedbackRevision
         for panel in panels.values {
             for button in panel.buttons {
-                guard let item = button.reorderItem else { continue }
+                // App-only pins get their highlight from WindowServer, not AX window feedback.
+                guard let item = button.reorderItem, !item.windows.isEmpty else { continue }
                 let members = item.windows.compactMap { token in windows.first { $0.token == token } }
                 button.setWindowStateFeedback(selected: selectedForFeedback(members))
             }
@@ -4052,7 +4053,7 @@ import TaskbarCore
         var menu = AppMenu()
         for item in appItems {
             if let app = fallbackApps[item.app] {
-                menu.command(app.name) { app.runningApplication?.activate() }
+                menu.command(app.name) { [weak self] in self?.activateFallbackApp(app) }
             } else if item.windows.isEmpty {
                 let bundleID = item.app
                 menu.command(pinnedAppStatus(for: bundleID).name) { [weak self] in
@@ -4078,9 +4079,15 @@ import TaskbarCore
         }
         overflowMenuPresenter.popUp(menu,at: NSPoint(x: button.bounds.midX,y: button.bounds.midY),for: button)
     }
+    private func activateFallbackApp(_ app: WindowServerApp) {
+        guard let running = app.runningApplication else { return }
+        beginCapsuleAction()
+        if focusFeedback != nil { presentFocusFeedback(nil) }
+        running.activate()
+    }
     private func openPinnedApp(_ bundleID: String) {
         if let app = fallback.apps[bundleID] {
-            app.runningApplication?.activate()
+            activateFallbackApp(app)
             return
         }
         let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
